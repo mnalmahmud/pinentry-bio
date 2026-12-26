@@ -9,6 +9,7 @@ repository = "https://github.com/mnalmahmud/pinentry-bio"
 
 [dependencies]
 anyhow = "1.0.102"
+clap = { version = "4.6.10", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
 nix = { version = "0.32.0", features = ["dir", "fs", "mman", "process", "resource", "signal", "user"] }
 serde = { version = "1.0.228", features = ["derive"] }
 sha2 = "0.11.3"
