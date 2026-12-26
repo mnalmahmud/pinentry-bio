@@ -1,4 +1,4 @@
-//! `fake_pinentry.py` for Windows, which starts only real programs.
+//! `pinentry.py` for Windows, which starts only real programs.
 #![cfg_attr(not(windows), allow(unused, reason = "only used on Windows"))]
 #![allow(
     clippy::unwrap_used,

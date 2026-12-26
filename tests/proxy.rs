@@ -12,12 +12,12 @@ use std::{
 const LIMIT: Duration = Duration::from_secs(10);
 
 #[cfg(windows)]
-#[path = "windows/hello.rs"]
+#[path = "proxy/hello.rs"]
 mod hello;
 
 #[cfg(unix)]
 fn fake() -> String {
-    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_pinentry.py").into()
+    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fakes/pinentry.py").into()
 }
 
 /// Also puts the fake Windows Hello beside our program, where Windows finds it first.

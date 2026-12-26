@@ -1,6 +1,6 @@
 """A scripted fingerprint reader and a desktop that shows notifications.
 
-Usage: fake_reader.py FOLDER [reader] [desktop]
+Usage: reader.py FOLDER [reader] [desktop]
 FOLDER/script is a list of results; each VerifyStart plays them up to the next final one.
 What happens is noted in FOLDER/log.
 """

@@ -9,13 +9,18 @@ run = "cargo build --locked"
 description = "Run tests"
 run = "cargo test --locked"
 
+[tasks.test-linux]
+description = "Run the Linux tests, or only those that are named"
+run = "/usr/bin/python3 tests/linux/run.py" # the system's own, which has dbus and gi
+depends = ["build"]
+
 [tasks.audit]
 description = "Look for known problems in our libraries"
 run = "mise exec cargo-audit@0.23.0 -- cargo-audit audit --deny unsound --deny yanked"
 
 [tasks.shellcheck]
 description = "Look for mistakes in our shell scripts"
-run = "mise exec shellcheck@0.12.0 -- shellcheck install.sh .github/build-static.sh tests/machine/vm.sh tests/machine/selinux.sh"
+run = "mise exec shellcheck@0.12.0 -- shellcheck install.sh .github/build-static.sh tests/system/vm.sh tests/system/selinux.sh"
 
 [tasks.lint]
 description = "Check formatting and lint code"

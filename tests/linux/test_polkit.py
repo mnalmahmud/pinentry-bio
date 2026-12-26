@@ -1,0 +1,54 @@
+"""The real Polkit: its dialog names the program and the key. Only the dialog program is ours."""
+import ast
+import subprocess
+import sys
+from pathlib import Path
+
+from helpers import desktop
+from helpers.agent import CACHE, tests, typed, wait_until, works
+from helpers.desktop import Agent, DesktopTest, alice, as_user, bob, git, save
+from helpers.private import policies
+
+PING = ["dbus-send", "--system", "--print-reply", "--dest=org.freedesktop.PolicyKit1", "/",
+        "org.freedesktop.DBus.Peer.Ping"]
+policy = policies / "io.github.mnalmahmud.pinentry-bio.policy"
+
+
+def setUpModule():
+    desktop.prepare(polkit=False)
+
+
+class RealPolkit(DesktopTest):
+    def start(self):
+        polkit = subprocess.Popen([Path("/usr/lib/polkit-1/polkitd"), "--no-debug"], stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL)
+        self.addCleanup(desktop.stop, polkit)
+        wait_until(lambda: works(*PING))
+
+    def shown(self):
+        """What the dialog says when a saved passphrase is needed."""
+        with git() as owner:
+            agent = Agent(pins=["typed"], options=(CACHE, owner))
+        agent.ask("SETDESC Unlock:%0A%22$(user) <a@b.c>%22%0A255-bit key, ID 12AB,%0Acreated today")
+        dialog = subprocess.Popen([sys.executable, "-c", (tests / "fakes/dialog.py").read_text(), str(agent.process.pid)],
+                                  stdout=subprocess.PIPE, text=True, **as_user())
+        self.addCleanup(desktop.stop, dialog)
+        assert dialog.stdout.readline() == "ready\n"
+        assert agent.getpin() == typed("typed")
+        agent.bye_unasked()
+        return ast.literal_eval(dialog.stdout.readline())
+
+    def test_the_dialog_names_program_and_key(self):
+        text = policy.read_text()
+        assert f"unix-user:{alice} unix-user:{bob}<" in text and "unix-user:65534" not in text
+        self.start()
+        save()
+        assert self.shown() == "git, started by claude, wants to use your key $(user) (a@b.c)"
+
+    def test_someone_who_came_after_the_installation_gets_the_policys_text(self):
+        text = policy.read_text()
+        self.addCleanup(policy.write_text, text)
+        policy.write_text(text.replace(f" unix-user:{alice}", ""))
+        self.start()
+        save()
+        assert self.shown() == "GnuPG wants to use your saved passphrase"

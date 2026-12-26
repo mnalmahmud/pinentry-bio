@@ -2,57 +2,52 @@
 """Installs and uses pinentry-bio on a Mac, with the real login Keychain. It changes the
 system it runs on: run it in a throwaway Mac after cargo build, as a normal user who can use
 sudo without a password. Approving needs a person, so try that by hand: see DEVELOPMENT.md."""
-import atexit, hashlib, os, subprocess, tempfile, time
+import atexit
+import hashlib
+import os
+import subprocess
+import sys
+import tempfile
+import time
 from pathlib import Path
 
-tests = Path(__file__).resolve().parents[1]
-installer, built = tests.parent / "install.sh", tests.parent / "target/debug/pinentry-bio"
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from helpers import agent
+from helpers.agent import CACHE, in_terminal, repo, run, tests
+
+installer, built = repo / "install.sh", repo / "target/debug/pinentry-bio"
 installed = Path("/usr/local/bin/pinentry-bio")
 folder = Path.home() / "Library/Application Support/pinentry-bio"
 work = Path(tempfile.mkdtemp())
 config = work / "config.toml"
-config.write_text(f'pinentry = "{tests / "fake_pinentry.py"}"\nlog_level = "debug"\n')
+config.write_text(f'pinentry = "{tests / "fakes/pinentry.py"}"\nlog_level = "debug"\n')
 env = {**os.environ, "FAKE_DIR": str(work)}
 
 
-def run(*command, ok=True, **options):
-    result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=options.pop("timeout", 100), **options)
-    assert not ok or result.returncode == 0, (command, result.returncode, result.stdout)
-    return result.stdout
-
-
-def ask(program, key, pins, confirms=""):
-    """One GETPIN, and what normal pinentry saw of it."""
-    for name, text in (("pins", pins), ("confirms", confirms), ("log", "")):
-        (work / name).write_text(text)
-    commands = f"OPTION allow-external-password-cache\nSETKEYINFO {key}\nSETDESC x\nOPTION owner={os.getpid()}/0 x\nSETTIMEOUT 3\nGETPIN\nBYE\n"
-    result = subprocess.run([program, "--config", config], input=commands, capture_output=True, text=True, timeout=60, env=env)
-    assert result.returncode == 0 and f"D {pins}\n" in result.stdout, result
-    return result, (work / "log").read_text()
+class Agent(agent.Agent):
+    def __init__(self, program=installed, **options):
+        super().__init__(program, "--config", config, folder=work, env=env,
+                         options=(CACHE, f"owner={os.getpid()}/0 x"), **options)
+        self.ask("SETTIMEOUT 3")
 
 
 def in_keychain(key):
     account = hashlib.sha256(key.encode()).hexdigest()
-    return account in run("security", "find-generic-password", "-s", "pinentry-bio", "-a", account, ok=False)
+    return account in run("security", "find-generic-password", "-s", "pinentry-bio", "-a", account, ok=None)
 
 
 def forget():
-    ours, theirs = os.openpty()
-    os.write(ours, b"yes\n")
-    output = run(installed, "--forget", stdin=theirs)
-    os.close(ours)
-    os.close(theirs)
-    return output
+    return in_terminal(installed, "--forget")
 
 
 # As built it lacks the Hardened Runtime, so it saves nothing.
-_, log = ask(built, "n/MAC", "right")
-assert "CONFIRM" not in log and not in_keychain("n/MAC"), log
-assert "✗ Can't save passphrases, because pinentry-bio isn't fully installed" in run(built, "--check", "--config", config, ok=False, env=env)
+Agent.types(built, key="n/MAC")
+assert not in_keychain("n/MAC")
+assert "✗ Can't save passphrases, because pinentry-bio isn't fully installed" in run(built, "--check", "--config", config, ok=None, env=env)
 
 print(run("sudo", installer, built), end="")
 run("codesign", "--verify", "--strict", installed)
-output = run(installed, "--check", "--config", config, ok=False, env=env)
+output = run(installed, "--check", "--config", config, ok=None, env=env)
 print(output, end="")
 assert "✓ Your login Keychain works, with 0 saved passphrases" in output
 # GitHub's Macs run with this protection off. pinentry-bio must then say so.
@@ -71,16 +66,15 @@ for program, loads in ((built, True), (installed, not protected)):
 print("other programs' code is kept out" if protected else "System Integrity Protection is off, and other programs' code gets in")
 
 if not protected:  # so nothing is saved, except in a debug build that is told to
-    _, log = ask(installed, "n/MAC", "right", "ok")
-    assert "CONFIRM" not in log and not in_keychain("n/MAC"), log
+    Agent.types(key="n/MAC")
+    assert not in_keychain("n/MAC")
     env["PINENTRY_BIO_TEST_SAVES_UNPROTECTED"] = "1"
-result, log = ask(installed, "n/MAC", "right", "ok")
-assert "SETOK Save\n" in log and "CONFIRM" in log and in_keychain("n/MAC"), (result, log)
+log = Agent.save(key="n/MAC")
+assert "SETOK Save\n" in log and in_keychain("n/MAC"), log
 # Now it wants approval. Nobody gives it here, so normal pinentry opens and nothing changes.
-result, log = ask(installed, "n/MAC", "typed")
-assert "PASSWORD_FROM_CACHE" not in result.stdout and "GETPIN" in log and "CONFIRM" not in log, (result, log)
-assert f'asked by {Path(run("ps", "-o", "comm=", "-p", str(os.getpid())).strip()).name}' in result.stderr and not (work / "user_data").read_text(), result.stderr
-print("not approved:", result.stderr.strip() or "closed after the time limit")
+noted = Agent.types(key="n/MAC").noted()
+assert f'asked by {Path(run("ps", "-o", "comm=", "-p", str(os.getpid())).strip()).name}' in noted and not (work / "user_data").read_text(), noted
+print("not approved:", noted.strip() or "closed after the time limit")
 assert in_keychain("n/MAC")
 
 # Over SSH nobody sees this Mac's screen, so the passphrase is typed in the terminal.
@@ -88,7 +82,7 @@ for name in ("host", "user"):
     run("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", work / name)
 (work / "sshd").write_text(f"Port 2222\nListenAddress 127.0.0.1\nHostKey {work}/host\nAuthorizedKeysFile {work}/user.pub\nStrictModes no\nPidFile {work}/sshd.pid\n")
 server = subprocess.Popen(["sudo", "/usr/sbin/sshd", "-D", "-e", "-f", work / "sshd"])
-atexit.register(lambda: run("sudo", "sh", "-c", f"kill $(cat {work}/sshd.pid)", ok=False))
+atexit.register(lambda: run("sudo", "sh", "-c", f"kill $(cat {work}/sshd.pid)", ok=None))
 
 
 def ask_over_ssh(settings):
@@ -97,7 +91,7 @@ def ask_over_ssh(settings):
     (work / "script").write_text(f"export FAKE_DIR={work} TERM=xterm GPG_TTY=$(tty)\n(echo OPTION ttyname=$GPG_TTY; cat {work}/commands) | "
                                  f"{installed} --config {settings}\n")
     return run("ssh", "-tt", "-q", "-p", "2222", "-i", work / "user", "-o", "StrictHostKeyChecking=no",
-               "-o", "UserKnownHostsFile=/dev/null", "127.0.0.1", "sh", work / "script", ok=False, timeout=60, stdin=subprocess.DEVNULL)
+               "-o", "UserKnownHostsFile=/dev/null", "127.0.0.1", "sh", work / "script", ok=None, timeout=60)
 
 
 time.sleep(2)
@@ -113,16 +107,18 @@ print("SSH: asks in the terminal")
 
 # Upgrading keeps it.
 run("sudo", installer, built)
-assert "works, with 1 saved passphrase\n" in run(installed, "--check", "--config", config, ok=False, env=env)
+assert "works, with 1 saved passphrase\n" in run(installed, "--check", "--config", config, ok=None, env=env)
 
-ask(installed, "n/NEVER", "right", "third")
+never = Agent(key="n/NEVER", pins=["right"], confirms="third")
+never.getpin()
+never.bye()
 assert len(list(folder.iterdir())) == 1 and not in_keychain("n/NEVER")
-assert "CONFIRM" not in ask(installed, "n/NEVER", "right")[1]
+Agent.types(key="n/NEVER")
 print("saving and never saving: work")
 
 # macOS asks the user before it gives an entry to another program, and nobody answers here.
 try:
-    output = run("security", "find-generic-password", "-s", "pinentry-bio", "-w", ok=False, timeout=10, stdin=subprocess.DEVNULL)
+    output = run("security", "find-generic-password", "-s", "pinentry-bio", "-w", ok=None, timeout=10)
 except subprocess.TimeoutExpired:
     output = ""
 assert "right" not in output, output

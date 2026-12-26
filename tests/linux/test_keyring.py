@@ -1,0 +1,185 @@
+"""The desktop keyring, against a fake one that can misbehave."""
+import json
+import time
+from pathlib import Path
+
+from helpers import desktop
+from helpers.desktop import (Agent, DesktopTest, GnuPG, Polkit, check, drain, files, forget, returns, save, shared,
+                             storage, types)
+
+folder = shared / "keyring"
+mode, items, log = folder / "mode", folder / "items", folder / "log"
+
+
+def setUpModule():
+    desktop.prepare(session_bus=True)
+    folder.mkdir()
+
+
+def stored():
+    return json.loads(items.read_text())
+
+
+def clear(**options):
+    agent = Agent(key=None, **options)
+    agent.ask("CLEARPASSPHRASE n/KEY")
+    agent.bye()
+    assert not files()
+
+
+class KeyringTest(DesktopTest):
+    """An empty and unlocked keyring, new for each test."""
+
+    def setUp(self):
+        super().setUp()
+        mode.write_text("open")
+        items.write_text("{}")
+        drain(log)
+        self.start()
+
+    def start(self):
+        self.addCleanup(desktop.stop, desktop.start_fake("keyring.py", folder))
+
+
+class NoKeyringAtFirst(KeyringTest):
+    def start(self):
+        pass
+
+    def test_the_folder_is_used_and_still_works_once_a_keyring_runs(self):
+        assert "are saved in a folder only" in check()
+        save("folder")
+        assert storage() == 3
+        super().start()
+        assert "are saved in your desktop keyring" in check()
+        returns("folder")
+        assert not drain(log)
+        clear()
+
+
+class Saving(KeyringTest):
+    def test_the_keyring_learns_neither_passphrase_nor_key(self):
+        save(" se%25cret ")
+        [entry], [item] = files(), stored().values()
+        assert storage() == 2 and item["value"] not in entry.read_bytes().hex()
+        received = drain(log)
+        assert "CreateItem" in received and "se%cret" not in received and "n/KEY" not in received
+        assert "se%cret" not in bytes.fromhex(item["value"]).decode("latin1")
+        returns(" se%25cret ")
+
+    def test_a_failure_saves_nothing_anywhere(self):
+        """The passphrase was still used, and nothing goes to the folder instead."""
+        for state in ("dismissed", "fake-success", "refuses", "forgets", "no-default", "hang"):
+            with self.subTest(state):
+                mode.write_text(state)
+                save(fails=True)
+                assert not files() and not stored()
+        mode.write_text("open")
+        save(fails=True, DBUS_SESSION_BUS_ADDRESS="tcp:host=localhost,port=1")
+        assert not files()
+
+    def test_a_locked_keyring_is_unlocked(self):
+        mode.write_text("locked")
+        save()
+        returns()
+
+    def test_a_keyring_that_never_answers_does_not_keep_gnupg_waiting(self):
+        """It gets 8 seconds in debug builds, and a minute in others."""
+        mode.write_text("silent")
+        agent, start = Agent(pins=["typed"], confirms="ok"), time.monotonic()
+        agent.getpin()
+        assert "CONFIRM" in agent.bye() and 6 < time.monotonic() - start < 20
+        assert "Prompt" in drain(log) and not files()
+
+    def test_gpg_agent_hands_the_session_bus_on(self):
+        gnupg = GnuPG()
+        self.addCleanup(gnupg.stop)
+        assert gnupg.sign("wrong\nright", "ok") == (True, 2, 1) and len(stored()) == 1
+        assert gnupg.sign() == (True, 0, 0)
+
+
+class Returning(KeyringTest):
+    def setUp(self):
+        super().setUp()
+        save(" se%25cret ")
+        drain(log)
+
+    def falls_back(self, **options):
+        """Normal pinentry opens, the entry stays and nothing is asked."""
+        before = [file.read_bytes() for file in files()]
+        types(**options)
+        assert before and [file.read_bytes() for file in files()] == before
+
+    def test_the_keyring_is_not_asked_before_approval(self):
+        Polkit.answers("no")
+        self.falls_back()
+        assert not drain(log)
+
+    def test_a_locked_keyring_is_unlocked(self):
+        """Also when it hides its items until then."""
+        for state in ("locked", "hidden"):
+            mode.write_text(state)
+            returns(" se%25cret ")
+            assert drain(log).count("Prompt") == 1 and mode.read_text() == "open"
+
+    def test_a_keyring_that_cannot_help_changes_nothing(self):
+        """The entry may still be fine, so nothing is offered."""
+        for state in ("dismissed", "fake-success", "hang"):
+            with self.subTest(state):
+                mode.write_text(state)
+                self.falls_back()
+        mode.write_text("open")
+        for address in ("", "unix:path=/nowhere", "unixexec:path=/usr/bin/touch,argv1=/tmp/ran"):
+            self.falls_back(DBUS_SESSION_BUS_ADDRESS=address)
+        assert not Path("/tmp/ran").exists()
+
+    def test_a_missing_changed_or_older_half_can_be_saved_again(self):
+        [old] = stored().values()
+
+        def alter(change):
+            [(key, item)] = stored().items()
+            items.write_text(json.dumps({key: {**item, "value": change(item["value"])}}))
+
+        flip = lambda: alter(lambda value: f"{int(value[:2], 16) ^ 1:02x}" + value[2:])
+        for spoil in (flip, lambda: alter(lambda _: old["value"]), lambda: alter(lambda _: ""),
+                      lambda: items.write_text("{}")):
+            spoil()
+            save("fresh")
+            assert len(stored()) == 1 and len(files()) == 1  # only one is left
+            returns("fresh")
+
+
+class Clearing(KeyringTest):
+    def test_never_shows_a_prompt(self):
+        for state in ("open", "locked"):
+            save()
+            drain(log)
+            mode.write_text(state)
+            clear()
+            assert not stored() and not drain(log)
+            mode.write_text("open")
+
+    def test_the_entry_goes_even_if_the_keyring_cannot_help(self):
+        save()
+        clear(DBUS_SESSION_BUS_ADDRESS="")
+        assert len(stored()) == 1
+
+    def test_forget_also_deletes_the_keyrings_copies(self):
+        """For one key, or all, even leftover ones."""
+        save()
+        clear(DBUS_SESSION_BUS_ADDRESS="")
+        grip = "A1" * 20
+        for key in (f"n/{grip}", "n/KEY"):
+            save(key=key)
+        before = len(stored())
+        assert "still has" not in forget(grip)
+        assert len(files()) == 1 and len(stored()) == before - 1
+        drain(log)
+        forget()
+        assert not files() and not stored() and "Prompt" not in drain(log)
+
+    def test_forget_says_when_the_keyring_keeps_its_copy(self):
+        save()
+        drain(log)
+        mode.write_text("asks-to-delete")
+        assert "still has encrypted copies" in forget()
+        assert not files() and len(stored()) == 1 and "Prompt" not in drain(log)

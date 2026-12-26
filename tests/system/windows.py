@@ -1,14 +1,16 @@
 """Tests the installed program with real GnuPG, on Windows and inside WSL, against the fake
 Windows Hello. It changes the computer, so only run it in a throwaway one, as administrator.
 
-Usage: python tests/windows/run.py [WSL distribution with GnuPG]
+Usage: python tests/system/windows.py [WSL distribution with GnuPG]
 """
 import os
 import shutil
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from helpers.agent import fake_answers, run
 
 examples = Path("target/debug/examples").resolve()
 folder = Path(os.environ["ProgramFiles"], "pinentry-bio")
@@ -17,13 +19,6 @@ settings = Path(os.environ["APPDATA"], "pinentry-bio", "config.toml")
 entries = Path(os.environ["LOCALAPPDATA"], "pinentry-bio")
 work = Path(tempfile.mkdtemp(prefix="pbio-"))
 os.environ.update(FAKE_DIR=str(work), HELLO_DIR=str(work), WSLENV="FAKE_DIR:HELLO_DIR")
-
-
-def run(*command, good=True, **options):
-    result = subprocess.run([str(part) for part in command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            encoding="utf-8", errors="replace", timeout=120, **options)
-    assert (result.returncode == 0) == good, f"{command}: {result.returncode}\n{result.stdout}"
-    return result.stdout
 
 
 def installer(*args):
@@ -46,9 +41,9 @@ def flow(where, shell):
     """A new key: save its passphrase, then sign with approval, then refuse."""
     def sign(pins="", confirms="", hello=""):
         shell("gpgconf --kill gpg-agent")
-        for name, text in (("pins", pins), ("confirms", confirms), ("hello", hello)):
-            (work / name).write_text(text)
-        take("hello.log"), take("log")
+        fake_answers(work, pins, confirms)
+        (work / "hello").write_text(hello)
+        take("hello.log")
         shell("gpg --batch --yes -o signed --sign message")
         return take("hello.log").splitlines(), take("log")
 

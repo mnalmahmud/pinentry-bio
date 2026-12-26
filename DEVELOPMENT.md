@@ -11,15 +11,28 @@ mise run lint
 mise run shellcheck
 mise run audit
 mise run test
-mise run build
-python3 tests/isolated/run.py
+mise run test-linux
 ```
 
-The last line needs Linux, `dbus-daemon`, `polkitd`, `swtpm`, and Python with `dbus` and `gi`. It uses private mounts, so your system is not changed. It also tests KDE's own keyring if `ksecretd` is installed, which CI does not have, so run it on a KDE desktop after changing `src/store/keyring.rs`.
+| In `tests` | What it has |
+| --- | --- |
+| `proxy.rs` | Passing messages through, on every system: `mise run test` |
+| `linux` | Everything else, in private mounts, so your system is not changed: `mise run test-linux` |
+| `system` | Installing and using it on a whole computer, which this changes |
+| `fakes` | Stand-ins for normal pinentry, Polkit, the keyring, the fingerprint reader and Windows Hello |
+| `helpers` | What the Python tests share: `agent.py` stands in for `gpg-agent` |
 
-On Windows, only `lint`, `audit`, `test` and `build` work, and `tests/windows/run.py`, which changes the computer. They use a fake Windows Hello, `tests/windows/webauthn.rs`: `mise run test` puts it beside the program, and `run.py` in the place of Windows' own.
+`test-linux` needs `dbus-daemon`, `polkitd`, `swtpm`, and Python with `dbus` and `gi`. To run only some tests, name them:
 
-The tests in `tests/machine` use a whole system. `vm.sh fedora` or `ubuntu` starts a virtual machine with SELinux or AppArmor, and needs podman, qemu, swtpm and `/dev/kvm`. `bsd.py` and `mac.py` change the computer they run on, so only use them in a throwaway one.
+```sh
+mise run test-linux test_tpm test_saving.Saving.test_gnome_can_save
+```
+
+CI does not have KDE's own keyring, so run `test_kde` on a KDE desktop after changing `src/store/keyring.rs`.
+
+On Windows, only `lint`, `audit`, `test` and `build` work, and `tests/system/windows.py`. They use a fake Windows Hello, `tests/fakes/webauthn.rs`: `mise run test` puts it beside the program, and `windows.py` in the place of Windows' own.
+
+In `tests/system`, `vm.sh fedora` or `ubuntu` runs `linux.py` in a virtual machine with SELinux or AppArmor. It needs podman, qemu, swtpm and `/dev/kvm`. Run the others only in a throwaway computer.
 
 ## Rules that must not break
 
@@ -108,6 +121,6 @@ Without the secrets `MACOS_CERTIFICATE_BASE64`, `MACOS_CERTIFICATE_PASSWORD` and
 - Try by hand on real hardware: save, `gpgconf --kill gpg-agent`, approve, sign. Then cancel, a wrong finger, and the login password. Nothing below has been tried with a person yet: Touch ID, a fingerprint reader, a real TPM, the Polkit dialog on a BSD desktop.
 - **Windows Hello with a person.** Its answers in the tests are made up from Microsoft's documentation. Try: save, `gpgconf --kill gpg-agent`, approve, sign; then cancel, a restart of the computer, and all of it in WSL. Also look whether Hello's window comes to the front.
 - WSL on an ARM computer: GitHub's ARM machines have no WSL, so CI only tests Windows itself there.
-- A Mac with System Integrity Protection on: `tests/machine/mac.py` must show that other programs' code is kept out. GitHub's Macs seem to have it off.
+- A Mac with System Integrity Protection on: `tests/system/mac.py` must show that other programs' code is kept out. GitHub's Macs seem to have it off.
 - `pinentry-mac` should ignore its own Keychain once the key identifier is hidden. That comes from reading its source.
 - Releases: notarizing the macOS build.

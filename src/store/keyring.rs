@@ -14,7 +14,7 @@ const SERVICE: &str = "org.freedesktop.secrets";
 const ROOT: &str = "/org/freedesktop/secrets";
 const SCHEMA: &str = "io.github.mnalmahmud.pinentry-bio";
 /// How long the person has to unlock the keyring. Shorter in debug builds, for the tests.
-const UNLOCK_LIMIT: Duration = Duration::from_secs(if cfg!(debug_assertions) { 15 } else { 60 });
+const UNLOCK_LIMIT: Duration = Duration::from_secs(if cfg!(debug_assertions) { 8 } else { 60 });
 
 type Attributes<'a> = HashMap<&'a str, &'a str>;
 /// Session, parameters, value and content type.

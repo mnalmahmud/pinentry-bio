@@ -2,11 +2,20 @@
 """Installs and uses pinentry-bio on a BSD, with the real Polkit and D-Bus. It changes the
 system it runs on: run it as root in a throwaway machine, after cargo build. Needs dbus,
 polkit, gnupg, and Python with dbus. GNOME Keyring and a TPM are used if present."""
-import atexit, ctypes, os, resource, shutil, signal, subprocess, sys, time
+import atexit
+import os
+import resource
+import shutil
+import signal
+import subprocess
+import sys
+import time
 from pathlib import Path
 
-from machine import (approve_all, as_alice, ask, env, fake, fake_pinentry, forget, home, prepare_alice, program, repo,
-                     returns, returns_after_a_finger, run, saves_and_returns, signs_with_gnupg, state, uid, with_gnome_keyring)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from helpers.agent import repo, run, typed
+from helpers.machine import (Agent, approve_all, as_alice, env, forget, home, prepare_alice, program, returns_after_a_finger,
+                             saves_and_returns, signs_with_gnupg, state, uid, with_gnome_keyring)
 
 system = os.uname().sysname
 installer, binary = repo / "install.sh", repo / "target/debug/pinentry-bio"
@@ -48,11 +57,11 @@ print(run("sh", installer, binary), end="", flush=True)
 
 
 def check():
-    output = run(program, "--check", ok=False, **as_alice)
+    output = run(program, "--check", ok=None, **as_alice)
     print(output, end="", flush=True)
     assert "can't read your saved passphrases" in output and "a Polkit rule on this computer approves" in output
     assert "✓ GnuPG uses pinentry-bio" in output
-    assert "✓ GnuPG uses pinentry-bio" in run("sh", "-c", "pinentry-bio --check", ok=False, **as_alice)  # found through PATH
+    assert "✓ GnuPG uses pinentry-bio" in run("sh", "-c", "pinentry-bio --check", ok=None, **as_alice)  # found through PATH
     assert ("✓ Extra protection is on" in output) == (system == "OpenBSD")
     assert ("✓ Your passphrases are locked" in output) == tpm
     return output
@@ -65,9 +74,10 @@ if tpm:
     os.chmod("/dev/tpm0", 0o600)
     tpm = False
 saves_and_returns("n/FOLDER")
-fake_pinentry(pins="typed", confirms="cancel")
-errors = ask("n/OTHER")[2]
-assert ("asked by python" in errors) == (system == "OpenBSD"), errors
+agent = Agent(key="n/OTHER", pins=["typed"], confirms="cancel")
+assert agent.getpin() == typed("typed")
+agent.bye()
+assert ("asked by python" in agent.noted()) == (system == "OpenBSD"), agent.noted()
 logs = b"".join(log.read_bytes() for log in Path("/var/log").iterdir() if log.is_file())
 assert b"returning the saved passphrase of key n/FOLDER to " in logs, "not logged"
 print("folder: works", flush=True)
@@ -92,20 +102,16 @@ assert own.stat().st_mode & 0o7777 == 0o700 and all(f.stat().st_mode & 0o7777 ==
 for who in (as_alice, as_bob):
     for target in (state, own):
         assert "ermission denied" in run("ls", target, ok=False, **who)
-fake_pinentry(pins="typed")
-assert "D right" not in ask("n/FOLDER", **as_bob)[0]
-fake_pinentry(pins="typed")
-root = {"user": 0, "group": 0, "env": {**env, "HOME": "/root"}}
 Path("/etc/pinentry-bio/config.toml").write_text('pinentry = "/usr/local/bin/pinentry-fake"\nlog_level = "info"\n')
-output, _, errors = ask("n/FOLDER", **root)
-assert "D typed\n" in output and "root is never served" in errors and not (state / "0").exists(), (output, errors)
+agent = Agent(key="n/FOLDER", pins=["typed"], confirms="cancel", **as_bob)
+assert agent.getpin() == typed("typed")
+agent.bye()
+agent = Agent.types(key="n/FOLDER", user=0, group=0, env={**env, "HOME": "/root"})
+assert "root is never served" in agent.noted() and not (state / "0").exists(), agent.noted()
 
-fake_pinentry()
 resource.setrlimit(resource.RLIMIT_CORE, (resource.RLIM_INFINITY, resource.RLIM_INFINITY))
 in_home = {**as_alice, "cwd": home}  # where alice's programs can leave their memory in a file
-process = subprocess.Popen([program], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **in_home)
-process.stdout.readline()
-time.sleep(0.3)
+process = Agent(key=None, **in_home).process
 group = int(run("stat", "-f", "%g", state))
 pid = str(process.pid)
 for line in run("ps", "-axo", "pid,ppid,rgid,svgid,command").splitlines():  # both it and normal pinentry
@@ -125,16 +131,17 @@ assert list(home.glob("*.core")), "nothing leaves its memory here, so the line a
 print("other users, root and debuggers are kept out", flush=True)
 
 told = forget("n/FOLDER")
-fake_pinentry(pins="typed", confirms="cancel")
-assert "D typed\n" in ask("n/FOLDER")[0], told
+agent = Agent(key="n/FOLDER", pins=["typed"], confirms="cancel")
+assert agent.getpin() == typed("typed"), told
+agent.bye()
 
 saves_and_returns("n/KEPT")
 run("sh", installer, binary)  # upgrade
-returns("n/KEPT")
+Agent.returns(key="n/KEPT")
 run("sh", installer, "--uninstall")
 assert not Path(program).exists() and own.is_dir()
 run("sh", installer, binary)
-returns("n/KEPT")
+Agent.returns(key="n/KEPT")
 run("sh", installer, "--purge")
 assert not state.exists() and not Path("/etc/pinentry-bio").exists() and "pinentry-bio" not in Path("/etc/group").read_text()
 print(system + ": passed", flush=True)

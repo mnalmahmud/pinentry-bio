@@ -64,12 +64,12 @@ tempfile = "3.27.0"
 # A fake Windows Hello for the tests.
 [[example]]
 name = "webauthn"
-path = "tests/windows/webauthn.rs"
+path = "tests/fakes/webauthn.rs"
 crate-type = ["cdylib"]
 
 [[example]]
 name = "pinentry"
-path = "tests/windows/pinentry.rs"
+path = "tests/fakes/pinentry.rs"
 
 [lints.clippy]
 pedantic = { level = "warn", priority = -1 }

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Runs confined.py in a throwaway virtual machine, with the system's own kernel, the files
+# Runs linux.py in a throwaway virtual machine, with the system's own kernel, the files
 # of a container image, and an emulated TPM. The kernel matters: some do not enforce
 # AppArmor's D-Bus rules. Needs podman, qemu, swtpm and /dev/kvm, not root.
 # Usage: vm.sh fedora|ubuntu
@@ -37,7 +37,7 @@ cat >"$work/src/start" <<'EOF'
 [ "$(tty)" = /dev/ttyS0 ] || return 0
 export PYTHON_COLORS=0
 sysctl -q kernel.printk="1 4 1 7" kernel.printk_ratelimit=0
-python3 /src/tests/machine/confined.py 2>&1 || { echo "confined: FAILED"; journalctl -b -o cat --no-pager | grep -i denied | tail -20; }
+python3 /src/tests/system/linux.py 2>&1 || { echo "linux: FAILED"; journalctl -b -o cat --no-pager | grep -i denied | tail -20; }
 systemctl poweroff -ff
 EOF
 cat >"$work/Containerfile" <<EOF
@@ -67,4 +67,4 @@ if [ "$lsm" = selinux ]; then
     boot selinux=1 enforcing=0 init=/src/label | grep labelled
 fi
 boot selinux=1 enforcing=1 apparmor=1 systemd.unit=multi-user.target | tee "$work/log"
-grep -q 'confined: passed' "$work/log"
+grep -q 'linux: passed' "$work/log"
