@@ -69,6 +69,9 @@ def flow(where, shell, starter):
 assert not entries.exists(), "run this on a throwaway computer"
 installer("-Binary", "target\\debug\\pinentry-bio.exe")
 shutil.copy(examples / "webauthn.dll", folder)
+# Without settings, it finds the window that came with Gpg4win.
+text = run(program, "--check")
+assert "Your passphrase window works" in text, text
 settings.parent.mkdir(parents=True, exist_ok=True)
 settings.write_text(f"pinentry = '{examples / 'pinentry.exe'}'\n")
 

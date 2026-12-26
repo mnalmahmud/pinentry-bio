@@ -16,6 +16,8 @@ python3 tests/isolated/run.py
 
 The last line needs Linux, `dbus-daemon`, `swtpm`, and Python with `dbus` and `gi`. It uses private mounts, so your system is not changed.
 
+On Windows, only `lint`, `audit`, `test` and `build` work, and `tests/windows/run.py`, which changes the computer. They use a fake Windows Hello, `tests/windows/webauthn.rs`: Windows loads a library beside the program before its own.
+
 The tests in `tests/machine` use a whole system. `vm.sh fedora`, `ubuntu` or `debian` starts a virtual machine with SELinux or AppArmor, and needs podman, qemu, swtpm and `/dev/kvm`. `bsd.py` and `mac.py` change the computer they run on, so only use them in a throwaway one.
 
 ## Rules that must not break
@@ -28,6 +30,8 @@ The tests in `tests/machine` use a whole system. `vm.sh fedora`, `ubuntu` or `de
 - Before a saved passphrase is returned, the system log gets a line with the key and the program. Otherwise malware that got one could hide it by stopping us.
 - The sandbox starts after normal pinentry and the folder are open, and before anything else.
 
+- On Windows, only Hello's key opens an entry. Never add a way around it, such as a stored key with a separate yes or no question: every program of the user could read that key.
+
 ## What it cannot stop
 
 - Root.
@@ -37,6 +41,8 @@ The tests in `tests/machine` use a whole system. `vm.sh fedora`, `ubuntu` or `de
 - A program that uses `gpg-agent` while that still remembers a passphrase.
 - Passphrases that normal pinentry saved in the keyring before. They stay there until you delete them.
 - A stolen computer, not only its disk: the thief can start it and use its TPM. Disk encryption prevents that.
+- On Windows, a program running as you that asks Hello for our key itself. Hello's window then names our site, but not the program. If you approve, it gets the keys of up to two entries.
+- On Windows, a program running as you that reads our memory just after you approve. Windows does not separate the programs of one user.
 - Old copies of deleted entries in backups and snapshots of `/var/lib/pinentry-bio`, or `/var/db/pinentry-bio` on the BSDs. Only on btrfs does the installer keep them out of system snapshots.
 
 What limits the damage is the line in the system log before each returned passphrase, which other programs of the user cannot prevent. Without systemd it is in `/var/log/auth.log`, `authlog` or `secure`.
@@ -45,6 +51,8 @@ What limits the damage is the line in the system log before each returned passph
 
 - Under SELinux or AppArmor, a configuration outside `~/.config/pinentry-bio` and `/etc/pinentry-bio` cannot be read, also through `XDG_CONFIG_HOME` or `--config`.
 - AppArmor only starts a normal pinentry from the usual `bin` folders. For another, add `/path/to/it Ux,` to `/etc/apparmor.d/local/pinentry-bio` and run `install.sh` again.
+- In WSL, the program that asks is unknown: `gpg-agent` names it by a number that only WSL understands.
+- Windows Hello says little about who asks, so we show a line of text above its window.
 - A mistake in the configuration turns saving and returning off until it is fixed.
 - Without a Polkit agent, a notification asks for the fingerprint reader directly. That needs a notification service.
 - `--purge` on macOS leaves the Keychain alone, so run `--forget` first.
@@ -59,11 +67,11 @@ Changing it makes saved passphrases unreadable, so a change needs a new version 
 | --- | --- |
 | `PBIO` | 4 bytes |
 | Version, `1` | 1 byte |
-| Storage: 1 TPM, 2 keyring, 3 folder | 1 byte |
-| User ID | 4 bytes |
-| Account name | variable |
+| Storage: 1 TPM, 2 keyring, 3 folder, 4 Windows Hello | 1 byte |
+| User ID, or 0 on Windows | 4 bytes |
+| Account name, or the SID on Windows | variable |
 | Key identifier | variable |
-| Key: 32 bytes, or sealed by the TPM | variable |
+| Key: 32 bytes, or sealed by the TPM. On Windows, the 32 bytes that Hello makes the key from, then the number of our key in Hello | variable |
 | Nonce (24 bytes), then the encrypted passphrase with its tag. With storage 2 this part is in the keyring | the rest |
 
 The file is named by the SHA-256 of the key identifier. Everything before the nonce is authenticated. An empty `<name>.never` file means "never ask for this key". macOS uses none of this, only the markers: entries are Keychain items.
@@ -78,6 +86,7 @@ Code for one platform is in its own file or `cfg_select!` arm, so it is only com
 | FreeBSD | Polkit, else fprintd | TPM, else keyring, else folder | none |
 | OpenBSD | Polkit, else fprintd | keyring, else folder | `pledge` and `unveil` |
 | macOS | Touch ID or password | login Keychain | none; the Hardened Runtime keeps other code out |
+| Windows | Windows Hello | folder, with keys from Windows Hello | none |
 
 ## Releasing
 
@@ -98,6 +107,8 @@ Without the secrets `MACOS_CERTIFICATE_BASE64`, `MACOS_CERTIFICATE_PASSWORD` and
 ## Not done yet
 
 - Try by hand on real hardware: save, `gpgconf --kill gpg-agent`, approve, sign. Then cancel, a wrong finger, and the login password. Nothing below has been tried with a person yet: Touch ID, a fingerprint reader, a real TPM, the Polkit dialog on a BSD desktop.
+- **Windows Hello with a person.** Its answers in the tests are made up from Microsoft's documentation. Try: save, `gpgconf --kill gpg-agent`, approve, sign; then cancel, a restart of the computer, and all of it in WSL. Also look whether Hello's window comes to the front.
+- Windows on ARM: the x86-64 program should run there, but nobody has tried.
 - A Mac with System Integrity Protection on: `tests/machine/mac.py` must show that other programs' code is kept out. GitHub's Macs seem to have it off.
 - `pinentry-mac` should ignore its own Keychain once the key identifier is hidden. That comes from reading its source.
 - Releases: notarizing the macOS build.

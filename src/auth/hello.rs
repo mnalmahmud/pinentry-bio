@@ -14,6 +14,7 @@ use windows_sys::{
         Foundation::{
             ERROR_CANCELLED, ERROR_TIMEOUT, HWND, NTE_NO_KEY, NTE_NOT_FOUND, NTE_USER_CANCELLED,
         },
+        Graphics::Gdi::CreateFontW,
         Networking::WindowsWebServices::{
             WEBAUTHN_ASSERTION, WEBAUTHN_AUTHENTICATOR_GET_ASSERTION_OPTIONS,
             WEBAUTHN_AUTHENTICATOR_MAKE_CREDENTIAL_OPTIONS, WEBAUTHN_CLIENT_DATA,
@@ -30,8 +31,8 @@ use windows_sys::{
         UI::WindowsAndMessaging::{
             CreateWindowExW, DestroyWindow, DispatchMessageW, GetMessageW, GetSystemMetrics,
             HWND_TOPMOST, MSG, PostThreadMessageW, SM_CXSCREEN, SM_CYSCREEN, SWP_NOMOVE,
-            SWP_NOSIZE, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowPos, WM_QUIT, WS_BORDER,
-            WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+            SWP_NOSIZE, SWP_SHOWWINDOW, SendMessageW, SetForegroundWindow, SetWindowPos, WM_QUIT,
+            WM_SETFONT, WS_BORDER, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
         },
     },
     core::HRESULT,
@@ -324,11 +325,11 @@ fn in_window<T: Send + 'static>(
     text: &str,
     action: impl FnOnce(HWND) -> T + Send + 'static,
 ) -> Result<T> {
-    const WIDTH: i32 = 640;
+    const WIDTH: i32 = 900;
     const HEIGHT: i32 = 60;
-    /// `SS_CENTER | SS_CENTERIMAGE | SS_NOPREFIX`
-    const CENTERED: u32 = 0x1 | 0x200 | 0x80;
-    let (class, text) = (wide("STATIC"), wide(text));
+    /// `SS_CENTER | SS_CENTERIMAGE | SS_NOPREFIX | SS_ENDELLIPSIS`
+    const ONE_LINE: u32 = 0x1 | 0x200 | 0x80 | 0x4000;
+    let (class, text, font) = (wide("STATIC"), wide(text), wide("Segoe UI"));
     // SAFETY: the texts live until the window is gone. This thread makes, serves and destroys
     // it. `action` only names it.
     unsafe {
@@ -336,7 +337,7 @@ fn in_window<T: Send + 'static>(
             WS_EX_TOPMOST,
             class.as_ptr(),
             text.as_ptr(),
-            WS_POPUP | WS_BORDER | WS_VISIBLE | CENTERED,
+            WS_POPUP | WS_BORDER | WS_VISIBLE | ONE_LINE,
             (GetSystemMetrics(SM_CXSCREEN) - WIDTH) / 2,
             GetSystemMetrics(SM_CYSCREEN) / 8,
             WIDTH,
@@ -347,6 +348,9 @@ fn in_window<T: Send + 'static>(
             ptr::null(),
         );
         ensure!(!window.is_null(), "no window can be shown here");
+        // The old font of Windows 3 is still the default. Ending the program frees this one.
+        let font = CreateFontW(22, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, font.as_ptr());
+        SendMessageW(window, WM_SETFONT, font as usize, 0);
         // The agent wants its helpers hidden, and Windows applies that to our first window.
         let how = SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW;
         SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0, how);

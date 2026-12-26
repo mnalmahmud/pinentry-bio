@@ -41,13 +41,28 @@ jobs:
       - run: mise run test
       - run: mise run build
       - run: mise exec -- cargo build --locked --examples
-      - run: choco install -y --no-progress gnupg
+      # It installs, but never ends here. So wait for the files, not for the installer.
+      - run: |
+          Start-Process choco -ArgumentList 'install -y --no-progress gpg4win'
+          $folders = 'C:\Program Files', 'C:\Program Files (x86)'
+          foreach ($try in 1..60) {
+              Start-Sleep 5
+              $gpg = $folders | ForEach-Object { "$_\GnuPG\bin" } | Where-Object { Test-Path "$_\gpg.exe" }
+              $window = $folders | Where-Object { Test-Path "$_\Gpg4win\bin\pinentry.exe" }
+              if ($gpg -and $window) { Start-Sleep 5; $gpg >> $env:GITHUB_PATH; exit 0 }
+          }
+          Get-ChildItem -Recurse -Filter pinentry*.exe $folders -ErrorAction Ignore | ForEach-Object FullName
+          exit 1
       - run: wsl --install -d Ubuntu-24.04 --no-launch
       - run: wsl -d Ubuntu-24.04 -u root -- sh -c "command -v gpg || (apt-get update -q && apt-get install -yq gnupg)"
-      - run: |
-          $env:PATH = "C:\Program Files (x86)\GnuPG\bin;C:\Program Files\GnuPG\bin;$env:PATH"
-          $env:PYTHONUTF8 = 1
-          python tests/windows/run.py Ubuntu-24.04
+      - run: python -X utf8 tests/windows/run.py Ubuntu-24.04
+        env:
+          HELLO_SHOT: ${{ runner.temp }}\shot.png
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shot
+          path: ${{ runner.temp }}\shot.png
   audit:
     runs-on: ubuntu-26.04
     steps:

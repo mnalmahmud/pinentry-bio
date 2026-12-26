@@ -45,6 +45,7 @@ security-framework = "3.7.0"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = [
+    "Win32_Graphics_Gdi",
     "Win32_Networking_WindowsWebServices",
     "Win32_Security_Authorization",
     "Win32_System_Com",

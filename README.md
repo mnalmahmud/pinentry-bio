@@ -6,6 +6,8 @@ Type a passphrase once and choose **Save**. Next time, a touch or your login pas
 
 Works on Linux, FreeBSD, OpenBSD and macOS. **Still new:** nobody has tried Touch ID or a real fingerprint reader with it yet.
 
+[Windows 11](#windows), also with WSL, is a **preview**: only our tests have used it, with a fake Windows Hello.
+
 ## Install
 
 **1. Install what it needs.** You already need a working GnuPG.
@@ -38,6 +40,31 @@ Then restart the agent and check that everything works:
 gpgconf --kill gpg-agent
 pinentry-bio --check
 ```
+
+### Windows
+
+You need Windows 11 with a PIN, fingerprint or face set up in Settings > Accounts > Sign-in options, and [Gpg4win](https://www.gpg4win.org), also if you only use GnuPG in WSL. Your passphrase window comes from it.
+
+Download the Windows archive from the [releases](https://github.com/mnalmahmud/pinentry-bio/releases) and unpack it. In its folder, open a terminal as administrator and run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File install.ps1
+```
+
+Then add one line to `gpg-agent.conf`, and run `gpgconf --kill gpg-agent`:
+
+| You use GnuPG | File | Line |
+| --- | --- | --- |
+| on Windows | `%APPDATA%\gnupg\gpg-agent.conf` | `pinentry-program C:\Program Files\pinentry-bio\pinentry-bio.exe` |
+| in WSL | `~/.gnupg/gpg-agent.conf` in WSL | `pinentry-program /mnt/c/Program Files/pinentry-bio/pinentry-bio.exe` |
+
+To check that everything works, run this in PowerShell. Wherever this page says `pinentry-bio`, use the same full path:
+
+```powershell
+& "C:\Program Files\pinentry-bio\pinentry-bio.exe" --check
+```
+
+The first time you save a passphrase, Windows Hello asks you three times: once to make a key, and twice to make sure that it always works.
 
 ### Use a fingerprint reader
 
@@ -85,16 +112,18 @@ sudo ./install.sh
 | Uninstall, but keep what is saved | `sudo ./install.sh --uninstall` |
 | Uninstall and delete everything, for all users | `sudo ./install.sh --purge` (on a Mac, first `pinentry-bio --forget`) |
 
+On Windows, what used your passphrases is in the Event Viewer under Windows Logs > Application. To uninstall, run `install.ps1 -Uninstall` the way you installed it, and `--forget` before that to delete everything.
+
 GnuPG remembers a passphrase for 10 minutes, or 30 for SSH keys, so it won't ask every time.
 
 Settings are optional: copy [config.toml](assets/config.toml) to `~/.config/pinentry-bio/config.toml`.
 
 ## Is it safe?
 
-Saved passphrases are encrypted, and other users and programs cannot read them. The key is kept in your computer's TPM chip if it has one. On a Mac, they are in your Keychain.
+Saved passphrases are encrypted, and other users and programs cannot read them. The key is kept in your computer's TPM chip if it has one. On a Mac, they are in your Keychain. On Windows, only Windows Hello can open them, so other programs can copy the files but not read them.
 
 - **Encrypt your disk.** Without a TPM or a desktop keyring, a thief with your disk could read what you saved.
-- **Cancel any approval you didn't expect**, and then the passphrase window that opens next. The approval window names the key, the program and what started it, such as "git, started by code", but malware can lie about all of them. On FreeBSD, the program is always "GnuPG".
+- **Cancel any approval you didn't expect**, and then the passphrase window that opens next. The approval window names the key, the program and what started it, such as "git, started by code", but malware can lie about all of them. On FreeBSD and in WSL, the program is always "GnuPG".
 - **Never add anyone to the `pinentry-bio` group.** It would remove their protection.
 - **Use a security key**, such as a YubiKey, for keys that matter most. Malware on your account can still trick or watch you.
 

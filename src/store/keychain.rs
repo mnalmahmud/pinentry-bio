@@ -255,12 +255,15 @@ mod tests {
         };
         let id = format!("test/{}", std::process::id());
         let id = id.as_bytes();
+        let asker = crate::auth::request::Asker::default();
+        let request = Request::new(&asker, None);
+        let load = || store.load(id, &request, Duration::ZERO);
         assert!(!store.contains(id));
-        assert!(matches!(store.load(id).await?, Loaded::Unreadable(_)));
+        assert!(matches!(load().await?, Loaded::Unreadable(_)));
         store.delete(id).await?;
         for text in [&b"first"[..], b"p\xc3\xa4ss %\n", &[b'x'; 255]] {
             store.save(id, text).await?;
-            let loaded = store.load(id).await?;
+            let loaded = load().await?;
             assert!(matches!(loaded, Loaded::Passphrase(found) if found[..] == *text));
         }
         assert!(store.contains(id) && !store.contains(b"test/other"));
