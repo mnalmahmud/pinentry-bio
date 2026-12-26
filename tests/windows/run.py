@@ -91,6 +91,14 @@ if len(sys.argv) > 1:
     line = "pinentry-program /mnt/c/Program Files/pinentry-bio/pinentry-bio.exe"
     # Each command is a terminal of its own, so the agent outlives the one that started it.
     run(*inside, f"mkdir -m 700 -p ~/.gnupg; echo '{line}' >~/.gnupg/gpg-agent.conf; echo test >~/message")
+    def look(command):  # DEBUG
+        got = subprocess.run([*inside, command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+        print("$", command, "->", got.returncode, got.stdout.decode("utf-8", "replace").replace("\0", ""), flush=True)
+    exe = "'/mnt/c/Program Files/pinentry-bio/pinentry-bio.exe'"
+    look("uname -a; cat /etc/wsl.conf; env | grep -i 'wsl\\|fake\\|hello'; ls -l /run/WSL; id; cat ~/.gnupg/gpg-agent.conf; ls -l " + exe)
+    look(f"printf 'BYE\\n' | {exe}; echo $?")
+    look(f"cd /; printf 'BYE\\n' | env -i WSLENV=$WSLENV FAKE_DIR=\"$FAKE_DIR\" HELLO_DIR=\"$HELLO_DIR\" {exe}; echo $?")
+    look("gpgconf --kill gpg-agent; printf 'debug-pinentry\\ndebug ipc\\nlog-file /tmp/agent.log\\nverbose\\n' >>~/.gnupg/gpg-agent.conf; cp ~/.gnupg/gpg-agent.conf /root/x || true; gpg-connect-agent 'GET_PASSPHRASE --data x x x x' /bye; tail -40 /tmp/agent.log")
     flow("WSL", lambda command: run(*inside, "cd; " + command))
     # An agent whose terminal is closed must still reach Windows.
     (work / "hello").write_text("")
