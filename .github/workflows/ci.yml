@@ -62,9 +62,8 @@ jobs:
       - &test
         name: Run unit tests
         run: mise run test
-      - &build
-        name: Build
-        run: mise run build
+      - name: Build # as for a release, but with the parts that only the tests use
+        run: .github/build-linux.sh
       - name: Run integration tests
         run: sudo python3 tests/isolated/run.py
       - name: Upload binary
@@ -124,7 +123,9 @@ jobs:
         run: brew install pinentry-mac
       - *lint
       - *test
-      - *build
+      - &build
+        name: Build
+        run: mise run build
       - name: Run integration tests
         run: python3 tests/machine/mac.py
 

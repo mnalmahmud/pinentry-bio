@@ -1,4 +1,6 @@
 //! Returns saved `GnuPG` passphrases after approval.
+#[cfg(unix)]
+mod account;
 mod auth;
 #[cfg(all(unix, not(target_os = "macos")))]
 mod bus;

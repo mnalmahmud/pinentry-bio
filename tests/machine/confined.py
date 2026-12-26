@@ -65,6 +65,9 @@ device.unlink()  # as at each start, when udev makes it
 run("udevadm", "trigger", "--action=add", "--settle", "/dev/tpmrm0")
 assert "✓ The TPM chip works" in check()
 quiet("--check")
+stranger = run(program, "--check", ok=False, **as_alice | dict(user=4242, group=4242))
+assert "no account name" in stranger, stranger  # so it asked getent
+quiet("getent")
 saves_and_returns("n/TPM")
 assert "returning the saved passphrase of key n/TPM to python" in run("journalctl", "-b", "-t", "pinentry-bio"), "not logged"
 fake_pinentry(pins="typed", confirms="cancel")

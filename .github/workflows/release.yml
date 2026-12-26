@@ -53,24 +53,18 @@ jobs:
         with:
           persist-credentials: false
       # Each way of building leaves the program in the main folder.
+      - name: Build (Linux)
+        if: startsWith(matrix.name, 'linux')
+        run: .github/build-linux.sh --release && cp target/release/pinentry-bio .
       - name: Set up Rust
-        if: '!matrix.bsd'
+        if: runner.os != 'Linux'
         uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           cache: false
-      - name: Install dependencies
-        if: runner.os == 'Linux' && !matrix.bsd
-        run: sudo apt-get update && sudo apt-get install -y libtss2-dev pkg-config
       - name: Build
-        if: '!matrix.bsd'
+        if: runner.os != 'Linux'
         shell: bash
         run: mise exec -- cargo build --locked --release && cp target/release/pinentry-bio .
-      - name: Check that it runs with glibc 2.39
-        if: startsWith(matrix.name, 'linux')
-        run: |
-          newest=$(objdump -T pinentry-bio | grep -o 'GLIBC_[0-9.]\+' | sort -Vu | tail -1)
-          echo "needs $newest"
-          test "$(printf '%s\n' "$newest" GLIBC_2.39 | sort -V | tail -1)" = GLIBC_2.39
       - name: Build and install (FreeBSD)
         if: matrix.bsd == 'freebsd'
         uses: vmactions/freebsd-vm@ce0e1b31d546d0c27ad43c9ec18f10bca2487915 # v1.6.1

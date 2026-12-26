@@ -10,12 +10,12 @@ common="systemd fprintd sudo python3 gnome-keyring e2fsprogs"
 case $name in
     fedora)
         from=registry.fedoraproject.org/fedora:45 lsm=selinux
-        get="dnf -y -q install $common selinux-policy-targeted policycoreutils libselinux-utils systemd-udev systemd-pam polkit dbus-broker gnupg2 pinentry tpm2-tss util-linux util-linux-script passwd shadow-utils python3-dbus procps-ng kernel-core dracut"
+        get="dnf -y -q install $common selinux-policy-targeted policycoreutils libselinux-utils systemd-udev systemd-pam polkit dbus-broker gnupg2 pinentry util-linux util-linux-script passwd shadow-utils python3-dbus procps-ng kernel-core dracut"
         kernel='dracut -q --no-hostonly --kver "$(ls /lib/modules)" /boot/start-initrd && cp /lib/modules/*/vmlinuz /boot/start-kernel' ;;
     ubuntu)
         from=docker.io/library/ubuntu:26.04 lsm=apparmor
         kernel='cp /boot/initrd.img-* /boot/start-initrd && cp /boot/vmlinuz-* /boot/start-kernel'
-        get="apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends $common apparmor systemd-sysv udev polkitd dbus dbus-user-session libpam-systemd gnupg pinentry-curses libtss2-dev python3-dbus procps linux-image-virtual initramfs-tools" ;;
+        get="apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends $common apparmor systemd-sysv udev polkitd dbus dbus-user-session libpam-systemd gnupg pinentry-curses python3-dbus procps linux-image-virtual initramfs-tools" ;;
     *) echo "unknown: $name" >&2; exit 2 ;;
 esac
 work=$(mktemp -d "${TMPDIR:-/tmp}/pbio-vm.XXXXXX")

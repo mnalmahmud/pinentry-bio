@@ -1,12 +1,13 @@
 //! Our folder on Unix, always reached through its open handle.
 use super::Store;
+use crate::account::{self, Account};
 use anyhow::{Context as _, Result, ensure};
 use nix::{
     dir::Dir,
     errno::Errno,
     fcntl::{AtFlags, OFlag, openat, renameat},
     sys::stat::{FileStat, Mode, fchmod, fstat, fstatat},
-    unistd::{UnlinkatFlags, User, fsync, geteuid, getuid, unlinkat},
+    unistd::{UnlinkatFlags, fsync, geteuid, getuid, unlinkat},
 };
 use std::{fs::File, io::Write as _, os::fd::OwnedFd};
 
@@ -66,11 +67,11 @@ impl Store {
 }
 
 /// The user running us, never a name from the environment. Refuses users we cannot serve.
-pub fn served_user() -> Result<User> {
+pub fn served_user() -> Result<Account> {
     let user = getuid();
     ensure!(!user.is_root(), "root is never served");
     ensure!(user == geteuid(), "real and effective users differ");
-    User::from_uid(user)?.context("this user has no account name")
+    account::own()?.context("this user has no account name")
 }
 
 pub fn check_private(folder: &OwnedFd, shown: &str) -> Result<()> {

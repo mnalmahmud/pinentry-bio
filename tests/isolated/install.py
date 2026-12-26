@@ -53,6 +53,19 @@ assert not session.end()
 own = state / str(alice)
 assert mode(own)[:2] == (0o700, alice)
 
+# An account that only getent knows, as from sssd. It gets no rights of ours either.
+carol, getent = 64003, "/usr/bin/getent"
+check(carol, "no account name", False)
+answer = Path("/tmp/getent")
+answer.write_text(f"""#!/bin/sh
+[ "$(id -G)" = {carol} ] && [ -z "$KEPT" ] && [ "$*" = "passwd {carol}" ] && echo carol:x:{carol}:{carol}::/nonexistent:/bin/sh
+""")
+answer.chmod(0o755)
+subprocess.run(["mount", "--bind", answer, getent], check=True)
+assert "Other programs cannot read" in run(program, "--check", uid=carol, KEPT="1").stdout
+subprocess.run(["umount", getent], check=True)
+assert mode(state / str(carol))[:2] == (0o700, carol)
+
 # Only pinentry-bio gets in, even though alice owns the folder.
 entry = own / "entry"
 entry.write_text("PBIOsecret = 1\n")

@@ -132,8 +132,7 @@ fn own_settings_file() -> Option<PathBuf> {
 
 #[cfg(unix)]
 fn gnupg_folder() -> Option<PathBuf> {
-    let user = nix::unistd::User::from_uid(nix::unistd::getuid()).ok()??;
-    Some(user.dir.join(".gnupg"))
+    Some(crate::account::own().ok()??.home.join(".gnupg"))
 }
 
 #[cfg(windows)]

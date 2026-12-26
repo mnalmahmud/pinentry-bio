@@ -78,8 +78,8 @@ impl Config {
 /// The account database, not HOME, decides whose configuration this is.
 #[cfg(unix)]
 fn places() -> Result<Vec<PathBuf>> {
-    let home = nix::unistd::User::from_uid(nix::unistd::getuid())?.map(|user| user.dir);
-    let user = home.map(|home| home.join(".config/pinentry-bio/config.toml"));
+    let user =
+        crate::account::own()?.map(|user| user.home.join(".config/pinentry-bio/config.toml"));
     let system = PathBuf::from("/etc/pinentry-bio/config.toml");
     Ok(user.into_iter().chain([system]).collect())
 }

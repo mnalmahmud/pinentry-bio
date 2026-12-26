@@ -18,7 +18,7 @@ use nix::{
     errno::Errno,
     fcntl::{OFlag, open, openat},
     sys::stat::{Mode, SFlag, fstat, mkdirat, umask},
-    unistd::{Gid, Group, getgroups},
+    unistd::{Gid, Group, getgroups, getuid},
 };
 use std::{fs::File, io::Read as _, os::fd::OwnedFd, time::Duration};
 use zeroize::Zeroizing;
@@ -44,14 +44,17 @@ pub struct Store {
 impl Store {
     /// The folder and the TPM stay open, so our group is not needed again.
     pub fn open(privilege: Privilege) -> Result<Self> {
-        let (folder, tpm) =
-            privilege.with_group(|group| anyhow::Ok((open_own(group)?, Tpm::open())))?;
-        let user = served_user()?;
-        let owner = Owner {
-            uid: user.uid.as_raw(),
-            name: user.name,
-        };
-        Ok(Self { folder, owner, tpm })
+        // Before our group is active, but it must be given up also if this fails.
+        let user = served_user();
+        privilege.with_group(|group| {
+            let owner = Owner {
+                uid: getuid().as_raw(),
+                name: user?.name,
+            };
+            let folder = open_own(group, &owner)?;
+            let tpm = Tpm::open();
+            Ok(Self { folder, owner, tpm })
+        })
     }
 
     /// For `--check`.
@@ -212,8 +215,7 @@ async fn forget_in_keyring(ids: Option<&[String]>) -> Result<bool> {
 
 /// Opens this user's folder, and creates it first if needed. Call with our group active.
 /// Refuses users we cannot protect.
-fn open_own(group: Option<Gid>) -> Result<OwnedFd> {
-    let user = served_user()?;
+fn open_own(group: Option<Gid>, user: &Owner) -> Result<OwnedFd> {
     let group = group
         .context("it has no rights to its folder. Install it with install.sh, on a file system without the nosuid option.")?;
     let member = Group::from_gid(group)?.is_some_and(|group| group.mem.contains(&user.name));

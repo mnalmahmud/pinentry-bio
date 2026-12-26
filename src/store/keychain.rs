@@ -51,7 +51,7 @@ impl Store {
             is_hardened(),
             "not signed for the Hardened Runtime: install with install.sh"
         );
-        let path = user.dir.join("Library/Application Support/pinentry-bio");
+        let path = user.home.join("Library/Application Support/pinentry-bio");
         let shown = path.display().to_string();
         let mut builder = DirBuilder::new();
         let made = builder.recursive(true).mode(0o700).create(&path);
