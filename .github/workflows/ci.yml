@@ -70,7 +70,7 @@ jobs:
         if: matrix.arch == 'x86_64'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: linux-binary
+          name: ci-linux-debug
           path: target/debug/pinentry-bio
           if-no-files-found: error
           retention-days: 1
@@ -89,7 +89,7 @@ jobs:
       - name: Download binary
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: linux-binary
+          name: ci-linux-debug
           path: target/debug
       - name: Install dependencies
         run: sudo apt-get update && sudo apt-get install -y podman qemu-system-x86 swtpm
