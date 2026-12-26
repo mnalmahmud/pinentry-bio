@@ -107,7 +107,7 @@ Without the secrets `MACOS_CERTIFICATE_BASE64`, `MACOS_CERTIFICATE_PASSWORD` and
 
 - Try by hand on real hardware: save, `gpgconf --kill gpg-agent`, approve, sign. Then cancel, a wrong finger, and the login password. Nothing below has been tried with a person yet: Touch ID, a fingerprint reader, a real TPM, the Polkit dialog on a BSD desktop.
 - **Windows Hello with a person.** Its answers in the tests are made up from Microsoft's documentation. Try: save, `gpgconf --kill gpg-agent`, approve, sign; then cancel, a restart of the computer, and all of it in WSL. Also look whether Hello's window comes to the front.
-- Windows on ARM: the x86-64 program should run there, but nobody has tried.
+- WSL on an ARM computer: GitHub's ARM machines probably cannot run WSL 2, so CI only tests Windows itself there.
 - A Mac with System Integrity Protection on: `tests/machine/mac.py` must show that other programs' code is kept out. GitHub's Macs seem to have it off.
 - `pinentry-mac` should ignore its own Keychain once the key identifier is hidden. That comes from reading its source.
 - Releases: notarizing the macOS build.

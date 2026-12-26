@@ -45,7 +45,7 @@ pinentry-bio --check
 
 You need Windows 11 with a PIN, fingerprint or face set up in Settings > Accounts > Sign-in options, and [Gpg4win](https://www.gpg4win.org), also if you only use GnuPG in WSL. Your passphrase window comes from it.
 
-Download the Windows archive from the [releases](https://github.com/mnalmahmud/pinentry-bio/releases) and unpack it. In its folder, open a terminal as administrator and run:
+Download the Windows archive, `aarch64` for an ARM computer and `x86_64` for all others, from the [releases](https://github.com/mnalmahmud/pinentry-bio/releases) and unpack it. In its folder, open a terminal as administrator and run:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File install.ps1

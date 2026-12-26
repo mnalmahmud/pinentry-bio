@@ -41,6 +41,7 @@ jobs:
           - { name: macos-x86_64, os: macos-26-intel }
           - { name: macos-aarch64, os: macos-26 }
           - { name: windows-x86_64, os: windows-2025 }
+          - { name: windows-aarch64, os: windows-11-arm }
           # The OpenBSD program only runs on this version, the FreeBSD one on all later 15.x.
           - { name: freebsd15-x86_64, os: ubuntu-26.04, bsd: freebsd }
           - { name: openbsd8.0-x86_64, os: ubuntu-26.04, bsd: openbsd }

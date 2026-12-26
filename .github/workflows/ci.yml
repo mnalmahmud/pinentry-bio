@@ -130,11 +130,15 @@ jobs:
   test-windows:
     needs: lint
     # Nobody can approve here, so a fake library takes the place of Windows Hello.
-    runs-on: windows-2025
+    name: test-windows (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, os: windows-2025, wsl: Ubuntu-24.04 }
+          - { arch: aarch64, os: windows-11-arm }
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
-    env:
-      GNUPG: gnupg-w32-2.5.25_20261209.exe
-      DISTRIBUTION: Ubuntu-24.04
     steps:
       - *checkout
       - *rust
@@ -143,15 +147,24 @@ jobs:
       - *build
       - name: Install GnuPG # unpacked, because its installer hangs on these runners
         run: |
-          curl.exe -sfLo gnupg.exe "https://gnupg.org/ftp/gcrypt/binary/$env:GNUPG"
+          curl.exe -sfLo gnupg.exe https://gnupg.org/ftp/gcrypt/binary/gnupg-w32-2.5.25_20261209.exe
           7z x -bso0 gnupg.exe "-oC:\Program Files\GnuPG"
           echo "C:\Program Files\GnuPG\bin" >> $env:GITHUB_PATH
       - name: Set up WSL
+        if: matrix.wsl
         run: |
-          wsl --install -d $env:DISTRIBUTION --no-launch
-          wsl -d $env:DISTRIBUTION -u root -- sh -c "command -v gpg || (apt-get update -q && apt-get install -yq gnupg)"
+          wsl --install -d ${{ matrix.wsl }} --no-launch
+          wsl -d ${{ matrix.wsl }} -u root -- sh -c "command -v gpg || (apt-get update -q && apt-get install -yq gnupg)"
       - name: Run integration tests
-        run: python -X utf8 tests/windows/run.py $env:DISTRIBUTION
+        run: python -X utf8 tests/windows/run.py ${{ matrix.wsl }}
+      - name: Try WSL 2 on ARM (temporary)
+        if: ${{ !matrix.wsl }}
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          wsl --install -d Ubuntu-24.04 --no-launch
+          wsl --status
+          wsl -d Ubuntu-24.04 -u root -- uname -a
 
   # The BSDs run in virtual machines. There mise comes from their packages, not from an action.
   test-freebsd:
