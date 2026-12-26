@@ -11,7 +11,7 @@ repository = "https://github.com/mnalmahmud/pinentry-bio"
 anyhow = "1.0.102"
 nix = { version = "0.31.3", features = ["dir", "fs", "mman", "process", "resource", "signal", "user"] }
 serde = { version = "1.0.228", features = ["derive"] }
-sha2 = "0.10.9"
+sha2 = "0.11.3"
 tokio = { version = "1.42.0", features = ["io-util", "macros", "net", "process", "rt", "signal", "sync", "time"] }
 toml = "1.1.2"
 tracing = "0.1.44"
