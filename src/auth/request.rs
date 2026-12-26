@@ -123,13 +123,7 @@ impl Programs {
                 },
             )
         });
-        let known = Self(known.collect());
-        // An agent inside WSL names programs by Linux' numbers, which mean others here.
-        let ours = known.find(std::process::id());
-        match ours.and_then(|ours| known.find(ours.parent)) {
-            Some(agent) if agent.name == "gpg-agent" => known,
-            _ => Self::default(),
-        }
+        Self(known.collect())
     }
 
     /// Call it before opening the store. The program that asks waits for us, so it is
@@ -170,6 +164,11 @@ impl Programs {
     pub fn asker(&self, owner: &[u8]) -> Asker {
         let id = owner.split(|byte| *byte == b'/').next();
         let id = id.and_then(|id| std::str::from_utf8(id).ok()?.parse().ok());
+        // The agents of WSL and of Git for Windows have numbers of their own, which mean other
+        // programs here. So believe only one that leads to `gpg` or the like.
+        let id = id.filter(|id| {
+            !cfg!(windows) || self.find(*id).is_some_and(|it| it.name.starts_with("gpg"))
+        });
         Asker::new(id.into_iter().flat_map(|id| self.names(id)))
     }
 

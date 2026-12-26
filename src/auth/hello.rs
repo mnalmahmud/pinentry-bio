@@ -20,11 +20,13 @@ use windows_sys::{
             WEBAUTHN_AUTHENTICATOR_MAKE_CREDENTIAL_OPTIONS, WEBAUTHN_CLIENT_DATA,
             WEBAUTHN_COSE_CREDENTIAL_PARAMETER, WEBAUTHN_COSE_CREDENTIAL_PARAMETERS,
             WEBAUTHN_CRED_PROTECT_EXTENSION_IN, WEBAUTHN_CREDENTIAL, WEBAUTHN_CREDENTIALS,
-            WEBAUTHN_EXTENSION, WEBAUTHN_EXTENSIONS, WEBAUTHN_HMAC_SECRET_SALT,
-            WEBAUTHN_HMAC_SECRET_SALT_VALUES, WEBAUTHN_RP_ENTITY_INFORMATION,
-            WEBAUTHN_USER_ENTITY_INFORMATION, WebAuthNAuthenticatorGetAssertion,
-            WebAuthNAuthenticatorMakeCredential, WebAuthNDeletePlatformCredential,
-            WebAuthNFreeAssertion, WebAuthNFreeCredentialAttestation, WebAuthNGetApiVersionNumber,
+            WEBAUTHN_EXTENSION, WEBAUTHN_EXTENSIONS, WEBAUTHN_GET_CREDENTIALS_OPTIONS,
+            WEBAUTHN_HMAC_SECRET_SALT, WEBAUTHN_HMAC_SECRET_SALT_VALUES,
+            WEBAUTHN_RP_ENTITY_INFORMATION, WEBAUTHN_USER_ENTITY_INFORMATION,
+            WebAuthNAuthenticatorGetAssertion, WebAuthNAuthenticatorMakeCredential,
+            WebAuthNDeletePlatformCredential, WebAuthNFreeAssertion,
+            WebAuthNFreeCredentialAttestation, WebAuthNFreePlatformCredentialList,
+            WebAuthNGetApiVersionNumber, WebAuthNGetPlatformCredentialList,
             WebAuthNIsUserVerifyingPlatformAuthenticatorAvailable,
         },
         System::Threading::GetCurrentThreadId,
@@ -221,12 +223,38 @@ fn key_in(window: HWND, mut id: Vec<u8>, mut salt: [u8; KEY], limit: Duration) -
             return Ok(Answer::Gone);
         }
         if !approved(result)? {
-            return Ok(Answer::Refused);
+            // Without our key, Windows may ask for another device, and people close that.
+            let gone = is_gone(&id);
+            return Ok(if gone { Answer::Gone } else { Answer::Refused });
         }
         let given = answer.as_ref().context("Windows Hello gave nothing")?;
         let key = read_key(given);
         WebAuthNFreeAssertion(answer);
         key.map(Answer::Key)
+    }
+}
+
+/// Whether Hello says that it does not have our key. Asks nobody.
+fn is_gone(id: &[u8]) -> bool {
+    let site = wide(SITE);
+    let options = WEBAUTHN_GET_CREDENTIALS_OPTIONS {
+        dwVersion: 1,
+        pwszRpId: site.as_ptr(),
+        bBrowserInPrivateMode: 0,
+    };
+    let mut list = ptr::null_mut();
+    // SAFETY: Windows fills in the list with its length, and we free it once.
+    unsafe {
+        let result = WebAuthNGetPlatformCredentialList(&raw const options, &raw mut list);
+        let Some(found) = list.as_ref().filter(|_| !result.is_negative()) else {
+            return result == NTE_NOT_FOUND;
+        };
+        let has_it = (0..found.cCredentialDetails as usize).any(|at| {
+            let known = &**found.ppCredentialDetails.add(at);
+            bytes(known.pbCredentialID, known.cbCredentialID) == Some(id)
+        });
+        WebAuthNFreePlatformCredentialList(list);
+        !has_it
     }
 }
 

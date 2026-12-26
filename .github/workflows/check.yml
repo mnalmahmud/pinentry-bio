@@ -41,21 +41,12 @@ jobs:
       - run: mise run test
       - run: mise run build
       - run: mise exec -- cargo build --locked --examples
-      # Something that the installer starts never ends, and would keep this step open. A hidden
-      # window makes it independent of us, so wait for the files.
-      - timeout-minutes: 7
-        run: |
-          Start-Process -WindowStyle Hidden choco -ArgumentList 'install -y --no-progress gpg4win'
-          $folders = 'C:\Program Files', 'C:\Program Files (x86)'
-          foreach ($try in 1..60) {
-              Start-Sleep 5
-              $gpg = $folders | ForEach-Object { "$_\GnuPG\bin" } | Where-Object { Test-Path "$_\gpg.exe" }
-              $window = $folders | Where-Object { Test-Path "$_\Gpg4win\bin\pinentry.exe" }
-              Write-Host "$try gpg: $gpg window: $window"
-              if ($gpg -and $window) { Start-Sleep 5; $gpg >> $env:GITHUB_PATH; exit 0 }
-          }
-          Get-ChildItem -Recurse -Filter pinentry*.exe $folders -ErrorAction Ignore | ForEach-Object FullName
-          exit 1
+      # Its installer never ends on these machines, so only unpack it.
+      - run: |
+          curl.exe -sfLo gnupg.exe https://gnupg.org/ftp/gcrypt/binary/gnupg-w32-2.5.25_20261209.exe
+          7z x -bso0 gnupg.exe "-oC:\Program Files\GnuPG"
+          & "C:\Program Files\GnuPG\bin\gpg.exe" --version
+          echo "C:\Program Files\GnuPG\bin" >> $env:GITHUB_PATH
       - run: wsl --install -d Ubuntu-24.04 --no-launch
       - run: wsl -d Ubuntu-24.04 -u root -- sh -c "command -v gpg || (apt-get update -q && apt-get install -yq gnupg)"
       - run: python -X utf8 tests/windows/run.py Ubuntu-24.04

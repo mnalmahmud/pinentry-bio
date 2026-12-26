@@ -127,7 +127,12 @@ pub unsafe extern "system" fn WebAuthNAuthenticatorGetAssertion(
         let wanted = &*options.CredentialList.pCredentials;
         let wanted = slice::from_raw_parts(wanted.pbId, wanted.cbId as usize);
         if fs::read(file("credential")).ok().as_deref() != Some(wanted) {
-            return NTE_NOT_FOUND;
+            // In truth it depends on the person, who may first be asked for another device.
+            return if mode() == "refuse" {
+                NTE_USER_CANCELLED
+            } else {
+                NTE_NOT_FOUND
+            };
         }
         if mode() == "refuse" {
             return NTE_USER_CANCELLED;
@@ -157,6 +162,35 @@ pub unsafe extern "system" fn WebAuthNAuthenticatorGetAssertion(
         }));
     }
     0
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn WebAuthNGetPlatformCredentialList(
+    _: *const WEBAUTHN_GET_CREDENTIALS_OPTIONS,
+    list: *mut *mut WEBAUTHN_CREDENTIAL_DETAILS_LIST,
+) -> HRESULT {
+    let Ok(id) = fs::read(file("credential")) else {
+        return NTE_NOT_FOUND;
+    };
+    unsafe {
+        let known = Box::into_raw(Box::new(WEBAUTHN_CREDENTIAL_DETAILS {
+            cbCredentialID: id.len() as u32,
+            pbCredentialID: Box::leak(id.into_boxed_slice()).as_mut_ptr(),
+            ..std::mem::zeroed()
+        }));
+        *list = Box::into_raw(Box::new(WEBAUTHN_CREDENTIAL_DETAILS_LIST {
+            cCredentialDetails: 1,
+            ppCredentialDetails: Box::into_raw(Box::new(known)),
+        }));
+    }
+    0
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn WebAuthNFreePlatformCredentialList(
+    list: *const WEBAUTHN_CREDENTIAL_DETAILS_LIST,
+) {
+    drop(unsafe { Box::from_raw(list.cast_mut()) });
 }
 
 #[unsafe(no_mangle)]

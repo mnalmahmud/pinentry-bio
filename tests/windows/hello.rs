@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 const FAKE: &str = "pinentry = \"FAKE\"";
 const SAVE: &str = "pinentry-bio wants to save your passphrase";
-/// Our number means nothing here, because this is not `gpg-agent`. It could be one from WSL.
+/// The number we give is not one of a GnuPG program, so it could be one from WSL.
 const USE: &str = "GnuPG wants to use your key key";
 
 struct Hello(tempfile::TempDir);
@@ -104,6 +104,8 @@ fn only_hello_opens_what_is_saved() {
     assert!(windows[0] == USE && windows[1..] == [SAVE], "{windows:?}");
     hello.saved();
     fs::remove_file(hello.0.path().join("credential")).unwrap();
+    let (_, log, _) = hello.request("refuse", "typed", "cancel\ncancel");
+    assert!(log.contains("CONFIRM"), "{log}");
     assert_eq!(hello.save("").len(), 5);
     hello.saved();
 
