@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 const FAKE: &str = "pinentry = \"FAKE\"";
 const SAVE: &str = "pinentry-bio wants to save your passphrase";
-/// The number we give is not one of a GnuPG program, so it could be one from WSL.
+/// The number we give is not one of a `GnuPG` program, so it could be one from WSL.
 const USE: &str = "GnuPG wants to use your key key";
 
 struct Hello(tempfile::TempDir);
