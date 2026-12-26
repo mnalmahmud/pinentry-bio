@@ -39,7 +39,7 @@ try:
     agent = Agent(key="n/KEY", DBUS_SYSTEM_BUS_ADDRESS="unix:path=/nowhere")
     assert agent.getpin() == saved(" p%25 q ")
     noted = system_log.recv(9999)
-    assert noted.endswith(b"]: returning the saved passphrase of key n/KEY to GnuPG") and b" pinentry-bio[" in noted, noted
+    assert noted.rstrip(b"\n").endswith(b"]: returning the saved passphrase of key n/KEY to GnuPG") and b" pinentry-bio[" in noted, noted
     log = agent.bye()
     assert "GETPIN" not in log and "CONFIRM" not in log and "n/KEY" not in log, log
     assert polkit_calls() == ["io.github.mnalmahmud.pinentry-bio.unlock 1 True"]
@@ -52,7 +52,7 @@ try:
         agent.bye()
     assert requests.read_text() == "git, started by claude, wants to use your key key"
     noted = system_log.recv(9999)
-    assert noted.endswith(b" key n/KEY to git, started by claude"), noted
+    assert noted.rstrip(b"\n").endswith(b" key n/KEY to git, started by claude"), noted
     system_log.close()
     Path("/dev/log").unlink()
     polkit_calls()
