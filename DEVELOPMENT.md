@@ -16,7 +16,7 @@ python3 tests/isolated/run.py
 
 The last line needs Linux, `dbus-daemon`, `swtpm`, and Python with `dbus` and `gi`. It uses private mounts, so your system is not changed.
 
-On Windows, only `lint`, `audit`, `test` and `build` work, and `tests/windows/run.py`, which changes the computer. They use a fake Windows Hello, `tests/windows/webauthn.rs`: Windows loads a library beside the program before its own.
+On Windows, only `lint`, `audit`, `test` and `build` work, and `tests/windows/run.py`, which changes the computer. They use a fake Windows Hello, `tests/windows/webauthn.rs`: `mise run test` puts it beside the program, and `run.py` in the place of Windows' own.
 
 The tests in `tests/machine` use a whole system. `vm.sh fedora`, `ubuntu` or `debian` starts a virtual machine with SELinux or AppArmor, and needs podman, qemu, swtpm and `/dev/kvm`. `bsd.py` and `mac.py` change the computer they run on, so only use them in a throwaway one.
 

@@ -47,9 +47,6 @@ unsafe fn note(window: HWND) {
         assert_ne!(IsWindowVisible(window), 0);
         GetWindowTextW(window, title.as_mut_ptr(), 200)
     };
-    if let Some(shot) = env::var_os("HELLO_SHOT") {
-        let _ = std::process::Command::new("powershell").args(["-Command", "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=New-Object Drawing.Bitmap 1024,300; [Drawing.Graphics]::FromImage($b).CopyFromScreen(0,0,0,0,$b.Size); $b.Save($env:HELLO_SHOT)"]).env("HELLO_SHOT", shot).status();
-    }
     let title = String::from_utf16(&title[..length as usize]).unwrap();
     let mut log = fs::File::options()
         .create(true)

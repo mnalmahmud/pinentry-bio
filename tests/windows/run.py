@@ -68,7 +68,12 @@ def flow(where, shell):
 
 assert not entries.exists(), "run this on a throwaway computer"
 installer("-Binary", "target\\debug\\pinentry-bio.exe")
-shutil.copy(examples / "webauthn.dll", folder)
+# What WSL's service starts only takes Windows' own libraries, so one beside it is not enough.
+library = Path(os.environ["SystemRoot"], "System32", "webauthn.dll")
+run("takeown", "/a", "/f", library)
+run("icacls", library, "/grant", "*S-1-5-32-544:F")
+library.rename(library.with_suffix(".real"))
+shutil.copy(examples / "webauthn.dll", library)
 # Without settings, it finds the window that came with Gpg4win.
 text = run(program, "--check")
 assert "Your passphrase window works" in text, text
@@ -92,14 +97,6 @@ if len(sys.argv) > 1:
     run(*inside, f"mkdir -m 700 -p ~/.gnupg; echo '{line}' >~/.gnupg/gpg-agent.conf; echo test >~/message")
     # Here systemd starts the agent, without our environment.
     run(*inside, "systemctl --user import-environment WSLENV FAKE_DIR HELLO_DIR")
-    settings.write_text(settings.read_text() + "log_level = 'trace'\n")  # DEBUG
-    run(*inside, "printf 'debug-pinentry\\ndebug ipc\\nlog-file /tmp/agent.log\\nverbose\\n' >>~/.gnupg/gpg-agent.conf")
-    try: flow("WSL", lambda command: run(*inside, "cd; " + command))
-    except AssertionError as error: print(str(error).replace("OPTION default", "OPTION_default"))
-    (work / "pins").write_text("right"), (work / "confirms").write_text("ok"), take("log")
-    print(run(*inside, "printf 'OPTION allow-external-password-cache\\nSETKEYINFO n/HAND\\nSETDESC x\\nGETPIN\\nBYE\\n' | "
-              "'/mnt/c/Program Files/pinentry-bio/pinentry-bio.exe' 2>&1"), "HAND:", take("log"), entries, list(entries.iterdir()))
-    print(run(*inside, "grep 'chan_13' /tmp/agent.log | head -20; journalctl -b --no-pager | grep -i 'gpg\\|pinentry' | tail -30"))
     flow("WSL", lambda command: run(*inside, "cd; " + command))
     # Without systemd, the agent outlives the terminal it came from, and must still reach Windows.
     run(*inside, "systemctl --user mask --now gpg-agent.socket gpg-agent.service; gpgconf --kill gpg-agent; "
