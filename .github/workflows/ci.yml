@@ -35,6 +35,7 @@ jobs:
       - *checkout
       - &rust
         name: Set up Rust
+        timeout-minutes: 5 # usually one; a GitHub machine once hung here
         uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
       - name: Install dependencies
         run: sudo apt-get update && sudo apt-get install -y libtss2-dev pkg-config
