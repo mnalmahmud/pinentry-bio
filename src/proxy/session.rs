@@ -197,6 +197,11 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
     }
 
     async fn answer_with_saved(&mut self) -> Result<bool> {
+        tracing::debug!(
+            "DEBUG getpin: new {} caching {}",
+            self.prompt.is_new_passphrase,
+            self.prompt.caching_allowed
+        );
         self.progress.typed = None;
         self.progress.may_offer &= self.progress.tried_saved;
         if self.prompt.is_new_passphrase || !self.prompt.caching_allowed {
@@ -208,6 +213,11 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
         };
         if !store.contains(key) {
             self.progress.may_offer = store.may_save(key);
+            tracing::debug!(
+                "DEBUG may save: {} {:?}",
+                self.progress.may_offer,
+                crate::auth::hello::available()
+            );
             return Ok(false);
         }
         if self.prompt.is_retry || self.progress.tried_saved {
@@ -311,6 +321,14 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
 
     /// The agent accepted the passphrase: it said `BYE` without another `SETERROR`.
     async fn offer_to_save(&mut self) {
+        tracing::debug!(
+            "DEBUG offer: store {} key {} typed {} may {} rejections {}",
+            self.store.is_some(),
+            self.prompt.key.is_some(),
+            self.progress.typed.is_some(),
+            self.progress.may_offer,
+            self.progress.rejections
+        );
         let (Some(store), Some(key), Some(typed)) =
             (&self.store, &self.prompt.key, self.progress.typed.take())
         else {
