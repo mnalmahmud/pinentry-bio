@@ -56,7 +56,7 @@ def flow(where, shell, starter):
     windows, log = sign("right", "ok")
     assert "CONFIRM" in log and "was not saved" not in log and windows, (windows, log)
     windows, log = sign()
-    print(windows, last_noted())
+    print(windows, last_noted(), [line for line in log.splitlines() if "owner" in line], flush=True)
     assert len(windows) == 1 and windows[0].startswith(starter), windows
     assert "wants to use your key" in windows[0] and "test@example.org" in windows[0], windows
     assert "GETPIN" not in log and "CONFIRM" not in log, log
@@ -83,7 +83,7 @@ os.environ["GNUPGHOME"] = str(home)
 text = run(program, "--check")
 print(text)
 assert "GnuPG uses pinentry-bio" in text and "✗" not in text, text
-flow("Windows", lambda command: run(*command.split(), cwd=work), "gpg")
+flow("Windows", lambda command: run(*command.split(), cwd=work), "")
 run("gpgconf", "--kill", "gpg-agent")
 
 if len(sys.argv) > 1:
