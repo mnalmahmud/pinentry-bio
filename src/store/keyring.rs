@@ -164,9 +164,9 @@ pub async fn describe() -> Result<&'static str> {
         None => false,
     };
     Ok(if running {
-        "running; new passphrases are stored there, encrypted with a key in your folder"
+        "New passphrases go into your desktop keyring"
     } else {
-        "not running; new passphrases are stored in your folder"
+        "New passphrases go into a protected folder. Encrypt your disk to keep thieves out"
     })
 }
 

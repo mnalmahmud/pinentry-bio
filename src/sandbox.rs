@@ -14,7 +14,7 @@ cfg_select! {
     _ => {
         /// `FreeBSD`'s Capsicum would stop us from connecting to D-Bus later on.
         pub fn start(_: Option<&OwnedFd>) -> anyhow::Result<&'static str> {
-            anyhow::bail!("this system has none that fits; entries are protected without it")
+            anyhow::bail!("this system has none that fits")
         }
     }
 }
@@ -23,11 +23,12 @@ use crate::commands::Report;
 use std::os::fd::OwnedFd;
 
 /// For `--check`. Also starts it.
-pub fn check(folder: Option<&OwnedFd>, report: &mut Report) {
+pub fn check(folder: Option<&OwnedFd>, report: &Report) {
     #[cfg(target_os = "linux")]
     linux::report_policy(report);
     match start(folder) {
-        Ok(on) => report.add("sandbox", Ok(on)),
-        Err(error) => report.note("sandbox", &format!("{error:#}")),
+        Ok(on) => report.works(&format!("The sandbox is on ({on})")),
+        Err(_) if cfg!(not(any(target_os = "linux", target_os = "openbsd"))) => (),
+        Err(error) => report.note(&format!("There is no sandbox: {error:#}")),
     }
 }

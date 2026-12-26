@@ -76,7 +76,11 @@ pub fn is_silent(line: &[u8]) -> bool {
 
 /// The bytes in a `D` line, or `None` if it is malformed. Spaces count.
 pub fn data(line: &[u8]) -> Option<Secret> {
-    let mut rest = content(line).get(2..)?;
+    unescape(content(line).get(2..)?)
+}
+
+/// `None` if malformed.
+pub fn unescape(mut rest: &[u8]) -> Option<Secret> {
     let mut bytes = Zeroizing::new(Vec::with_capacity(rest.len()));
     while let Some((&first, after)) = rest.split_first() {
         if first == b'%' {
@@ -112,6 +116,14 @@ pub fn option_name(line: &[u8]) -> Option<&[u8]> {
     }
     let rest = rest.strip_prefix(b"--").unwrap_or(rest);
     rest.split(|b| *b == b'=' || b.is_ascii_whitespace()).next()
+}
+
+/// The value in `OPTION [--]name=value`.
+pub fn option_value<'a>(line: &'a [u8], name: &[u8]) -> Option<&'a [u8]> {
+    let (command, rest) = parts(line);
+    let rest = rest.strip_prefix(b"--").unwrap_or(rest);
+    let value = rest.strip_prefix(name)?.strip_prefix(b"=")?;
+    command.eq_ignore_ascii_case(b"OPTION").then_some(value)
 }
 
 #[cfg(test)]

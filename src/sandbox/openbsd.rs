@@ -37,7 +37,7 @@ pub fn start(_: Option<&OwnedFd>) -> Result<&'static str> {
     // SAFETY: the string ends in a zero byte, and null leaves started programs alone.
     Errno::result(unsafe { libc::pledge(promises.as_ptr(), std::ptr::null()) })
         .context("pledge")?;
-    Ok("pledge and unveil are on")
+    Ok("pledge and unveil")
 }
 
 #[cfg(test)]

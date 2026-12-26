@@ -3,25 +3,26 @@ use crate::commands::Report;
 use anyhow::{Result, bail};
 use std::os::fd::OwnedFd;
 
-pub fn report_policy(report: &mut Report) {
+pub fn report_policy(report: &Report) {
     match system_policy() {
-        Ok(on) => report.add("policy", Ok(on)),
-        Err(why) => report.note("policy", why),
+        Some(Ok(on)) => report.works(on),
+        Some(Err(why)) => report.note(why),
+        None => (),
     }
 }
 
 /// `SELinux` and `AppArmor` show what they apply to us in the same place. Reading it stays
-/// possible under both of ours.
-fn system_policy() -> Result<&'static str, &'static str> {
+/// possible under both of ours. `None` if neither is on, which is fine.
+fn system_policy() -> Option<Result<&'static str, &'static str>> {
     let label = std::fs::read_to_string("/proc/self/attr/current").unwrap_or_default();
     match label.trim_end_matches(['\0', '\n']) {
-        "pinentry-bio (enforce)" => Ok("our AppArmor profile is in use"),
-        label if label.contains(":pinentry_bio") => Ok("our SELinux module is in use"),
-        "" => Err("neither SELinux nor AppArmor is on; the group protects entries without them"),
+        "pinentry-bio (enforce)" => Some(Ok("AppArmor is on")),
+        label if label.contains(":pinentry_bio") => Some(Ok("SELinux is on")),
+        "" => None,
         label if label.contains(':') => {
-            Err("SELinux is on, but our module is not in use; run install.sh again")
+            Some(Err("SELinux protection is missing. Run install.sh again"))
         }
-        _ => Err("AppArmor is on, but our profile is not in use; run install.sh again"),
+        _ => Some(Err("AppArmor protection is missing. Run install.sh again")),
     }
 }
 
@@ -47,20 +48,22 @@ pub fn start(folder: Option<&OwnedFd>) -> Result<&'static str> {
     ];
     let read = AccessFs::ReadFile | AccessFs::ReadDir;
     let write = AccessFs::WriteFile | AccessFs::MakeReg | AccessFs::RemoveFile | AccessFs::Truncate;
+    // To name the program that asks. What Linux lets only a debugger see, such as another
+    // program's environment, stays out of reach.
+    let programs = AccessFs::ReadFile;
     let status = Ruleset::default()
         .handle_access(AccessFs::from_all(version))?
         .handle_access(AccessNet::from_all(version))?
         .create()?
         .add_rules(path_beneath_rules(libraries, read))?
+        .add_rules(path_beneath_rules(["/proc"], programs))?
         .add_rules(
             folder.map(|folder| Ok::<_, anyhow::Error>(PathBeneath::new(folder, read | write))),
         )?
         .restrict_self()?;
     match status.ruleset {
-        RulesetStatus::FullyEnforced => Ok("Landlock is on"),
-        RulesetStatus::PartiallyEnforced => {
-            Ok("Landlock is on; a newer kernel would limit a little more")
-        }
+        RulesetStatus::FullyEnforced => Ok("Landlock"),
+        RulesetStatus::PartiallyEnforced => Ok("Landlock, partly"),
         RulesetStatus::NotEnforced => bail!("this kernel has Landlock turned off"),
     }
 }
@@ -85,6 +88,8 @@ mod tests {
             let opened = File::open(folder.path())?.into();
             let already_open = File::open(other.path())?;
             Command::new("true").status()?;
+            let mut program = Command::new("sleep").arg("60").spawn()?;
+            let about = format!("/proc/{}", program.id());
             if let Err(why) = super::start(Some(&opened)) {
                 eprintln!("skipped: {why}");
                 return Ok(());
@@ -95,7 +100,14 @@ mod tests {
             denied(Command::new("true").status().err());
             denied(File::open(other.path()).err());
             denied(File::open("/etc/passwd").err());
-            denied(File::open("/proc/self/environ").err());
+            let status = fs::read(format!("{about}/status"));
+            let secrets = ["environ", "maps", "mem", "cwd/.", "fd/0"]
+                .map(|file| fs::read(format!("{about}/{file}")).err());
+            program.kill()?;
+            program.wait()?;
+            assert!(status?.starts_with(b"Name:\tsleep\n"));
+            secrets.into_iter().for_each(denied);
+            denied(fs::read_dir("/proc").err());
             denied(fs::read_dir("/").err());
             denied(fs::write(other.path(), "x").err());
             denied(fs::remove_file(other.path()).err());

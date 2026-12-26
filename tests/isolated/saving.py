@@ -10,8 +10,8 @@ import time
 from pathlib import Path
 
 from desktop import (Agent, GnuPG, asked_nothing, calls, check, control, delete_files, files, polkit_calls,
-                     returns, save, saved, start_bus, start_polkit, typed, wait_until)
-from isolation import bob, fake, program
+                     requests, returns, save, saved, start_bus, start_polkit, typed, wait_until)
+from isolation import alice, bob, fake, program
 
 
 bus = start_bus("/run/dbus/system_bus_socket")
@@ -25,7 +25,7 @@ try:
     agent.ask("SETERROR Bad Passphrase (try 2 of 3)")
     assert agent.getpin() == typed(" p%25 q ")
     log = agent.bye()
-    assert "SETDESC Save this passphrase? GnuPG asked:%0A%0AUnlock caf%C3%A9%0Akey\n" in log, log
+    assert "SETDESC Save the passphrase for key?%0A" in log, log
     assert log.index("RESET") < log.index("CONFIRM") < log.index("BYE") and not polkit_calls()
     [entry] = files()
     content = entry.read_bytes()
@@ -45,6 +45,17 @@ try:
     log = agent.bye()
     assert "GETPIN" not in log and "CONFIRM" not in log and "n/KEY" not in log, log
     assert polkit_calls() == ["io.github.mnalmahmud.pinentry-bio.unlock 1 True"]
+
+    # The dialog names the program and the key. Users that the policy does not list get its own text.
+    agent = Agent(options=("allow-external-password-cache", f"owner={os.getpid()}/{alice} host"))
+    assert agent.getpin() == saved(" p%25 q ")
+    agent.bye()
+    me = Path("/proc/self/comm").read_text().strip()
+    assert requests.read_text() == f"{me} wants to use your key key"
+    polkit_calls()
+    control.write_text("stranger")
+    returns(" p%25 q ")
+    assert len(polkit_calls()) == 2 and not requests.read_text()
 
     # Without approval: normal pinentry, the entry stays, and no question.
     for answer in ("no", "dismissed", "challenge", "error"):
@@ -93,7 +104,7 @@ try:
     agent = Agent(pins=["typed"])
     assert agent.getpin() == typed("typed")
     asked_nothing(agent)
-    assert "problem  approval" in check()
+    assert "✗ Polkit cannot ask you" in check()
     polkit = start_polkit()
 
     # Another user has no such entry. Other forms of the key are other keys.
@@ -221,6 +232,8 @@ try:
         assert gnupg.sign("wrong\nright", "ok") == (True, 2, 1)
         assert len(files()) == 1 and not polkit_calls()
         assert gnupg.sign() == (True, 0, 0)
+        said = requests.read_text()
+        assert said == f"{me} wants to use your key test@example.invalid", said
         assert polkit_calls() == ["io.github.mnalmahmud.pinentry-bio.unlock 1 True"]
         control.write_text("no")
         assert gnupg.sign("right") == (True, 1, 0)

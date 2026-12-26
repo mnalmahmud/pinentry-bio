@@ -13,6 +13,7 @@ from isolation import Session, alice, binary, fake, program, repo, run, state
 
 control = Path("/usr/local/share/polkit-answer")
 calls = Path("/usr/local/share/polkit-calls")
+requests = Path("/usr/local/share/polkit-requests")  # what the last dialog said
 
 FAKE_POLKIT = f'''
 import dbus, dbus.service, dbus.mainloop.glib
@@ -26,17 +27,20 @@ class Authority(dbus.service.Object):
     @dbus.service.method("org.freedesktop.PolicyKit1.Authority", in_signature="(sa{{sv}})sa{{ss}}us",
                          out_signature="(bba{{ss}})", sender_keyword="sender", async_callbacks=("done", "fail"))
     def CheckAuthorization(self, subject, action, details, flags, cancellation, sender, done, fail):
-        honest = subject[0] == "system-bus-name" and subject[1]["name"] == sender and not details
+        honest = subject[0] == "system-bus-name" and subject[1]["name"] == sender and set(details) in (set(), {{"polkit.message", "request"}})
+        with open("{requests}", "w") as f: f.write(details.get("polkit.message", "").replace("$(request)", details.get("request", "")))
         note(f"{{action}} {{flags}} {{honest}}")
         answer = open("{control}").read()
         if not flags & 1 and answer == "yes": answer = "challenge"  # it may not ask
         if answer == "hang":
             left = []  # it can be reported twice
             bus.watch_name_owner(sender, lambda owner: owner or left or (left.append(1), note("closed")))
+        elif answer == "stranger" and details:
+            fail(dbus.DBusException("only owners", name="org.freedesktop.PolicyKit1.Error.NotAuthorized"))
         elif answer == "error":
             fail(dbus.DBusException("unknown action", name="org.freedesktop.PolicyKit1.Error.Failed"))
         else:
-            done({{"yes": (True, False, {{}}), "always": (True, False, {{}}), "no": (False, False, {{}}), "challenge": (False, True, {{}}),
+            done({{"yes": (True, False, {{}}), "stranger": (bool(flags & 1), not flags & 1, {{}}), "always": (True, False, {{}}), "no": (False, False, {{}}), "challenge": (False, True, {{}}),
                   "dismissed": (False, False, {{"polkit.dismissed": "true"}})}}[answer])
 Authority(bus, "/org/freedesktop/PolicyKit1/Authority")
 print("ready", flush=True)

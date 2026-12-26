@@ -49,11 +49,11 @@ print(run("sh", installer, binary), end="", flush=True)
 def check():
     output = run(program, "--check", ok=False, **as_alice)
     print(output, end="", flush=True)
-    assert "ok       saving" in output and "a Polkit rule on this computer approves" in output
-    assert "ok       gpg-agent" in output
-    assert "ok       gpg-agent" in run("sh", "-c", "pinentry-bio --check", ok=False, **as_alice)  # found through PATH
-    assert ("ok       sandbox" in output) == (system == "OpenBSD")
-    assert ("ok       TPM" in output) == tpm
+    assert "cannot read your saved passphrases" in output and "a Polkit rule on this computer approves" in output
+    assert "✓ GnuPG uses pinentry-bio" in output
+    assert "✓ GnuPG uses pinentry-bio" in run("sh", "-c", "pinentry-bio --check", ok=False, **as_alice)  # found through PATH
+    assert ("✓ The sandbox is on" in output) == (system == "OpenBSD")
+    assert ("✓ The TPM chip works" in output) == tpm
     return output
 
 
@@ -64,12 +64,15 @@ if tpm:
     os.chmod("/dev/tpm0", 0o600)
     tpm = False
 saves_and_returns("n/FOLDER")
+fake_pinentry(pins="typed", confirms="cancel")
+errors = ask("n/OTHER")[2]
+assert ('asked by Some("python' in errors) == (system == "OpenBSD"), errors
 logs = b"".join(log.read_bytes() for log in Path("/var/log").iterdir() if log.is_file())
 assert b"returning the saved passphrase of key n/FOLDER" in logs, "not logged"
 print("folder: works", flush=True)
 if shutil.which("gnome-keyring-daemon"):
     def keyring():
-        assert "ok       keyring" in check()
+        assert "go into your desktop keyring" in check()
         saves_and_returns("n/KEYRING")
     with_gnome_keyring(keyring)
     print("GNOME Keyring: works", flush=True)

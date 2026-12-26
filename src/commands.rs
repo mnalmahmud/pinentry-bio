@@ -1,6 +1,6 @@
 //! `--check`: what works, and how to fix what does not. `--forget`: deleting entries.
 use crate::{auth, config::Config, privilege::Privilege, proxy, sandbox, store::Store};
-use anyhow::{Context as _, Result, anyhow, bail, ensure};
+use anyhow::{Context as _, Result, bail, ensure};
 use std::{
     collections::HashMap,
     ffi::OsString,
@@ -10,65 +10,98 @@ use std::{
     process::ExitCode,
 };
 
-/// What `--check` prints, one line at a time.
+/// What `--check` tells. Problems come last, so that nobody overlooks them.
 pub struct Report {
-    healthy: bool,
+    problems: Vec<String>,
 }
 
 impl Report {
-    pub fn add(&mut self, name: &str, result: Result<impl Display>) {
+    /// `broken` is what to say before the reason if it does not work.
+    pub fn add(&mut self, broken: &str, result: Result<impl Display>) {
         match result {
-            Ok(text) => println!("ok       {name}: {text}"),
-            Err(error) => {
-                self.healthy = false;
-                println!("problem  {name}: {error:#}");
-            }
+            Ok(text) => self.works(&text.to_string()),
+            Err(error) => self.problems.push(format!("{broken}: {}", explain(&error))),
         }
+    }
+
+    #[expect(clippy::unused_self, reason = "used like `add`")]
+    pub fn works(&self, text: &str) {
+        println!("✓ {text}");
     }
 
     /// Worth knowing, but nothing is broken.
     #[expect(clippy::unused_self, reason = "used like `add`")]
-    pub fn note(&self, name: &str, text: &str) {
-        println!("note     {name}: {text}");
+    pub fn note(&self, text: &str) {
+        println!("• {text}");
     }
-}
 
-pub async fn check(config: Result<Config>, privilege: Privilege) -> ExitCode {
-    let mut report = Report { healthy: true };
-    let (config, result) = match config {
-        Ok(config) if config.enabled => (config, Ok("valid")),
-        Ok(config) => (config, Ok("valid, but pinentry-bio is turned off")),
-        Err(error) => (Config::default(), Err(error)),
-    };
-    report.add("configuration", result);
-
-    let pinentry = proxy::try_pinentry(&config).await;
-    let pinentry = pinentry.map(|()| format!("{} starts", config.pinentry));
-    report.add("normal pinentry", pinentry);
-
-    // These need files that are out of reach inside the sandbox.
-    let settings = agent_settings();
-    let agent = settings
-        .as_ref()
-        .map_or_else(|error| Err(anyhow!("{error:#}")), uses_us);
-    let store = Store::open(privilege);
-    // From here on as in normal use, which also shows that the rest works inside it.
-    sandbox::check(store.as_ref().ok().map(Store::folder), &mut report);
-    match store {
-        Ok(store) => store.report(&mut report).await,
-        Err(error) => report.add("saving", Err::<&str, _>(error)),
-    }
-    auth::check(&mut report).await;
-    report.add("gpg-agent", agent);
-    if let Ok(settings) = settings {
-        report.note("reuse", &reuse(&settings));
-    }
-    if report.healthy {
-        ExitCode::SUCCESS
-    } else {
+    fn finish(self) -> ExitCode {
+        if self.problems.is_empty() {
+            println!("\nEverything works.");
+            return ExitCode::SUCCESS;
+        }
+        println!("\nTo fix:");
+        for problem in self.problems {
+            println!("✗ {problem}");
+        }
         ExitCode::FAILURE
     }
 }
+
+/// The error and its causes, without those that an earlier one already quotes.
+fn explain(error: &anyhow::Error) -> String {
+    let mut text = String::new();
+    for cause in error.chain().map(ToString::to_string) {
+        if text.is_empty() {
+            text = cause;
+        } else if !text.contains(&cause) {
+            text = format!("{text}: {cause}");
+        }
+    }
+    text
+}
+
+pub async fn check(config: Result<Config>, privilege: Privilege) -> ExitCode {
+    let mut report = Report { problems: vec![] };
+    let config = config.unwrap_or_else(|error| {
+        let broken = "Your settings have a mistake";
+        report.add(broken, Err::<&str, _>(error));
+        Config::default()
+    });
+    if !config.enabled {
+        report.note("pinentry-bio is turned off in config.toml");
+    }
+
+    // These need files that are out of reach inside the sandbox.
+    let agent = agent_settings().map(|settings| (uses_us(&settings), reuse(&settings)));
+    let pinentry = proxy::try_pinentry(&config).await;
+    let store = Store::open(privilege);
+
+    match agent {
+        Ok((agent, reuse)) => {
+            report.add("GnuPG is not set up", agent);
+            report.note(&reuse);
+        }
+        Err(error) => {
+            let broken = "Cannot tell whether GnuPG uses pinentry-bio";
+            report.add(broken, Err::<&str, _>(error));
+        }
+    }
+    report.add(
+        "Your passphrase window does not open",
+        pinentry.map(|()| format!("Your passphrase window works ({})", config.pinentry)),
+    );
+    // From here on as in normal use, which also shows that the rest works inside it.
+    sandbox::check(store.as_ref().ok().map(Store::folder), &report);
+    match store {
+        Ok(store) => store.report(&mut report).await,
+        Err(error) => report.add(CANNOT_SAVE, Err::<&str, _>(error)),
+    }
+    auth::check(&mut report).await;
+    report.finish()
+}
+
+pub const CANNOT_SAVE: &str = "Passphrases cannot be saved";
 
 /// As `gpgconf --list-dirs sysconfdir` says for each system's own package, or Homebrew's.
 const SYSTEM_GNUPG: &str = if cfg!(target_os = "freebsd") {
@@ -101,9 +134,7 @@ fn agent_settings() -> Result<HashMap<String, String>> {
             Err(error) if error.kind() == ErrorKind::NotFound => (),
             // SELinux and AppArmor only let us read the usual places.
             Err(error) => {
-                return Err(error).with_context(|| {
-                    format!("cannot tell, because {} cannot be read", file.display())
-                });
+                return Err(error).with_context(|| format!("{} cannot be read", file.display()));
             }
         }
     }
@@ -122,36 +153,33 @@ fn parse_settings(text: &str) -> impl Iterator<Item = (String, String)> + '_ {
 
 fn uses_us(settings: &HashMap<String, String>) -> Result<String> {
     let me = std::env::current_exe()?.canonicalize()?;
-    let line = format!(
-        "put `pinentry-program {}` in {}, then run gpgconf --kill gpg-agent",
-        me.display(),
+    let fix = format!(
+        "add this to {}:\n        pinentry-program {}\n    Then run: gpgconf --kill gpg-agent",
         own_settings_file()
             .unwrap_or_else(|| "gpg-agent.conf".into())
-            .display()
+            .display(),
+        me.display()
     );
     let Some(program) = settings.get("pinentry-program") else {
-        bail!("does not use pinentry-bio yet; {line}");
+        bail!("{fix}");
     };
     ensure!(
         std::fs::canonicalize(program).is_ok_and(|program| program == me),
-        "uses {program} instead; {line}"
+        "it uses {program} instead.\n    To change that, {fix}"
     );
     for (name, effect) in [
-        (
-            "no-allow-external-cache",
-            "nothing can be saved or returned",
-        ),
+        ("no-allow-external-cache", "nothing can be saved"),
         (
             "ignore-cache-for-signing",
-            "nothing can be saved or returned when signing",
+            "every signature asks for the passphrase",
         ),
     ] {
         ensure!(
             !settings.contains_key(name),
-            "with {name}, {effect}; remove it"
+            "because of `{name}` in gpg-agent.conf, {effect}. Remove that line"
         );
     }
-    Ok("uses pinentry-bio".into())
+    Ok("GnuPG uses pinentry-bio".into())
 }
 
 /// How long `gpg-agent` itself answers without asking anybody.
@@ -164,15 +192,19 @@ fn reuse(settings: &HashMap<String, String>) -> String {
     };
     let longest: u64 = seconds("max-cache-ttl", 7200);
     let idle = seconds("default-cache-ttl", 600).min(longest);
-    let mut text = format!(
-        "gpg-agent reuses a passphrase without asking for {} after each use, {} at most",
-        duration(idle),
-        duration(longest)
-    );
-    if idle > 3600 {
-        text += "; `default-cache-ttl 600` in gpg-agent.conf is safer";
+    let mut time = duration(idle);
+    if idle < longest {
+        time = format!(
+            "{time}, and up to {} if you keep using it",
+            duration(longest)
+        );
     }
-    text
+    let advice = if idle > 3600 {
+        ".\n    To make that 10 minutes, put `default-cache-ttl 600` in gpg-agent.conf"
+    } else {
+        ""
+    };
+    format!("GnuPG will not ask again for {time}{advice}")
 }
 
 fn duration(seconds: u64) -> String {
@@ -201,12 +233,13 @@ pub async fn forget(key: Option<OsString>, privilege: Privilege) -> Result<()> {
 
     let never = files.iter().filter(|file| file.ends_with("never")).count();
     let entries = files.iter().filter(|file| !file.contains('.')).count();
-    ensure!(
-        std::io::stdin().is_terminal(),
-        "run this in a terminal, so that you can confirm it"
+    ensure!(std::io::stdin().is_terminal(), "run this in a terminal");
+    let count = |count, what| format!("{count} {what}{}", if count == 1 { "" } else { "s" });
+    println!(
+        "This deletes {} and {}. Your GPG keys stay.",
+        count(entries, "saved passphrase"),
+        count(never, "\"Never\" choice")
     );
-    println!("This deletes {entries} saved passphrase(s) and {never} \"Never\" choice(s).");
-    println!("Your GnuPG keys and their passphrases stay as they are.");
     print!("Type yes to delete: ");
     std::io::stdout().flush()?;
     let mut answer = String::new();
@@ -216,10 +249,10 @@ pub async fn forget(key: Option<OsString>, privilege: Privilege) -> Result<()> {
     let all_gone = store.forget(ids).await?;
     println!("Deleted.");
     if !all_gone {
-        println!("Your keyring kept its encrypted copies, but nothing can read them any more.");
+        println!("Your keyring still has the encrypted copies, but nothing can open them.");
     }
-    println!("gpg-agent may still remember a passphrase; gpgconf --kill gpg-agent ends that.");
-    println!("Each GnuPG folder has its own: add --homedir FOLDER for any other folder.");
+    println!("To make GnuPG forget too, run: gpgconf --kill gpg-agent");
+    println!("For another GnuPG folder, add: --homedir FOLDER");
     Ok(())
 }
 
@@ -230,7 +263,7 @@ fn identifiers(key: &str) -> Result<Vec<String>> {
     }
     ensure!(
         key.len() == 40 && key.bytes().all(|byte| byte.is_ascii_hexdigit()),
-        "not a keygrip: use the one shown by gpg -K --with-keygrip"
+        "not a keygrip. To see yours: gpg -K --with-keygrip"
     );
     let key = key.to_ascii_uppercase();
     Ok(["n", "u", "s"].map(|kind| format!("{kind}/{key}")).into())
@@ -250,10 +283,10 @@ mod tests {
             settings(" # note\n[x]\n\ndefault-cache-ttl\t 5\ndefault-cache-ttl 60  \ngrab\n");
         assert_eq!(found.len(), 2);
         assert_eq!(found["default-cache-ttl"], "60");
-        assert!(reuse(&found).contains("60 seconds after each use, 2 hours"));
-        assert!(!reuse(&settings("")).contains("safer"));
+        assert!(reuse(&found).contains("again for 60 seconds, and up to 2 hours"));
+        assert!(!reuse(&settings("")).contains("default-cache-ttl"));
         let long = "default-cache-ttl 34560000\nmax-cache-ttl 34560000";
-        assert!(reuse(&settings(long)).contains("400 days at most; `default"));
+        assert!(reuse(&settings(long)).contains("again for 400 days."));
         assert!(!reuse(&settings("default-cache-ttl 34560000")).contains("400 days"));
     }
 

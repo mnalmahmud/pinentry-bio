@@ -13,20 +13,20 @@ const ME: &str = "";
 
 /// `Ok(false)` means that no try matched. Dropping this future closes our connection,
 /// and fprintd then frees the reader.
-pub async fn verify(limit: Duration) -> Result<bool> {
+pub async fn verify(request: &str, limit: Duration) -> Result<bool> {
     let bus = bus::system().await?;
     let (reader, _) = find(&bus).await?;
     call(&reader, "Claim", &(ME,)).await?;
-    let result = scan(&reader, limit).await;
+    let result = scan(&reader, request, limit).await;
     let _ = call(&reader, "Release", &()).await;
     result
 }
 
-async fn scan(reader: &Proxy<'_>, limit: Duration) -> Result<bool> {
+async fn scan(reader: &Proxy<'_>, request: &str, limit: Duration) -> Result<bool> {
     // The proxy only accepts signals sent by fprintd itself. Listening starts after the
     // claim, so none can be about somebody else's finger.
     let mut results = reader.receive_signal("VerifyStatus").await?;
-    let mut notice = Notice::show(limit).await?;
+    let mut notice = Notice::show(request, limit).await?;
     for _ in 0..TRIES {
         call(reader, "VerifyStart", &("any",)).await?;
         let matched = wait(&mut results, &mut notice).await;
@@ -40,7 +40,7 @@ async fn scan(reader: &Proxy<'_>, limit: Duration) -> Result<bool> {
 }
 
 /// Whether this try matched.
-async fn wait(results: &mut SignalStream<'_>, notice: &mut Notice) -> Result<bool> {
+async fn wait(results: &mut SignalStream<'_>, notice: &mut Notice<'_>) -> Result<bool> {
     loop {
         let signal = results.next().await.context("fprintd disconnected")?;
         let body = signal.body();
@@ -76,28 +76,28 @@ async fn find(bus: &Connection) -> Result<(Proxy<'static>, usize)> {
 /// For `--check`.
 pub async fn describe() -> Result<String> {
     let (_, count) = find(&bus::system().await?).await?;
-    Ok(format!(
-        "{count} enrolled; asked directly if Polkit has no dialog program"
-    ))
+    Ok(format!("Fingerprint reader works, with {count} enrolled"))
 }
 
-const TOUCH: &str = "Touch the fingerprint reader to use a saved GnuPG passphrase.";
-const AGAIN: &str = "That did not work. Touch the fingerprint reader again.";
+const TOUCH: &str = "Touch the fingerprint reader";
+const AGAIN: &str = "Not recognized. Try again";
 
 /// Tells the person what their finger is for. Closed on drop, also when cancelled.
-struct Notice {
+struct Notice<'a> {
+    request: &'a str,
     desktop: Proxy<'static>,
     id: u32,
     limit: Duration,
 }
 
-impl Notice {
-    async fn show(limit: Duration) -> Result<Self> {
+impl<'a> Notice<'a> {
+    async fn show(request: &'a str, limit: Duration) -> Result<Self> {
         let bus = bus::session().await?.context("no session bus")?;
         let name = "org.freedesktop.Notifications";
         let path = "/org/freedesktop/Notifications";
         let desktop = Proxy::new(&bus, name, path, name).await?;
         let mut notice = Self {
+            request,
             desktop,
             id: 0,
             limit,
@@ -107,7 +107,7 @@ impl Notice {
         Ok(notice)
     }
 
-    async fn update(&mut self, text: &str) -> Result<()> {
+    async fn update(&mut self, title: &str) -> Result<()> {
         let hints = HashMap::from([
             ("urgency", Variant::from(2_u8)), // shown even in "do not disturb"
             ("transient", Variant::from(true)),
@@ -118,8 +118,8 @@ impl Notice {
             "pinentry-bio",
             self.id,
             "fingerprint",
-            "Approve GnuPG",
-            text,
+            title,
+            self.request,
             &actions[..],
             hints,
             expires,
@@ -130,7 +130,7 @@ impl Notice {
     }
 }
 
-impl Drop for Notice {
+impl Drop for Notice<'_> {
     fn drop(&mut self) {
         let (desktop, id) = (self.desktop.clone(), self.id);
         if id != 0 {

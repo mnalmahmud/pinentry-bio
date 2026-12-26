@@ -1,9 +1,10 @@
-# pinentry-bio configuration. Lines starting with # show the defaults.
-# To override this for yourself, use ~/.config/pinentry-bio/config.toml instead.
+# Remove a # to change a setting.
+# To change them only for yourself, copy this file to ~/.config/pinentry-bio/config.toml.
 
+# false turns pinentry-bio off.
 # enabled = true
 
-# Your normal pinentry: a name or a full path. The default on macOS is "pinentry-mac".
+# The window you type passphrases in. On a Mac, the default is "pinentry-mac".
 # pinentry = "pinentry"
 
 # off, error, warn, info, debug or trace

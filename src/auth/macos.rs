@@ -1,9 +1,10 @@
 //! macOS's own dialog: Touch ID or an Apple Watch, otherwise the account password.
+use super::request::Request;
 use crate::commands::Report;
 use anyhow::{Context as _, Result, anyhow};
 use block2::RcBlock;
 use objc2::runtime::Bool;
-use objc2_foundation::{NSError, ns_string};
+use objc2_foundation::{NSError, NSString};
 use objc2_local_authentication::{LAContext, LAError, LAPolicy};
 use std::{
     sync::mpsc::{Sender, channel},
@@ -24,10 +25,12 @@ impl Drop for Closer {
 }
 
 /// `Ok(false)` means denied or cancelled.
-pub async fn ask(_: Duration) -> Result<bool> {
+pub async fn ask(request: &Request, _: Duration) -> Result<bool> {
     let (sender, first) = channel();
     let (done, answer) = oneshot::channel();
     let _closer = Closer(sender.clone());
+    // macOS puts "pinentry-bio is trying to" before it.
+    let reason = request.purpose.clone();
     // One thread owns the dialog, because Apple does not say that it may move.
     thread::spawn(move || {
         // SAFETY: nothing is required of us here.
@@ -45,7 +48,7 @@ pub async fn ask(_: Duration) -> Result<bool> {
         unsafe {
             dialog.evaluatePolicy_localizedReason_reply(
                 LAPolicy::DeviceOwnerAuthentication,
-                ns_string!("return a saved GnuPG passphrase"),
+                &NSString::from_str(&reason),
                 &reply,
             );
         }
@@ -73,7 +76,7 @@ fn is_refusal(error: &NSError) -> bool {
 /// For `--check`. Asks nobody.
 #[allow(clippy::unused_async, reason = "as on other systems")]
 pub async fn check(report: &mut Report) {
-    report.add("approval", describe());
+    report.add("macOS cannot ask you", describe());
 }
 
 fn describe() -> Result<&'static str> {
@@ -82,12 +85,12 @@ fn describe() -> Result<&'static str> {
     // SAFETY: as above.
     let can = |policy| unsafe { context.canEvaluatePolicy_error(policy) };
     can(LAPolicy::DeviceOwnerAuthentication)
-        .map_err(|error| anyhow!("macOS cannot ask you: {}", error.localizedDescription()))?;
+        .map_err(|error| anyhow!("{}", error.localizedDescription()))?;
     Ok(
         if can(LAPolicy::DeviceOwnerAuthenticationWithBiometrics).is_ok() {
-            "macOS will ask for Touch ID or your account password"
+            "macOS can ask for Touch ID or your account password"
         } else {
-            "macOS will ask for your account password"
+            "macOS can ask for your account password"
         },
     )
 }

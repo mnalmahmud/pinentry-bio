@@ -1,7 +1,11 @@
 //! macOS keeps entries in the login Keychain. It hands an item only to the program that
 //! made it, and asks the user before any other program may read it.
 use super::{Loaded, check_private, hash, in_thread, is_storable, served_user};
-use crate::{commands::Report, privilege::Privilege, secret::Secret};
+use crate::{
+    commands::{CANNOT_SAVE, Report},
+    privilege::Privilege,
+    secret::Secret,
+};
 use anyhow::{Context as _, Result, anyhow, ensure};
 use core_foundation::data::CFData;
 use nix::{
@@ -58,17 +62,15 @@ impl Store {
     /// For `--check`.
     #[allow(clippy::unused_async, reason = "as on other systems")]
     pub async fn report(&self, report: &mut Report) {
-        report.add("saving", self.describe());
-        report.add("protection", check_protection());
+        report.add(CANNOT_SAVE, self.describe());
+        report.add("Nothing new is saved", check_protection());
     }
 
     fn describe(&self) -> Result<String> {
         SecKeychain::default().context("there is no login Keychain")?;
         let names = self.names().context("the login Keychain cannot be used")?;
         let count = names.iter().filter(|name| !name.contains('.')).count();
-        Ok(format!(
-            "your login Keychain has {count} saved passphrase(s)"
-        ))
+        Ok(format!("Your login Keychain works, with {count} saved"))
     }
 
     /// Asks nobody, even when the Keychain is locked.
@@ -190,11 +192,10 @@ pub fn is_protected() -> bool {
 fn check_protection() -> Result<&'static str> {
     ensure!(
         !is_sip_off(),
-        "System Integrity Protection is off on this Mac, so any program you run can put its \
-         code into pinentry-bio and read what is saved. Nothing new is saved until it is on; \
-         --forget deletes what already is"
+        "System Integrity Protection is off, so any program could read it. Turn it on, or \
+         run pinentry-bio --forget"
     );
-    Ok("macOS keeps other programs' code out of pinentry-bio")
+    Ok("Other programs cannot read your saved passphrases")
 }
 
 /// Whether we are signed so that macOS lets no other code and no debugger into us.

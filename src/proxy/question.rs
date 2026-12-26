@@ -15,31 +15,34 @@ pub enum Choice {
     Never,
 }
 
-/// `description` is `GnuPG`'s own text, still escaped, which names the key.
-pub async fn ask(native: &mut Native, description: &[u8]) -> Result<Choice> {
+pub async fn ask(native: &mut Native, key: Option<&str>) -> Result<Choice> {
     let flavor = command(native, b"GETINFO flavor\n").await?.1;
-    let text = shorten(
-        b"SETDESC Save this passphrase? GnuPG asked:%0A%0A",
-        description,
+    let what = key.map_or_else(
+        || "this passphrase".into(),
+        |key| format!("the passphrase for {key}").replace('%', "%25"),
     );
+    let text = format!(
+        "SETDESC Save {what}?%0ANext time, you can use your fingerprint or login password.\n"
+    );
+    let text = text.as_bytes();
     // GNOME's pinentry ignores the third button.
     if flavor.starts_with(b"gnome3")
-        || !show(
-            native,
-            &text,
-            b"_Save",
-            b"Not _now",
-            Some(b"Ne_ver for this key"),
-        )
-        .await?
+        || !show(native, text, b"_Save", b"Not _now", Some(b"Ne_ver")).await?
     {
-        show(native, &text, b"_Save", b"_Don't save", None).await?;
+        show(native, text, b"_Save", b"_Don't save", None).await?;
         return match confirm(native).await? {
             Answer::Ok => Ok(Choice::Save),
             Answer::TimedOut => Ok(Choice::NotNow),
             Answer::Cancel | Answer::Third => {
-                let again = b"SETDESC Ask about saving this passphrase again next time?\n";
-                show(native, again, b"_Never ask", b"_Ask again", None).await?;
+                let again = b"SETDESC Ask again next time?\n";
+                show(
+                    native,
+                    again,
+                    b"_Never for this key",
+                    b"_Ask next time",
+                    None,
+                )
+                .await?;
                 Ok(match confirm(native).await? {
                     Answer::Ok => Choice::Never,
                     Answer::Cancel | Answer::Third | Answer::TimedOut => Choice::NotNow,
@@ -67,7 +70,7 @@ async fn show(
     }
     let limit = format!("SETTIMEOUT {}\n", LIMIT.as_secs());
     command(native, limit.as_bytes()).await?;
-    command(native, b"SETTITLE pinentry-bio\n").await?;
+    command(native, b"SETTITLE Save passphrase\n").await?;
     command(native, text).await?;
     command(native, &button(b"SETOK ", ok)).await?;
     command(native, &button(b"SETCANCEL ", cancel)).await?;
@@ -126,43 +129,6 @@ async fn command(native: &mut Native, request: &[u8]) -> Result<(u32, Vec<u8>)> 
             b"D" => data.extend_from_slice(rest),
             b"INQUIRE" => native.send(b"CAN\n").await?,
             _ => {}
-        }
-    }
-}
-
-/// Joins both parts into one line, cutting neither an escape nor a character in half.
-fn shorten(start: &[u8], text: &[u8]) -> Vec<u8> {
-    let mut end = text.len().min(assuan::MAX_CONTENT - start.len());
-    if end < text.len() {
-        while end > 0 && text.get(end).is_some_and(|byte| byte & 0xc0 == 0x80) {
-            end -= 1;
-        }
-        if let Some(back) = (1..=2).find(|back| {
-            let at = end.checked_sub(*back);
-            at.and_then(|at| text.get(at)) == Some(&b'%')
-        }) {
-            end -= back;
-        }
-    }
-    [start, text.get(..end).unwrap_or(text), b"\n"].concat()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn shortening_keeps_escapes_and_characters_whole() {
-        assert_eq!(shorten(b"S ", b"a%0Ab"), b"S a%0Ab\n");
-        let room = assuan::MAX_CONTENT - 2;
-        // Two bytes before the limit, so each tail is cut at a different place.
-        for (tail, kept) in [("%0A", 0), ("x%0A", 1), ("xy%0A", 2), ("xé", 1)] {
-            let text = "a".repeat(room - 2) + tail + "zzz";
-            let line = shorten(b"S ", text.as_bytes());
-            assert_eq!(
-                line,
-                [b"S ", &text.as_bytes()[..room - 2 + kept], b"\n"].concat()
-            );
         }
     }
 }

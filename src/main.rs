@@ -19,19 +19,14 @@ use std::{
 };
 
 const HELP: &str = "\
-Usage: pinentry-bio [--config FILE] [PINENTRY OPTIONS]
+Unlock your GPG keys with a fingerprint or your login password.
 
-Returns saved GnuPG passphrases after you approve, and otherwise opens your
-normal pinentry.
+  pinentry-bio --check            see if everything works
+  pinentry-bio --forget           delete everything you saved
+  pinentry-bio --forget KEYGRIP   delete one key's passphrase
+  pinentry-bio --version          show the version
 
-  --config FILE  use this configuration file
-  --check        report what works and how to fix what does not
-  --forget [KEY] delete everything saved for you, or for one key, given as the
-                 keygrip shown by gpg -K --with-keygrip
-  --help         show this help
-  --version      show the version
-
-Other options go to normal pinentry.";
+--config FILE uses other settings. Other options go to your passphrase window.";
 
 fn main() -> ExitCode {
     let privilege = match privilege::start() {

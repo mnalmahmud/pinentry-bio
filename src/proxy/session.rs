@@ -5,7 +5,10 @@ use super::{
     question::{self, Choice},
 };
 use crate::{
-    auth,
+    auth::{
+        self,
+        request::{Programs, Request, key_name},
+    },
     secret::Secret,
     store::{self, Loaded, Store},
 };
@@ -38,6 +41,14 @@ struct Prompt {
     is_retry: bool,
     is_new_passphrase: bool,
     timeout: u64,
+    /// The program that asks, if known.
+    program: Option<String>,
+}
+
+impl Prompt {
+    fn key_name(&self) -> Option<String> {
+        key_name(&assuan::unescape(&self.description)?)
+    }
 }
 
 /// What we may do for the current key.
@@ -57,6 +68,7 @@ pub struct Session<'a, R, W> {
     /// Whether pinentry-bio is on. If not, everything passes through.
     enabled: bool,
     store: Option<Store>,
+    programs: Programs,
     prompt: Prompt,
     progress: Progress,
     /// One agent line that arrived early. Reading on also reveals a disconnect.
@@ -74,6 +86,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
         native: &'a mut Native,
         enabled: bool,
         store: Option<Store>,
+        programs: Programs,
     ) -> Self {
         Self {
             agent: LineReader::new(agent),
@@ -81,6 +94,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
             native,
             enabled,
             store,
+            programs,
             prompt: Prompt::default(),
             progress: Progress::default(),
             early: None,
@@ -159,6 +173,9 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
             self.prompt.caching_allowed = true;
             self.reply.write_all(b"OK\n").await?;
             return Ok(true);
+        } else if let Some(owner) = assuan::option_value(line, b"owner") {
+            self.prompt.program = self.programs.name(owner);
+            tracing::debug!("asked by {:?}", self.prompt.program);
         } else if assuan::is(line, "CLEARPASSPHRASE") {
             self.clear(assuan::parts(line).1).await;
             self.reply.write_all(b"OK\n").await?;
@@ -203,8 +220,12 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
             0 => APPROVAL_LIMIT,
             seconds => seconds.min(APPROVAL_LIMIT),
         };
+        let request = Request::new(
+            self.prompt.program.as_deref(),
+            self.prompt.key_name().as_deref(),
+        );
         let approve_and_load = async {
-            if !auth::approve(Duration::from_secs(limit)).await? {
+            if !auth::approve(&request, Duration::from_secs(limit)).await? {
                 return Ok(None);
             }
             let loaded = store.load(key).await?;
@@ -277,6 +298,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
                 self.prompt = Prompt {
                     caching_allowed: self.prompt.caching_allowed,
                     timeout: self.prompt.timeout,
+                    program: self.prompt.program.take(),
                     ..Prompt::default()
                 };
                 self.progress = Progress::default();
@@ -295,7 +317,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
         if !self.progress.may_offer || self.progress.rejections >= MAX_REJECTIONS {
             return;
         }
-        let result = match question::ask(self.native, &self.prompt.description).await {
+        let result = match question::ask(self.native, self.prompt.key_name().as_deref()).await {
             Ok(Choice::Save) => store.save(key, &typed).await,
             Ok(Choice::Never) => store.save_never(key).await,
             Ok(Choice::NotNow) => Ok(()),

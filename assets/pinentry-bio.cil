@@ -65,6 +65,13 @@
 (allow pinentry_bio_domain self (file (getattr open read write ioctl)))
 (allow pinentry_bio_domain self (lnk_file (getattr read)))
 
+; The name of the program that asks.
+(allow pinentry_bio_domain proc_t (dir (getattr search)))
+(allow pinentry_bio_domain userdomain (dir (getattr search)))
+(allow pinentry_bio_domain userdomain (file (getattr open read)))
+(allow pinentry_bio_domain gpg_t (dir (getattr search)))
+(allow pinentry_bio_domain gpg_t (file (getattr open read)))
+
 ; Looking up the user, also through sssd and systemd. The attribute nsswitch_domain would
 ; allow this too, but it brings network access with it.
 (allow pinentry_bio_domain passwd_file_t (file (getattr open read map ioctl lock)))

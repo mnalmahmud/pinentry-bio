@@ -20,7 +20,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libtss2-dev pkg-config gnupg python3 python3-dbus python3-gi dbus swtpm swtpm-tools
+        run: sudo apt-get update && sudo apt-get install -y libtss2-dev pkg-config gnupg python3 python3-dbus python3-gi dbus polkitd swtpm swtpm-tools
       - run: mise run lint
       - run: mise run test
       - run: mise run build

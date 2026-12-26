@@ -25,8 +25,7 @@ def check(uid, expected, ok, **options):
 
 
 # Install, then upgrade.
-output = install(binary, SUDO_USER="alice")
-assert "is protected" in output, output
+output = install(binary)
 assert "SELinux module" not in output and not Path("/etc/apparmor.d/pinentry-bio").exists(), "changed the real system"
 group = grp.getgrnam("pinentry-bio").gr_gid
 assert mode(program) == (0o2755, 0, group)
@@ -99,12 +98,12 @@ def refused(uid, expected, **options):
     assert expected in Session(uid, *args, **options).end()
 
 
-check(alice, "is protected", False, **fake_env)  # no Polkit in this test
+check(alice, "cannot read your saved passphrases", False, **fake_env)  # no Polkit in this test
 refused(0, "root is never served")
 assert not (state / "0").exists()
-refused(alice, "no group rights", prefix=no_new_privs)
+refused(alice, "no rights to its folder", prefix=no_new_privs)
 subprocess.run(["mount", "-o", "remount,nosuid", "/usr/local"], check=True)
-refused(alice, "no group rights")
+refused(alice, "no rights to its folder")
 subprocess.run(["mount", "-o", "remount,suid", "/usr/local"], check=True)
 
 own.chmod(0o755)
@@ -122,26 +121,25 @@ moved.rename(own)
 
 state.chmod(0o1777)
 refused(alice, "unsafe owner or permissions")
-assert "unexpected type, owner or permissions" in install(binary, ok=False)
+assert f"mv {state} {state}.old" in install(binary, ok=False) and own.is_dir()
 state.chmod(0o1770)
 state.rename("/var/lib/elsewhere")
 refused(alice, "cannot open")
 state.symlink_to("/var/lib/elsewhere")
 refused(alice, "cannot open")
-assert "is a symbolic link" in install(binary, ok=False)
+assert "Nothing was changed" in install(binary, ok=False) and state.is_symlink()
 state.unlink()
 Path("/var/lib/elsewhere").rename(state)
 
 groups = Path("/etc/group").read_text()
 Path("/etc/group").write_text(groups.replace(f"pinentry-bio:x:{group}:", f"pinentry-bio:x:{group}:alice"))
 refused(alice, "is a member of our group")
-assert "Warning: alice" in install(binary)
+assert "saved for alice until" in install(binary)
 Path("/etc/group").write_text(groups)
-check(alice, "is protected", False, **fake_env)  # no Polkit in this test
+check(alice, "cannot read your saved passphrases", False, **fake_env)  # no Polkit in this test
 
-# A broken configuration is reported by the installer's own check.
 config.write_text("disabled = false\n")
-assert "invalid configuration at line 1" in install(binary, SUDO_USER="alice")
+check(alice, "invalid configuration at line 1", False, **fake_env)
 
 # Uninstall keeps entries; purge does not.
 old.unlink()

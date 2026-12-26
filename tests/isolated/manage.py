@@ -23,40 +23,41 @@ def check(expected, healthy, settings=f"pinentry-program {program}\n", answer="y
     control.write_text(answer)
     result = run(program, "--check", uid=alice, **{"FAKE_DIR": fakes, "GNUPGHOME": str(home), "DISPLAY": ":7", **env})
     assert expected in result.stdout and (result.returncode == 0) == healthy, result.stdout
-    assert ("problem " in result.stdout) != healthy, result.stdout
+    assert ("✗ " in result.stdout) != healthy and ("Everything works." in result.stdout) == healthy, result.stdout
     return result.stdout
 
 
 processes = [start_bus("/run/dbus/system_bus_socket"), start_polkit()]
 try:
     # Everything works. It asks nobody and saves nothing.
-    output = check("ok       gpg-agent: uses pinentry-bio", True)
-    assert "10 minutes after each use, 2 hours at most" in output and "safer" not in output
+    output = check("✓ GnuPG uses pinentry-bio", True)
+    assert "again for 10 minutes, and up to 2 hours" in output and "default-cache-ttl" not in output
     if "landlock" in Path("/sys/kernel/security/lsm").read_text():
-        assert "ok       sandbox: Landlock is on" in output
-    assert "note     fingerprint" in output and "no display" not in output
+        assert "The sandbox is on (Landlock" in output
+    assert "• No fingerprint reader" in output and "no display" not in output
     assert polkit_calls() == ["io.github.mnalmahmud.pinentry-bio.unlock 0 True"]
     assert not files()
 
     ours = f"pinentry-program {program}\n"
-    check("there is no display here", True, DISPLAY="")
-    check("400 days at most; `default-cache-ttl 600`", True,
+    check("No display here", True, DISPLAY="")
+    check("again for 400 days.\n    To make that 10 minutes, put `default-cache-ttl 600`", True,
           ours + "default-cache-ttl 34560000\nmax-cache-ttl 34560000\n")
-    check(f"does not use pinentry-bio yet; put `pinentry-program /usr/local/bin/pinentry-bio` in {conf},", False, "")
+    check(f"GnuPG is not set up: add this to {conf}:\n        pinentry-program {program}\n", False, "")
     check("uses /bin/true instead", False, "pinentry-program /bin/true\n")
-    check("with no-allow-external-cache", False, ours + "no-allow-external-cache\n")
-    check("with ignore-cache-for-signing", False, ours + "ignore-cache-for-signing\n")
+    check("because of `no-allow-external-cache`", False, ours + "no-allow-external-cache\n")
+    check("because of `ignore-cache-for-signing`", False, ours + "ignore-cache-for-signing\n")
+    check("which program wants which key, run install.sh again", True, answer="stranger")
     check("approves every use without asking", False, answer="always")
     check("never lets you approve", False, answer="no")
     check("policy is missing", False, answer="error")
     conf.chmod(0)  # as when SELinux or AppArmor refuses
     result = run(program, "--check", uid=alice, FAKE_DIR=fakes, GNUPGHOME=str(home), DISPLAY=":7")
-    assert f"problem  gpg-agent: cannot tell, because {conf} cannot be read" in result.stdout, result.stdout
+    assert f"✗ Cannot tell whether GnuPG uses pinentry-bio: {conf} cannot be read" in result.stdout, result.stdout
     conf.chmod(0o644)
     # A user's setting replaces the system's.
     os.makedirs("/etc/gnupg", exist_ok=True)
     Path("/etc/gnupg/gpg-agent.conf").write_text(ours)
-    check("ok       gpg-agent", True, "")
+    check("✓ GnuPG uses pinentry-bio", True, "")
     check("uses /bin/true instead", False, "pinentry-program /bin/true\n")
 
     # Nothing to forget.
@@ -86,7 +87,7 @@ try:
     assert result.returncode != 0 and "terminal" in result.stdout, result.stdout
     for answer in ("no", "", "y"):
         result = forget(answer=answer)
-        assert result.returncode != 0 and "3 saved passphrase(s) and 1 " in result.stdout, result.stdout
+        assert result.returncode != 0 and "3 saved passphrases and 1 \"Never" in result.stdout, result.stdout
     for key in ("alice", GRIP[1:], GRIP + "0", ""):
         assert "not a keygrip" in forget(key).stdout
     assert "Nothing is saved for this key" in forget("F" * 40).stdout
@@ -94,8 +95,8 @@ try:
 
     # One key, in every form, by its keygrip; or one full identifier.
     result = forget(GRIP.lower())
-    assert "add --homedir FOLDER" in result.stdout, result.stdout
-    assert result.returncode == 0 and "2 saved passphrase(s) and 1 " in result.stdout, result.stdout
+    assert "--homedir FOLDER" in result.stdout, result.stdout
+    assert result.returncode == 0 and "2 saved passphrases and 1 \"Never" in result.stdout, result.stdout
     assert len(files()) == 1
     assert forget("n/KEY").returncode == 0 and not files()
 
@@ -121,7 +122,7 @@ try:
     assert "root is never served" in forget(uid=0).stdout
     save()
     os.chmod(program, 0o755)
-    assert "no group rights" in forget().stdout and len(files()) == 1
+    assert "no rights to its folder" in forget().stdout and len(files()) == 1
 finally:
     for process in processes:
         process.kill()

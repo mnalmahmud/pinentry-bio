@@ -3,7 +3,10 @@ mod assuan;
 mod question;
 mod session;
 
-use crate::{config::Config, privilege::Privilege, sandbox, secret::Secret, store::Store};
+use crate::{
+    auth::request::Programs, config::Config, privilege::Privilege, sandbox, secret::Secret,
+    store::Store,
+};
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use assuan::LineReader;
 use nix::{
@@ -51,6 +54,7 @@ pub async fn serve(config: &Config, args: &[OsString], privilege: Privilege) -> 
     };
     // After starting pinentry, which must not see the folder or our group.
     let store = open_store(config, privilege);
+    let programs = store.as_ref().map(|_| Programs::running());
     match sandbox::start(store.as_ref().map(Store::folder)) {
         Ok(on) => tracing::debug!("{on}"),
         Err(error) => tracing::info!("no sandbox: {error:#}"),
@@ -64,7 +68,7 @@ pub async fn serve(config: &Config, args: &[OsString], privilege: Privilege) -> 
                     return Err(error);
                 }
             }
-            Session::new(input, &mut output, &mut native, config.enabled, store).run().await
+            Session::new(input, &mut output, &mut native, config.enabled, store, programs.unwrap_or_default()).run().await
         } => result,
         _ = interrupt.recv() => Err(anyhow!("interrupted")),
         _ = terminate.recv() => Err(anyhow!("terminated")),

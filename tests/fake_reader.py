@@ -95,7 +95,7 @@ class Reader(dbus.service.Object):
 class Desktop(dbus.service.Object):
     @method(N, "susssasa{sv}i", "u")
     def Notify(self, app, replaces, icon, title, text, actions, hints, expires):
-        note("Notify", replaces, text)
+        note("Notify", replaces, title + ":", text.replace("\n", " "))
         if script() == ["mute"]: raise dbus.DBusException("no")
         return 7
 

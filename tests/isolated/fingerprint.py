@@ -53,8 +53,9 @@ try:
     control.write_text("challenge")
     polkit_calls()
 
-    touch = "Notify 0 Touch the fingerprint reader to use a saved GnuPG passphrase."
-    again = "Notify 7 That did not work. Touch the fingerprint reader again."
+    request = "GnuPG wants to use your key key"
+    touch = f"Notify 0 Touch the fingerprint reader: {request}"
+    again = f"Notify 7 Not recognized. Try again: {request}"
     start, stop = "VerifyStart any", "VerifyStop"
 
     def accepted(steps):
@@ -109,9 +110,9 @@ try:
         freed()
 
     script.write_text("verify-match")
-    assert "fingerprint: 2 enrolled" in check()
+    assert "✓ Fingerprint reader works, with 2 enrolled" in check()
     script.write_text("NoSuchDevice")
-    assert "note     fingerprint: the reader cannot be asked directly (net.reactivated" in check()
+    assert "• No fingerprint reader" in check()
     assert not noted()
 finally:
     for process in processes:

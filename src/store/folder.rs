@@ -7,7 +7,11 @@ use super::{
     permissions, served_user,
     tpm::Tpm,
 };
-use crate::{commands::Report, privilege::Privilege, secret::Secret};
+use crate::{
+    commands::{CANNOT_SAVE, Report},
+    privilege::Privilege,
+    secret::Secret,
+};
 use anyhow::{Context as _, Result, ensure};
 use nix::{
     errno::Errno,
@@ -52,15 +56,18 @@ impl Store {
     /// For `--check`.
     pub async fn report(&self, report: &mut Report) {
         report.add(
-            "saving",
-            Ok(format!("your folder in {PARENT} is protected")),
+            CANNOT_SAVE,
+            Ok("Other programs cannot read your saved passphrases"),
         );
         let tpm = &self.tpm;
         if let Some(result) = tpm.check().await {
-            report.add("TPM", result);
+            report.add("The TPM chip is not used", result);
         }
         if !matches!(tpm, Tpm::Ready(_)) {
-            report.add("keyring", keyring::describe().await);
+            report.add(
+                "Your desktop keyring does not work",
+                keyring::describe().await,
+            );
         }
     }
 
@@ -207,7 +214,7 @@ async fn forget_in_keyring(ids: Option<&[String]>) -> Result<bool> {
 fn open_own(group: Option<Gid>) -> Result<OwnedFd> {
     let user = served_user()?;
     let group = group
-        .context("no group rights: install with install.sh, on a file system not mounted nosuid")?;
+        .context("it has no rights to its folder. Install it with install.sh, on a file system without the nosuid option")?;
     let member = Group::from_gid(group)?.is_some_and(|group| group.mem.contains(&user.name));
     ensure!(
         !member && !getgroups()?.contains(&group),

@@ -125,12 +125,12 @@ try:
     assert "TPM" not in check()
     system_device = Path("/dev/tpmrm0")
     system_device.touch()
-    assert "problem  TPM: no permission" in check()
+    assert "✗ The TPM chip is not used: no permission" in check()
     system_device.unlink()
 
     # No standard key: a temporary one is used. Nothing stays behind in the chip.
     tpm = chip()
-    assert "ok       TPM: works" in check() and "keyring" not in check()
+    assert "✓ The TPM chip works" in check() and "New passphrases go" not in check()
     tpm.used()
     save(" p%25 q ")
     assert storage() == 1
@@ -183,7 +183,7 @@ try:
 
     # No permission is like no TPM, but reported. Its entries cannot be read.
     tpm.allow(False)
-    assert "problem  TPM: no permission" in check()
+    assert "✗ The TPM chip is not used: no permission" in check()
     save()
     assert storage() == 3
     tpm.allow(True)

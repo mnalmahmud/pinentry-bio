@@ -53,23 +53,26 @@ def quiet(what):
 def check():
     output = run(program, "--check", ok=False, **as_alice)
     print(output, end="", flush=True)
-    assert f"ok       policy: our {'SELinux module' if selinux else 'AppArmor profile'} is in use" in output
-    assert "ok       sandbox" in output and "ok       saving" in output
+    assert ("✓ SELinux is on" if selinux else "✓ AppArmor is on") in output
+    assert "✓ The sandbox is on" in output and "✓ Other programs cannot read" in output
     return output
 
 
 device = Path("/dev/pinentry-bio-tpm")
 device.unlink()  # as at each start, when udev makes it
 run("udevadm", "trigger", "--action=add", "--settle", "/dev/tpmrm0")
-assert "ok       TPM" in check()
+assert "✓ The TPM chip works" in check()
 quiet("--check")
 saves_and_returns("n/TPM")
 assert "returning the saved passphrase of key n/TPM" in run("journalctl", "-b", "-t", "pinentry-bio"), "not logged"
+fake_pinentry(pins="typed", confirms="cancel")
+errors = ask("n/OTHER")[2]
+assert 'asked by Some("python' in errors, errors
 quiet("TPM")
 
 device.unlink()
 def keyring():
-    assert "ok       keyring" in check()
+    assert "go into your desktop keyring" in check()
     saves_and_returns("n/KEYRING")
     quiet("GNOME Keyring")
 with_gnome_keyring(keyring)

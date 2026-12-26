@@ -2,7 +2,7 @@
 
 Unlock your GPG keys with a fingerprint or your login password, instead of typing the passphrase every time.
 
-You type a passphrase once and choose **Save**. Next time GnuPG needs it, you approve with a touch, and pinentry-bio fills it in. If anything goes wrong, your normal passphrase window opens.
+Type a passphrase once and choose **Save**. Next time, a touch is enough. If anything goes wrong, you type it as usual.
 
 Works on Linux, FreeBSD, OpenBSD and macOS. **Still new:** nobody has tried Touch ID or a real fingerprint reader with it yet.
 
@@ -59,7 +59,7 @@ sudo ./install.sh
 | Uninstall, but keep what is saved | `sudo ./install.sh --uninstall` |
 | Uninstall and delete everything, for all users | `sudo ./install.sh --purge` (on a Mac, first `pinentry-bio --forget`) |
 
-GnuPG itself remembers a passphrase for 10 minutes, and doesn't ask for approval during that time.
+GnuPG remembers a passphrase for 10 minutes, so it won't ask every time.
 
 Settings are optional: copy [config.toml](assets/config.toml) to `~/.config/pinentry-bio/config.toml`.
 
@@ -67,14 +67,12 @@ Settings are optional: copy [config.toml](assets/config.toml) to `~/.config/pine
 
 Saved passphrases are encrypted, and other users and programs cannot read them. The key is kept in your computer's TPM chip if it has one. On a Mac, they are in your Keychain.
 
-What you should do:
-
-- **Encrypt your disk.** Without a TPM or a desktop keyring, someone who steals the disk could otherwise read what you saved.
-- **Cancel any approval you didn't expect.** A malicious program running as you can ask for one, and the dialog cannot say which key it is for.
+- **Encrypt your disk.** Without a TPM or a desktop keyring, a thief with your disk could read what you saved.
+- **Cancel any approval you didn't expect.** The window names the program and the key, but malware can lie about both.
 - **Never add anyone to the `pinentry-bio` group.** It would remove their protection.
-- **Use a security key**, such as a YubiKey, for keys that matter most. No software can fully protect a passphrase from malware that already runs as you.
+- **Use a security key**, such as a YubiKey, for keys that matter most. Malware on your account can still trick or watch you.
 
-[DEVELOPMENT.md](DEVELOPMENT.md#what-it-cannot-stop) has the full list of what it cannot stop.
+More in [what it cannot stop](DEVELOPMENT.md#what-it-cannot-stop).
 
 ## Something doesn't work?
 

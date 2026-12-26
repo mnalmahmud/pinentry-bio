@@ -85,9 +85,7 @@ impl Tpm {
     pub async fn check(&self) -> Option<Result<String>> {
         match self {
             Self::Absent => None,
-            Self::Denied => Some(Err(anyhow!(
-                "no permission to use it, so new passphrases lack its protection; run install.sh again"
-            ))),
+            Self::Denied => Some(Err(anyhow!("no permission. Run install.sh again"))),
             Self::Failed(_) | Self::Ready(_) => Some(self.try_out().await),
         }
     }
@@ -99,7 +97,7 @@ impl Tpm {
             self.unseal(&sealed).await??[..] == key[..],
             "the TPM returned a wrong key"
         );
-        Ok("works; new passphrases can only be read on this computer".into())
+        Ok("The TPM chip works".into())
     }
 
     /// The TPM can take a second, or hang.

@@ -121,6 +121,11 @@ forbid_tpm() {
 # would live on under it, so take away its rights to the saved entries before it goes.
 disarm_old() { [ ! -f "$target" ] || chmod 755 "$target"; }
 
+# Whether the folder with the saved entries is as we made it.
+is_ours() {
+    [ -n "$(group_line)" ] && [ -n "$(find "$state" -prune -type d -user root -group "$group" -perm 1770)" ]
+}
+
 profile=/etc/apparmor.d/pinentry-bio
 
 # Both are extra layers, so a system that refuses one still gets a working program.
@@ -178,16 +183,16 @@ if [ "$action" != install ]; then
         if [ -n "$state" ]; then
             rm -rf "$state"
             [ -z "$(group_line)" ] || remove_group
-            say "Removed all saved entries and the configuration"
+            say "Removed all saved passphrases and settings"
         else
-            say "Removed the configuration"
+            say "Removed the settings"
         fi
     elif [ -n "$state" ] && [ -d "$state" ]; then
-        say "Kept saved entries in $state; install.sh --purge removes them"
+        say "Your saved passphrases are still in $state. To delete them: install.sh --purge"
     fi
     [ "$system" != Darwin ] ||
-        say "Saved entries stay in each user's login Keychain; search for pinentry-bio in Keychain Access to delete them"
-    say "Remove the pinentry-program line from each user's gpg-agent.conf"
+        say "Saved passphrases are still in each user's Keychain. To delete them, search for pinentry-bio in Keychain Access"
+    say "Now remove the pinentry-program line from your gpg-agent.conf, or GnuPG will stop working"
     exit 0
 fi
 
@@ -203,16 +208,19 @@ fi
 esac
 
 if [ -n "$state" ]; then
+    # Refuse anything unexpected, before changing anything: a wrong owner may mean someone
+    # else prepared it. Going back to a btrfs snapshot leaves an empty folder here, which is
+    # safe to replace.
+    if [ -L "$state" ] || { [ -e "$state" ] && ! is_ours && ! rmdir "$state" 2>/dev/null; }; then
+        die "$state is not from this version. Nothing was changed.
+Look inside, then move it away and install again:
+    mv $state $state.old"
+    fi
+
     [ -n "$(group_line)" ] || add_group
     members=$(group_line | cut -d: -f4)
-    [ -z "$members" ] || say "Warning: $members in group $group get no protection; remove them from it"
+    [ -z "$members" ] || say "Warning: nothing can be saved for $members until you remove them from the group $group"
 
-    # Refuse anything unexpected: a wrong owner may mean someone else prepared it.
-    if [ -L "$state" ]; then die "$state is a symbolic link"; fi
-    if [ -e "$state" ] && [ -z "$(find "$state" -prune -type d -user root -group "$group" -perm 1770)" ]; then
-        # Going back to a btrfs snapshot leaves an empty folder here, which is safe to replace.
-        rmdir "$state" 2>/dev/null || die "$state exists with an unexpected type, owner or permissions"
-    fi
     if [ ! -e "$state" ]; then
         # On btrfs, a subvolume of its own keeps deleted entries out of the system's snapshots.
         btrfs subvolume create "$state" >/dev/null 2>&1 || mkdir "$state"
@@ -224,7 +232,10 @@ fi
 
 if [ -n "$state" ]; then
     mkdir -p "$policies"
-    cp "$here/assets/$policy" "$policies/$policy"
+    # Only people, by number: not the system's accounts, which nobody can log in to.
+    owners=$({ getent passwd 2>/dev/null || cat /etc/passwd; } |
+        awk -F: '$3 >= 1000 && $3 != 65534 && $7 !~ /(nologin|false)$/ { printf " unix-user:%d", $3 }')
+    sed "s|unix-user:0|unix-user:0$owners|" "$here/assets/$policy" >"$policies/$policy"
     chmod 644 "$policies/$policy"
     allow_tpm
 fi
@@ -256,19 +267,6 @@ if [ ! -e "$config" ]; then
     chmod 644 "$config"
 fi
 
-say "Installed $target"
-say
-say "To use it, put this line in ~/.gnupg/gpg-agent.conf (or in \$GNUPGHOME, if you set it):"
-say "    pinentry-program $target"
-say "then run: gpgconf --kill gpg-agent"
-say
-
-# Root is never served, so check as the person who ran sudo or doas.
-user=${SUDO_USER:-${DOAS_USER:-root}}
-if [ "$user" = root ]; then
-    say "As your normal user, run: $target --check"
-else
-    # Graphical pinentries can fail here only because root's session has no display.
-    su "$user" -c "'$target' --check" ||
-        say "Installed. Look at the problems above, then check again from your desktop: $target --check"
-fi
+# Not run from here: root has neither the user's desktop nor their GNUPGHOME.
+say "Installed. Now run this as yourself, not as root:"
+say "    $target --check"

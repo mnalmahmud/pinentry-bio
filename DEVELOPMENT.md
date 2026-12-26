@@ -92,7 +92,7 @@ Without the secrets `MACOS_CERTIFICATE_BASE64`, `MACOS_CERTIFICATE_PASSWORD` and
 - **OpenBSD's CI job does not use mise.** Every other system runs `mise run test` and `mise run build`; OpenBSD runs the same `cargo` commands directly, with its own packaged Rust. On 2026-12-26 mise had no OpenBSD package or download, and Rust had no official OpenBSD build for mise to install. If both exist, switch the job in `.github/workflows/check.yml`. Until then, keep its commands the same as in `mise.toml`.
 
 - **Actions in CI are pinned to exact commits**, so that nobody can change what they do. Dependabot proposes new versions, and those of our Rust libraries, once a week. It does not know the Rust version in `mise.toml` or the BSD versions in the workflows.
-- **The approval dialog cannot name the key.** Polkit accepts such details only from root or from a user that the policy file names, so this would need a system service of its own. It would not stop malware, which can ask for the real key.
+- **What the approval dialog says is a hint, not proof.** Malware can take any program name, and can start pinentry-bio with any description. Polkit accepts our text only from users that `install.sh` listed in the policy file; accounts made later get a general text until it runs again. A listed user's programs can also show this dialog with a text of their own, but approving that gives them nothing. On FreeBSD it always says GnuPG, which cannot tell there which program asks.
 
 ## Not done yet
 

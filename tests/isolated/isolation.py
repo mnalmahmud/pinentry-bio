@@ -26,9 +26,8 @@ alice, bob = 4001, 4002
 
 
 def run(*args, uid=0, prefix=(), **env):
-    clean = {k: v for k, v in os.environ.items() if k not in ("SUDO_USER", "DOAS_USER")}
     return subprocess.run([*prefix, *map(str, args)], user=uid, group=uid, extra_groups=[], cwd="/",
-                          env={**clean, **env}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          env={**os.environ, **env}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT, text=True, timeout=30)
 
 

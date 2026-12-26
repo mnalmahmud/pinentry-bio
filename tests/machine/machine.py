@@ -9,7 +9,7 @@ linux = os.uname().sysname == "Linux"
 program = "/usr/local/bin/pinentry-bio"
 state = Path("/var/lib/pinentry-bio" if linux else "/var/db/pinentry-bio")
 uid, home, fake = 4001, Path("/home/alice"), Path("/tmp/fake")
-settings = 'pinentry = "/usr/local/bin/pinentry-fake"\nlog_level = "info"\n'
+settings = 'pinentry = "/usr/local/bin/pinentry-fake"\nlog_level = "debug"\n'
 env = {"HOME": str(home), "USER": "alice", "DISPLAY": ":7",
        "PATH": "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"}
 as_alice = {"user": uid, "extra_groups": [], "cwd": "/", "env": env}
@@ -47,7 +47,7 @@ def ask(key, *arguments, **options):
     """One GETPIN, and what normal pinentry saw of it."""
     process = subprocess.Popen([program, *arguments], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                text=True, **{**as_alice, **options})
-    output, errors = process.communicate(f"OPTION allow-external-password-cache\nSETKEYINFO {key}\nSETDESC x\nGETPIN\nBYE\n", timeout=60)
+    output, errors = process.communicate(f"OPTION allow-external-password-cache\nSETKEYINFO {key}\nSETDESC x\nOPTION owner={os.getpid()}/0 x\nGETPIN\nBYE\n", timeout=60)
     assert process.returncode == 0, (process.returncode, output, errors)
     return output, (fake / "log").read_text(), errors
 

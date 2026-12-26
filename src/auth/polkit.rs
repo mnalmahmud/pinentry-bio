@@ -1,26 +1,29 @@
-use super::fprintd;
+use super::{fprintd, request::Request};
 use crate::commands::Report;
 use anyhow::{Context as _, Result, ensure};
 use std::{collections::HashMap, time::Duration};
 use zbus::Variant;
 
 const ACTION: &str = "io.github.mnalmahmud.pinentry-bio.unlock";
+const NOT_LISTED: &str = "org.freedesktop.PolicyKit1.Error.NotAuthorized";
 const ALLOW_DIALOG: u32 = 1;
 
 struct Answer {
     approved: bool,
+    /// Polkit showed our text, or would.
+    may_say_what: bool,
     /// Approval needs a dialog, but none was shown.
     needs_dialog: bool,
 }
 
 /// Polkit, or the fingerprint reader if Polkit has no dialog program. `limit` is only shown.
-pub async fn ask(limit: Duration) -> Result<bool> {
+pub async fn ask(request: &Request, limit: Duration) -> Result<bool> {
     ensure!(has_display(), "no display to ask on");
-    let answer = authorize(true).await?;
+    let answer = authorize(&request.to_string(), true).await?;
     if !answer.needs_dialog {
         return Ok(answer.approved);
     }
-    let verified = fprintd::verify(limit).await;
+    let verified = fprintd::verify(&request.to_string(), limit).await;
     verified.context("Polkit has no dialog program, and the fingerprint reader cannot be used")
 }
 
@@ -31,27 +34,25 @@ fn has_display() -> bool {
 
 /// For `--check`. Asks nobody.
 pub async fn check(report: &mut Report) {
-    report.add("approval", describe().await);
+    let approval = describe(report).await;
+    let can_ask = approval.is_ok();
+    report.add("Polkit cannot ask you", approval);
     if !has_display() {
-        report.note(
-            "approval",
-            "there is no display here, and without one your normal pinentry opens",
-        );
+        report.note("No display here, so you type passphrases as usual");
     }
     match fprintd::describe().await {
-        Ok(text) => report.add("fingerprint", Ok(text)),
-        Err(error) => report.note(
-            "fingerprint",
-            &format!(
-                "the reader cannot be asked directly ({})",
-                error.root_cause()
-            ),
-        ),
+        Ok(text) => report.works(&text),
+        Err(error) => {
+            tracing::debug!("fingerprint reader: {error:#}");
+            if can_ask {
+                report.note("No fingerprint reader found, so you approve with your login password");
+            }
+        }
     }
 }
 
-async fn describe() -> Result<&'static str> {
-    let answer = authorize(false).await?;
+async fn describe(report: &Report) -> Result<&'static str> {
+    let answer = authorize("a test", false).await?;
     ensure!(
         !answer.approved,
         "a Polkit rule on this computer approves every use without asking"
@@ -60,33 +61,46 @@ async fn describe() -> Result<&'static str> {
         answer.needs_dialog,
         "a Polkit rule on this computer never lets you approve"
     );
-    Ok("Polkit will ask you, if your desktop runs its dialog program")
+    if !answer.may_say_what {
+        report.note("To see which program wants which key, run install.sh again");
+    }
+    Ok("Polkit is ready to ask you")
 }
 
 /// Dropping this future closes our connection, and Polkit then closes its dialog.
-async fn authorize(allow_dialog: bool) -> Result<Answer> {
+async fn authorize(request: &str, allow_dialog: bool) -> Result<Answer> {
     let bus = crate::bus::system().await?;
     let name = bus.unique_name().context("no bus name")?.to_string();
     let subject = (
         "system-bus-name",
         HashMap::from([("name", Variant::from(name))]),
     );
-    let details = HashMap::<&str, &str>::new();
     let flags = if allow_dialog { ALLOW_DIALOG } else { 0 };
-    let reply = bus
-        .call_method(
+    let ask = async |details: HashMap<&str, &str>| {
+        bus.call_method(
             Some("org.freedesktop.PolicyKit1"),
             "/org/freedesktop/PolicyKit1/Authority",
             Some("org.freedesktop.PolicyKit1.Authority"),
             "CheckAuthorization",
-            &(subject, ACTION, details, flags, ""),
+            &(&subject, ACTION, details, flags, ""),
         )
         .await
-        .context("Polkit or its pinentry-bio policy is missing")?;
+    };
+    // Polkit fills in `$(...)` once, so the request itself can contain it.
+    let details = HashMap::from([("polkit.message", "$(request)"), ("request", request)]);
+    let mut reply = ask(details).await;
+    // Only users that install.sh listed in the policy may set the text.
+    let refused =
+        matches!(&reply, Err(zbus::Error::MethodError(error, ..)) if error.as_str() == NOT_LISTED);
+    if refused {
+        reply = ask(HashMap::new()).await;
+    }
+    let reply = reply.context("Polkit or its pinentry-bio policy is missing")?;
     let body = reply.body();
     let (approved, needs_dialog, _): (bool, bool, HashMap<String, String>) = body.deserialize()?;
     Ok(Answer {
         approved,
+        may_say_what: !refused,
         needs_dialog,
     })
 }
