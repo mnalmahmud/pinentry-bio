@@ -49,16 +49,16 @@ impl Store {
         let user = served_user()?;
         ensure!(
             is_hardened(),
-            "not signed for the Hardened Runtime: install with install.sh"
+            "pinentry-bio isn't fully installed. Run install.sh again."
         );
         let path = user.home.join("Library/Application Support/pinentry-bio");
         let shown = path.display().to_string();
         let mut builder = DirBuilder::new();
         let made = builder.recursive(true).mode(0o700).create(&path);
-        made.with_context(|| format!("cannot create {shown}"))?;
+        made.with_context(|| format!("it can't create {shown}"))?;
         let flags = OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
         let folder =
-            open(&path, flags, Mode::empty()).with_context(|| format!("cannot open {shown}"))?;
+            open(&path, flags, Mode::empty()).with_context(|| format!("it can't open {shown}"))?;
         check_private(&folder, &shown)?;
         Ok(Self { folder })
     }
@@ -67,12 +67,12 @@ impl Store {
     #[allow(clippy::unused_async, reason = "as on other systems")]
     pub async fn report(&self, report: &mut Report) {
         report.add(CANNOT_SAVE, self.describe());
-        report.add("Nothing new is saved", check_protection());
+        report.add("Nothing new will be saved", check_protection());
     }
 
     fn describe(&self) -> Result<String> {
         SecKeychain::default().context("there is no login Keychain")?;
-        let names = self.names().context("the login Keychain cannot be used")?;
+        let names = self.names().context("the login Keychain can't be used")?;
         let count = names.iter().filter(|name| !name.contains('.')).count();
         let saved = counted(count, "saved passphrase");
         Ok(format!("Your login Keychain works, with {saved}"))
@@ -200,7 +200,7 @@ fn check_protection() -> Result<&'static str> {
         "System Integrity Protection is off, so any program could read it. Turn it on, or \
          run pinentry-bio --forget."
     );
-    Ok("Other programs cannot read your saved passphrases")
+    Ok("Other programs can't read your saved passphrases")
 }
 
 /// Whether we are signed so that macOS lets no other code and no debugger into us.

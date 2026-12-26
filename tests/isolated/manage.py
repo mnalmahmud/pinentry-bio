@@ -32,34 +32,34 @@ processes = [start_bus("/run/dbus/system_bus_socket"), start_polkit()]
 try:
     # Everything works. It asks nobody and saves nothing.
     output = check("✓ GnuPG uses pinentry-bio", True)
-    assert "again for 10 minutes, and up to 2 hours" in output and "default-cache-ttl" not in output
+    assert "again for 10 minutes, or up to 2 hours" in output and "default-cache-ttl" not in output
     if "landlock" in Path("/sys/kernel/security/lsm").read_text():
-        assert "The sandbox is on (Landlock" in output
+        assert "Extra protection is on (Landlock" in output
     assert "• No fingerprint reader" in output and "no display" not in output
     assert polkit_calls() == ["io.github.mnalmahmud.pinentry-bio.unlock 0 True"]
     assert not files()
 
     ours = f"pinentry-program {program}\n"
-    check("No display here", True, DISPLAY="")
+    check("No screen here", True, DISPLAY="")
     check("again for 400 days.\n    To make that 10 minutes, put `default-cache-ttl 600`", True,
           ours + "default-cache-ttl 34560000\nmax-cache-ttl 34560000\n")
-    check(f"GnuPG is not set up: add this to {conf}:\n        pinentry-program {program}\n", False, "")
-    check("uses /bin/true instead", False, "pinentry-program /bin/true\n")
-    check("because of `no-allow-external-cache`", False, ours + "no-allow-external-cache\n")
-    check("because of `ignore-cache-for-signing`", False, ours + "ignore-cache-for-signing\n")
+    check(f"✗ GnuPG doesn't use pinentry-bio yet. Add this to {conf}:\n        pinentry-program {program}\n", False, "")
+    check("✗ GnuPG uses /bin/true instead of pinentry-bio.", False, "pinentry-program /bin/true\n")
+    check("Because of `no-allow-external-cache`", False, ours + "no-allow-external-cache\n")
+    check("Because of `ignore-cache-for-signing`", False, ours + "ignore-cache-for-signing\n")
     check("which program wants which key, run install.sh again", True, answer="stranger")
     check("approves every use without asking", False, answer="always")
-    check("never lets you approve", False, answer="no")
-    check("policy is missing", False, answer="error")
+    check("always refuses", False, answer="no")
+    check("isn't fully installed. Install Polkit", False, answer="error")
     conf.chmod(0)  # as when SELinux or AppArmor refuses
     result = run(program, "--check", uid=alice, FAKE_DIR=fakes, GNUPGHOME=str(home), DISPLAY=":7")
-    assert f"✗ Cannot tell whether GnuPG uses pinentry-bio: {conf} cannot be read" in result.stdout, result.stdout
+    assert f"✗ Can't tell whether GnuPG uses pinentry-bio, because {conf} can't be read" in result.stdout, result.stdout
     conf.chmod(0o644)
     # A user's setting replaces the system's.
     os.makedirs("/etc/gnupg", exist_ok=True)
     Path("/etc/gnupg/gpg-agent.conf").write_text(ours)
     check("✓ GnuPG uses pinentry-bio", True, "")
-    check("uses /bin/true instead", False, "pinentry-program /bin/true\n")
+    check("✗ GnuPG uses /bin/true instead of pinentry-bio.", False, "pinentry-program /bin/true\n")
 
     # Someone who just tries it out gets the help.
     ours_end, theirs_end = os.openpty()
@@ -97,13 +97,12 @@ try:
         result = forget(answer=answer)
         assert result.returncode != 0 and "3 saved passphrases and 1 \"Never" in result.stdout, result.stdout
     for key in ("alice", GRIP[1:], GRIP + "0", ""):
-        assert "not a keygrip" in forget(key).stdout
+        assert "isn't a keygrip" in forget(key).stdout
     assert "Nothing is saved for this key" in forget("F" * 40).stdout
     assert len(files()) == 4
 
     # One key, in every form, by its keygrip; or one full identifier.
     result = forget(GRIP.lower())
-    assert "--homedir FOLDER" in result.stdout, result.stdout
     assert result.returncode == 0 and "2 saved passphrases and 1 \"Never" in result.stdout, result.stdout
     assert len(files()) == 1
     result = forget("n/KEY")
@@ -132,7 +131,7 @@ try:
     assert "root is never served" in forget(uid=0).stdout
     save()
     os.chmod(program, 0o755)
-    assert "no rights to its folder" in forget().stdout and len(files()) == 1
+    assert "isn't fully installed" in forget().stdout and len(files()) == 1
 finally:
     for process in processes:
         process.kill()

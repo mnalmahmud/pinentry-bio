@@ -110,7 +110,7 @@ try:
         freed()
 
     script.write_text("verify-match")
-    assert "✓ Fingerprint reader found, with 2 fingers enrolled" in check()
+    assert "✓ Fingerprint reader found, with 2 fingers added" in check()
     script.write_text("NoSuchDevice")
     assert "• No fingerprint reader" in check()
     assert not noted()

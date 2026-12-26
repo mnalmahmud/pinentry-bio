@@ -125,12 +125,12 @@ try:
     assert "TPM" not in check()
     system_device = Path("/dev/tpmrm0")
     system_device.touch()
-    assert "✗ The TPM chip is not used: no permission" in check()
+    assert "✗ Can't use the TPM chip. Run install.sh again." in check()
     system_device.unlink()
 
     # No standard key: a temporary one is used. Nothing stays behind in the chip.
     tpm = chip()
-    assert "✓ The TPM chip works" in check() and "New passphrases go" not in check()
+    assert "✓ Your passphrases are locked to this computer's TPM chip" in check() and "New passphrases are" not in check()
     tpm.used()
     save(" p%25 q ")
     assert storage() == 1
@@ -183,7 +183,7 @@ try:
 
     # No permission is like no TPM, but reported. Its entries cannot be read.
     tpm.allow(False)
-    assert "✗ The TPM chip is not used: no permission" in check()
+    assert "✗ Can't use the TPM chip. Run install.sh again." in check()
     save()
     assert storage() == 3
     tpm.allow(True)
@@ -201,7 +201,7 @@ try:
     delete_files()
     tpm.authorized(0x129, OWNER, struct.pack(">H", 4) + b"word")
     assert "owner password" in check()
-    assert "SETDESC Your passphrase was not saved." in save()
+    assert "SETDESC Couldn't save your passphrase." in save()
     assert not files()
     tpm.close()
 

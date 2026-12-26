@@ -1,137 +1,177 @@
 # pinentry-bio
 
-Unlock your GPG keys with a fingerprint or your login password, instead of typing the passphrase every time.
+Unlock your GPG and SSH keys with a fingerprint or your login password, instead of typing the passphrase every time.
 
-Type a passphrase once and choose **Save**. Next time, a touch or your login password is enough. If anything goes wrong, you type it as usual.
+You type a passphrase once and choose **Save**. The next time GnuPG needs it, you see who is asking and approve it:
 
-Works on Linux, FreeBSD, OpenBSD and macOS. **Still new:** nobody has tried Touch ID or a real fingerprint reader with it yet.
+> git, started by code, wants to use your key Alice
 
-[Windows 11](#windows), also with WSL, is a **preview**: only our tests have used it, with a fake Windows Hello.
+If you refuse, or anything goes wrong, you type the passphrase as usual.
+
+| System | You approve with | Passphrases are protected by |
+| --- | --- | --- |
+| Linux | Fingerprint or login password | TPM chip, else desktop keyring, else a protected folder |
+| FreeBSD | Fingerprint or login password | TPM chip, else desktop keyring, else a protected folder |
+| OpenBSD | Fingerprint or login password | Desktop keyring, else a protected folder |
+| macOS on Apple silicon | Touch ID, Apple Watch or login password | Login Keychain |
+| Windows 11 and WSL | Windows Hello: fingerprint, face or PIN | Windows Hello |
 
 ## Install
 
-**1. Install what it needs.** You already need a working GnuPG.
+You need a working GnuPG. Download the archive for your system from the [releases](https://github.com/mnalmahmud/pinentry-bio/releases) and unpack it. `aarch64` is for ARM computers, including Macs, and `x86_64` for all others.
+
+### Linux, macOS and the BSDs
+
+1. Install what it needs:
+
+   | System | Command |
+   | --- | --- |
+   | Linux | Nothing |
+   | macOS | `brew install pinentry-mac` |
+   | FreeBSD | `sudo pkg install polkit dbus` |
+   | OpenBSD | `doas pkg_add polkit dbus` |
+
+2. In the unpacked folder, run the installer (with `doas` on OpenBSD):
+
+   ```sh
+   sudo ./install.sh
+   ```
+
+3. Add this line to `~/.gnupg/gpg-agent.conf`:
+
+   ```text
+   pinentry-program /usr/local/bin/pinentry-bio
+   ```
+
+4. Restart GnuPG's agent and check that everything works:
+
+   ```sh
+   gpgconf --kill gpg-agent
+   pinentry-bio --check
+   ```
+
+### Windows and WSL
+
+1. Set up a PIN, fingerprint or face in Settings > Accounts > Sign-in options.
+
+2. Install [Gpg4win](https://www.gpg4win.org), even if you only use GnuPG in WSL. The window you type passphrases in comes from it.
+
+3. Open a terminal as administrator in the unpacked folder and run the installer:
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File install.ps1
+   ```
+
+4. Add one line to `gpg-agent.conf`:
+
+   | You use GnuPG | File | Line |
+   | --- | --- | --- |
+   | on Windows | `%APPDATA%\gnupg\gpg-agent.conf` | `pinentry-program C:\Program Files\pinentry-bio\pinentry-bio.exe` |
+   | in WSL | `~/.gnupg/gpg-agent.conf` in WSL | `pinentry-program /mnt/c/Program Files/pinentry-bio/pinentry-bio.exe` |
+
+5. Run `gpgconf --kill gpg-agent` where you use GnuPG. Then check that everything works, in PowerShell:
+
+   ```powershell
+   & "C:\Program Files\pinentry-bio\pinentry-bio.exe" --check
+   ```
+
+The first time you save a passphrase, Windows Hello asks three times, to make a key and test it. After that, it asks once.
+
+## Use
+
+| To | Run |
+| --- | --- |
+| See what works, and how to fix what doesn't | `pinentry-bio --check` |
+| Delete everything you saved | `pinentry-bio --forget` |
+| Delete one key's passphrase | `pinentry-bio --forget KEYGRIP` |
+| Find a key's keygrip | `gpg -K --with-keygrip` |
+
+On Windows, use the full path from step 5 instead of `pinentry-bio`.
+
+GnuPG itself remembers a passphrase for 10 minutes, or 30 for SSH keys, so you are not asked every time.
+
+### Fingerprint on Linux
+
+Add your finger in your desktop's settings or with `fprintd-enroll`. If you are still only asked for your password, let your system accept fingerprints. This also turns them on for `sudo` and logging in.
 
 | System | Command |
 | --- | --- |
-| Linux | nothing else |
-| FreeBSD | `sudo pkg install polkit dbus` |
-| OpenBSD | `doas pkg_add polkit dbus` |
-| macOS | `brew install pinentry-mac` |
-
-**2. Install pinentry-bio.** Download the archive for your system from the [releases](https://github.com/mnalmahmud/pinentry-bio/releases), unpack it, and run this in its folder:
-
-```sh
-sudo ./install.sh
-```
-
-**3. Turn it on.** Add this line to `~/.gnupg/gpg-agent.conf`, or to `gpg-agent.conf` in your own folder if you set `GNUPGHOME`:
-
-```text
-pinentry-program /usr/local/bin/pinentry-bio
-```
-
-Then restart the agent and check that everything works:
-
-```sh
-gpgconf --kill gpg-agent
-pinentry-bio --check
-```
-
-### Windows
-
-You need Windows 11 with a PIN, fingerprint or face set up in Settings > Accounts > Sign-in options, and [Gpg4win](https://www.gpg4win.org), also if you only use GnuPG in WSL. Your passphrase window comes from it.
-
-Download the Windows archive, `aarch64` for an ARM computer and `x86_64` for all others, from the [releases](https://github.com/mnalmahmud/pinentry-bio/releases) and unpack it. In its folder, open a terminal as administrator and run:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File install.ps1
-```
-
-Then add one line to `gpg-agent.conf`, and run `gpgconf --kill gpg-agent`:
-
-| You use GnuPG | File | Line |
-| --- | --- | --- |
-| on Windows | `%APPDATA%\gnupg\gpg-agent.conf` | `pinentry-program C:\Program Files\pinentry-bio\pinentry-bio.exe` |
-| in WSL | `~/.gnupg/gpg-agent.conf` in WSL | `pinentry-program /mnt/c/Program Files/pinentry-bio/pinentry-bio.exe` |
-
-To check that everything works, run this in PowerShell. Wherever this page says `pinentry-bio`, use the same full path:
-
-```powershell
-& "C:\Program Files\pinentry-bio\pinentry-bio.exe" --check
-```
-
-The first time you save a passphrase, Windows Hello asks you three times: once to make a key, and twice to make sure that it always works.
-
-### Use a fingerprint reader
-
-On a Mac, Touch ID works by itself. On Linux, first add your finger in your desktop's settings or with `fprintd-enroll`. If the approval window still only asks for your password, let your system accept fingerprints. This also applies to `sudo` and logging in.
-
-| System | Command |
-| --- | --- |
-| Debian, Ubuntu | `sudo apt install libpam-fprintd`, then `sudo pam-auth-update --enable fprintd` |
-| Fedora | `sudo dnf install fprintd-pam`, then `sudo authselect enable-feature with-fingerprint` |
+| Debian, Ubuntu | `sudo apt install libpam-fprintd && sudo pam-auth-update --enable fprintd` |
+| Fedora | `sudo dnf install fprintd-pam && sudo authselect enable-feature with-fingerprint` |
 | Others | See [fprint in the Arch Wiki](https://wiki.archlinux.org/title/Fprint) |
 
-### Use it for SSH keys
+### SSH keys
 
-GnuPG can also keep your SSH keys, and then they work the same way. Add this line to `gpg-agent.conf`:
+GnuPG can also hold your SSH keys. On Linux, macOS and the BSDs:
 
-```text
-enable-ssh-support
-```
+1. Add `enable-ssh-support` to `~/.gnupg/gpg-agent.conf`.
+2. Add this to your shell's startup file, such as `~/.bashrc` or `~/.zshrc`:
 
-Add this one to your shell's startup file, such as `~/.bashrc` or `~/.zshrc`:
+   ```sh
+   export SSH_AUTH_SOCK=$(gpgconf --list-dirs agent-ssh-socket)
+   ```
 
-```sh
-export SSH_AUTH_SOCK=$(gpgconf --list-dirs agent-ssh-socket)
-```
+3. Run `gpgconf --kill gpg-agent`, open a new terminal and add your key with `ssh-add ~/.ssh/id_ed25519`. GnuPG asks for the key's passphrase, then for a new one to keep it with.
 
-Then run `gpgconf --kill gpg-agent`, open a new terminal, and add your key with `ssh-add ~/.ssh/id_ed25519`. GnuPG asks for its passphrase, and for a new one to keep it with.
+### Settings
 
-### Build it yourself
+You can turn pinentry-bio off, choose another passphrase window or get more logs. Copy [config.toml](assets/config.toml) to `~/.config/pinentry-bio/config.toml`, or on Windows to `%APPDATA%\pinentry-bio\config.toml`, and change it there.
 
-You need [Rust](https://rustup.rs) 1.98 or newer. On Linux, you also need a C compiler, `pkg-config` and the TPM library: `libtss2-dev` on Debian and Ubuntu, `tpm2-tss-devel` on Fedora, `tpm2-tss` on Arch, `app-crypt/tpm2-tss` on Gentoo. FreeBSD needs `tpm2-tss`, `llvm` and `pkgconf`.
+## Security
+
+Saved passphrases are always encrypted. Other users cannot read them, and neither can your other programs. Every time one is used, the system log says for which key and which program.
+
+- **Cancel any approval you didn't expect**, and the passphrase window that opens after it. The program's name helps you notice one, but malware can lie about it. On FreeBSD and Windows, it is always "GnuPG".
+- **Encrypt your disk.** Without a TPM or a keyring, a thief with your disk could read what you saved. A thief with the whole computer could also use its TPM.
+- **Never add anyone to the `pinentry-bio` group.** Their saved passphrases would lose their protection.
+- **Use a security key**, such as a YubiKey, for the keys that matter most. Malware running as you can still watch or trick you.
+
+To read the log, run `sudo journalctl -t pinentry-bio`. Without systemd, look in `/var/log/auth.log`, `authlog` or `secure`. On Windows, open Event Viewer > Windows Logs > Application.
+
+[DEVELOPMENT.md](DEVELOPMENT.md#what-it-cannot-stop) lists everything it cannot stop.
+
+## Problems
+
+Run `pinentry-bio --check` first. It tells you how to fix most things.
+
+- **No approval window on Linux or a BSD:** your desktop needs a Polkit agent. Most have one. On Sway, Hyprland and similar, start one yourself. On a BSD, start the desktop with `ck-launch-session`.
+- **A Mac over SSH only asks for the passphrase:** this is on purpose, because you may not be at its screen. In tmux, first run `export PINENTRY_USER_DATA=USE_CURSES=1`.
+- **macOS refuses to open it:** run `xattr -dr com.apple.quarantine .` in the unpacked folder.
+- **macOS asks about the Keychain after an upgrade:** choose Always Allow.
+- **Everything is gone after going back to a btrfs snapshot:** snapshots leave saved passphrases out on purpose. Run the installer and save them again.
+
+Still stuck? [Open an issue](https://github.com/mnalmahmud/pinentry-bio/issues) with what `--check` says. Report a security problem [privately](https://github.com/mnalmahmud/pinentry-bio/security/advisories/new).
+
+## Uninstall
+
+| To | Linux, macOS and the BSDs | Windows, as administrator |
+| --- | --- | --- |
+| Remove the program, keep what is saved | `sudo ./install.sh --uninstall` | `powershell -ExecutionPolicy Bypass -File install.ps1 -Uninstall` |
+| Remove everything | `sudo ./install.sh --purge` | First run `--forget`, then uninstall |
+
+On a Mac, run `pinentry-bio --forget` before `--purge`. On the other systems, `--purge` deletes the saved passphrases of **all users**.
+
+Then remove the `pinentry-program` line from `gpg-agent.conf`, or GnuPG will stop working.
+
+## Build it yourself
+
+You need [Rust](https://rustup.rs) 1.98 or newer. Linux and FreeBSD also need the TPM library and a few tools:
+
+| System | Packages |
+| --- | --- |
+| Debian, Ubuntu | `gcc pkg-config libtss2-dev` |
+| Fedora | `gcc pkgconf tpm2-tss-devel` |
+| Arch | `gcc pkgconf tpm2-tss` |
+| Gentoo | `app-crypt/tpm2-tss` |
+| FreeBSD | `llvm pkgconf tpm2-tss` |
 
 ```sh
 cargo build --locked --release
 sudo ./install.sh
 ```
 
-## Use
+[DEVELOPMENT.md](DEVELOPMENT.md) explains the tests, the file format and the design.
 
-| To | Run |
-| --- | --- |
-| See what works and how to fix what doesn't | `pinentry-bio --check` |
-| Delete everything you saved | `pinentry-bio --forget` |
-| Delete one key's passphrase | `pinentry-bio --forget KEYGRIP` (from `gpg -K --with-keygrip`) |
-| See what used your saved passphrases, and when | `sudo journalctl -t pinentry-bio`, or without systemd, look in `/var/log/auth.log`, `authlog` or `secure` |
-| Uninstall, but keep what is saved | `sudo ./install.sh --uninstall` |
-| Uninstall and delete everything, for all users | `sudo ./install.sh --purge` (on a Mac, first `pinentry-bio --forget`) |
+## License
 
-On Windows, what used your passphrases is in the Event Viewer under Windows Logs > Application. To uninstall, run `install.ps1 -Uninstall` the way you installed it, and `--forget` before that to delete everything.
-
-GnuPG remembers a passphrase for 10 minutes, or 30 for SSH keys, so it won't ask every time.
-
-Settings are optional: copy [config.toml](assets/config.toml) to `~/.config/pinentry-bio/config.toml`.
-
-## Is it safe?
-
-Saved passphrases are encrypted, and other users and programs cannot read them. The key is kept in your computer's TPM chip if it has one. On a Mac, they are in your Keychain. On Windows, only Windows Hello can open them, so other programs can copy the files but not read them.
-
-- **Encrypt your disk.** Without a TPM or a desktop keyring, a thief with your disk could read what you saved.
-- **Cancel any approval you didn't expect**, and then the passphrase window that opens next. The approval window names the key, the program and what started it, such as "git, started by code", but malware can lie about all of them. On FreeBSD and Windows, the program is always "GnuPG".
-- **Never add anyone to the `pinentry-bio` group.** It would remove their protection.
-- **Use a security key**, such as a YubiKey, for keys that matter most. Malware on your account can still trick or watch you.
-
-More in [what it cannot stop](DEVELOPMENT.md#what-it-cannot-stop).
-
-## Something doesn't work?
-
-Run `pinentry-bio --check` first. If that doesn't help:
-
-- **No approval dialog on Linux or a BSD:** your desktop must run a Polkit agent. Most do; on Sway, Hyprland and similar, start one yourself. On a BSD, start the desktop with `ck-launch-session`.
-- **You use a Mac over SSH:** you type the passphrase in the terminal, because nobody may be at the Mac's screen. In tmux, first run `export PINENTRY_USER_DATA=USE_CURSES=1`.
-- **macOS refuses to open it:** run `xattr -dr com.apple.quarantine .` in the unpacked folder.
-- **macOS asks about the Keychain after an upgrade:** choose Always Allow.
-- **Everything saved is gone after going back to a btrfs snapshot:** run `install.sh` again and save again. Snapshots leave saved passphrases out on purpose.
+[MIT](LICENSE)

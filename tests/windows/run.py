@@ -54,7 +54,7 @@ def flow(where, shell):
 
     shell("gpg --batch --pinentry-mode loopback --passphrase right --quick-generate-key test@example.org")
     windows, log = sign("right", "ok")
-    assert "CONFIRM" in log and "was not saved" not in log and windows, (windows, log)
+    assert "CONFIRM" in log and "Couldn't save" not in log and windows, (windows, log)
     windows, log = sign()
     print(windows, last_noted(), flush=True)
     assert len(windows) == 1 and windows[0].startswith("GnuPG wants to use your key "), windows

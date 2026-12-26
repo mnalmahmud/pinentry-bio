@@ -1,4 +1,4 @@
-use anyhow::{Context as _, Result, anyhow};
+use anyhow::{Context as _, Result, bail};
 use serde::{Deserialize, Deserializer, de::Error as _};
 use std::{
     io::ErrorKind,
@@ -56,21 +56,21 @@ impl Config {
 
     fn read(path: &Path) -> Result<Option<Self>> {
         match std::fs::read_to_string(path) {
-            Ok(text) => Self::parse(&text)
-                .with_context(|| format!("in {}", path.display()))
-                .map(Some),
+            Ok(text) => match Self::parse(&text) {
+                Ok(config) => Ok(Some(config)),
+                Err(line) => bail!("There's a mistake in {}, line {line}", path.display()),
+            },
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error).with_context(|| format!("cannot read {}", path.display())),
+            Err(error) => Err(error).with_context(|| format!("Can't read {}", path.display())),
         }
     }
 
-    /// Errors give only a line number. TOML's own message quotes the file, which
+    /// The error is only a line number. TOML's own message quotes the file, which
     /// could leak a protected file passed to `--config`.
-    fn parse(text: &str) -> Result<Self> {
+    fn parse(text: &str) -> Result<Self, usize> {
         toml::from_str(text).map_err(|error| {
             let start = error.span().map_or(0, |span| span.start);
-            let line = text.bytes().take(start).filter(|b| *b == b'\n').count() + 1;
-            anyhow!("invalid configuration at line {line}")
+            text.bytes().take(start).filter(|b| *b == b'\n').count() + 1
         })
     }
 }
@@ -102,13 +102,12 @@ mod tests {
             "\nlog_level = \"PBIOsecret\"",
             "\nPBIOsecret",
         ] {
-            let message = Config::parse(text).err().map(|e| format!("{e:#}"));
-            assert_eq!(message.as_deref(), Some("invalid configuration at line 2"));
+            assert_eq!(Config::parse(text).err(), Some(2));
         }
     }
 
     #[test]
-    fn missing_fields_use_defaults() -> Result<()> {
+    fn missing_fields_use_defaults() -> Result<(), usize> {
         let config = Config::parse("pinentry = \"x\"\nlog_level = \"debug\"")?;
         assert!(config.enabled && config.pinentry == "x");
         assert_eq!(config.log_level, LevelFilter::DEBUG);

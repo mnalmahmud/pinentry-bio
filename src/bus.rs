@@ -14,7 +14,7 @@ pub async fn system() -> Result<Connection> {
             Some(zbus::Error::Connection(why, _)) if why.kind() == ErrorKind::NotFound => {
                 anyhow!("D-Bus is not running")
             }
-            _ => error.context("cannot reach the system bus"),
+            _ => error.context("the system bus can't be reached"),
         })
 }
 
@@ -27,12 +27,12 @@ pub async fn session() -> Result<Option<Connection>> {
     let address = address.to_str().filter(|address| is_plain(address));
     let address = address.context("only plain socket addresses are allowed for the session bus")?;
     let bus = connect(address).await;
-    Ok(Some(bus.context("cannot reach the session bus")?))
+    Ok(Some(bus.context("the session bus can't be reached")?))
 }
 
 async fn connect(address: &str) -> Result<Connection> {
     let connecting = tokio::time::timeout(CALL_LIMIT, Builder::address(address).build());
-    Ok(connecting.await.context("no answer")??)
+    Ok(connecting.await.context("nothing answered")??)
 }
 
 pub async fn call<B>(object: &Proxy<'_>, method: &'static str, body: &B) -> Result<Message>
@@ -41,7 +41,7 @@ where
 {
     tokio::time::timeout(CALL_LIMIT, object.call_method(method, body))
         .await
-        .with_context(|| format!("no answer to {method}"))?
+        .with_context(|| format!("{method} got no answer"))?
         .with_context(|| format!("{method} failed"))
 }
 

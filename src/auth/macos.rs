@@ -76,9 +76,9 @@ fn is_refusal(error: &NSError) -> bool {
 /// For `--check`. Asks nobody.
 #[allow(clippy::unused_async, reason = "as on other systems")]
 pub async fn check(report: &mut Report) {
-    report.add("macOS cannot ask you", describe());
+    report.add("macOS can't ask you", describe());
     if std::env::var_os("SSH_CONNECTION").is_some() {
-        report.note("You are connected over SSH, so you type passphrases as usual");
+        report.note("You're connected over SSH, so you'll type passphrases as usual");
     }
 }
 
@@ -88,7 +88,7 @@ fn describe() -> Result<&'static str> {
     // SAFETY: as above.
     let can = |policy| unsafe { context.canEvaluatePolicy_error(policy) };
     can(LAPolicy::DeviceOwnerAuthentication)
-        .map_err(|error| anyhow!("{}", error.localizedDescription()))?;
+        .map_err(|error| anyhow!("it says: {}", error.localizedDescription()))?;
     Ok(
         if can(LAPolicy::DeviceOwnerAuthenticationWithBiometrics).is_ok() {
             "macOS can ask for Touch ID or your account password"

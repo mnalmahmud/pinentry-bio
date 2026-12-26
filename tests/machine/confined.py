@@ -56,14 +56,14 @@ def check():
     output = run(program, "--check", ok=False, **as_alice)
     print(output, end="", flush=True)
     assert ("✓ SELinux is on" if selinux else "✓ AppArmor is on") in output
-    assert "✓ The sandbox is on" in output and "✓ Other programs cannot read" in output
+    assert "✓ Extra protection is on" in output and "✓ Other programs can't read" in output
     return output
 
 
 device = Path("/dev/pinentry-bio-tpm")
 device.unlink()  # as at each start, when udev makes it
 run("udevadm", "trigger", "--action=add", "--settle", "/dev/tpmrm0")
-assert "✓ The TPM chip works" in check()
+assert "✓ Your passphrases are locked" in check()
 quiet("--check")
 stranger = run(program, "--check", ok=False, **as_alice | dict(user=4242, group=4242))
 assert "no account name" in stranger, stranger  # so it asked getent
@@ -77,7 +77,7 @@ quiet("TPM")
 
 device.unlink()
 def keyring():
-    assert "go into your desktop keyring" in check()
+    assert "are saved in your desktop keyring" in check()
     saves_and_returns("n/KEYRING")
     quiet("GNOME Keyring")
 with_gnome_keyring(keyring)

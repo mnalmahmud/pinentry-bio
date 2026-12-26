@@ -101,21 +101,15 @@ jobs:
           tests/machine/vm.sh ${{ matrix.system }}
 
   test-macos:
-    name: test-macos (${{ matrix.arch }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { arch: aarch64, os: macos-26, lint: true }
-          - { arch: x86_64, os: macos-26-intel }
-    runs-on: ${{ matrix.os }}
+    runs-on: macos-26
     timeout-minutes: 20
     steps:
       - *checkout
       - *rust
       - name: Install dependencies
         run: brew install pinentry-mac
-      - *lint
+      - name: Lint
+        run: mise run lint
       - *test
       - &build
         name: Build

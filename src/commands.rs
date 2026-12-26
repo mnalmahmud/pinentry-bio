@@ -16,12 +16,17 @@ pub struct Report {
 }
 
 impl Report {
-    /// `broken` is what to say before the reason if it does not work.
+    /// `broken` is what to say before the reason if it does not work, as in "`broken`,
+    /// because `result`".
     pub fn add(&mut self, broken: &str, result: Result<impl Display>) {
         match result {
             Ok(text) => self.works(&text.to_string()),
-            Err(error) => self.problems.push(format!("{broken}: {}", explain(&error))),
+            Err(error) => self.problem(&format!("{broken}, because {}", explain(&error))),
         }
+    }
+
+    pub fn problem(&mut self, text: &str) {
+        self.problems.push(text.into());
     }
 
     #[expect(clippy::unused_self, reason = "used like `add`")]
@@ -64,8 +69,7 @@ fn explain(error: &anyhow::Error) -> String {
 pub async fn check(config: Result<Config>, privilege: Privilege) -> ExitCode {
     let mut report = Report { problems: vec![] };
     let config = config.unwrap_or_else(|error| {
-        let broken = "Your settings have a mistake";
-        report.add(broken, Err::<&str, _>(error));
+        report.problem(&explain(&error));
         Config::default()
     });
     if !config.enabled {
@@ -81,20 +85,19 @@ pub async fn check(config: Result<Config>, privilege: Privilege) -> ExitCode {
         Ok((agent, reuse)) => {
             match agent {
                 // Fine for those who only use GnuPG inside WSL.
-                Err(error) if cfg!(windows) => report.note(&format!(
-                    "If you use GnuPG on Windows, {error}\n    {IN_WSL}"
-                )),
-                agent => report.add("GnuPG is not set up", agent),
+                Err(error) if cfg!(windows) => report.note(&format!("{error}\n    {IN_WSL}")),
+                Err(error) => report.problem(&explain(&error)),
+                Ok(text) => report.works(text),
             }
             report.note(&reuse);
         }
         Err(error) => {
-            let broken = "Cannot tell whether GnuPG uses pinentry-bio";
+            let broken = "Can't tell whether GnuPG uses pinentry-bio";
             report.add(broken, Err::<&str, _>(error));
         }
     }
     report.add(
-        "Your passphrase window does not open",
+        "Your passphrase window doesn't open",
         pinentry.map(|()| format!("Your passphrase window works ({})", config.pinentry)),
     );
     // From here on as in normal use, which also shows that the rest works inside it.
@@ -107,18 +110,16 @@ pub async fn check(config: Result<Config>, privilege: Privilege) -> ExitCode {
     report.finish()
 }
 
-const IN_WSL: &str = "If you use it in WSL, add this to ~/.gnupg/gpg-agent.conf there:\n        pinentry-program /mnt/c/Program Files/pinentry-bio/pinentry-bio.exe";
-pub const CANNOT_SAVE: &str = "Passphrases cannot be saved";
+const IN_WSL: &str = "If you use GnuPG in WSL, add this to ~/.gnupg/gpg-agent.conf there:\n        pinentry-program /mnt/c/Program Files/pinentry-bio/pinentry-bio.exe";
+pub const CANNOT_SAVE: &str = "Can't save passphrases";
 
 /// As `gpgconf --list-dirs sysconfdir` says for each system's own package, or Homebrew's.
 const SYSTEM_GNUPG: &str = if cfg!(windows) {
     r"C:\ProgramData\GNU\etc\gnupg"
 } else if cfg!(target_os = "freebsd") {
     "/usr/local/etc/gnupg"
-} else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-    "/opt/homebrew/etc/gnupg"
 } else if cfg!(target_os = "macos") {
-    "/usr/local/etc/gnupg"
+    "/opt/homebrew/etc/gnupg"
 } else {
     "/etc/gnupg"
 };
@@ -157,7 +158,7 @@ fn agent_settings() -> Result<HashMap<String, String>> {
             Err(error) if error.kind() == ErrorKind::NotFound => (),
             // SELinux and AppArmor only let us read the usual places.
             Err(error) => {
-                return Err(error).with_context(|| format!("{} cannot be read", file.display()));
+                return Err(error).with_context(|| format!("{} can't be read", file.display()));
             }
         }
     }
@@ -174,21 +175,21 @@ fn parse_settings(text: &str) -> impl Iterator<Item = (String, String)> + '_ {
         })
 }
 
-fn uses_us(settings: &HashMap<String, String>) -> Result<String> {
+fn uses_us(settings: &HashMap<String, String>) -> Result<&'static str> {
     let me = std::env::current_exe()?.canonicalize()?;
     let fix = format!(
-        "add this to {}:\n        pinentry-program {}\n    Then run: gpgconf --kill gpg-agent",
+        "dd this to {}:\n        pinentry-program {}\n    Then run: gpgconf --kill gpg-agent",
         own_settings_file()
             .unwrap_or_else(|| "gpg-agent.conf".into())
             .display(),
         shown(&me)
     );
     let Some(program) = settings.get("pinentry-program") else {
-        bail!("{fix}");
+        bail!("GnuPG doesn't use pinentry-bio yet. A{fix}");
     };
     ensure!(
         std::fs::canonicalize(program).is_ok_and(|program| program == me),
-        "it uses {program} instead.\n    To change that, {fix}"
+        "GnuPG uses {program} instead of pinentry-bio.\n    To change that, a{fix}"
     );
     for (name, effect) in [
         ("no-allow-external-cache", "nothing can be saved"),
@@ -199,10 +200,10 @@ fn uses_us(settings: &HashMap<String, String>) -> Result<String> {
     ] {
         ensure!(
             !settings.contains_key(name),
-            "because of `{name}` in gpg-agent.conf, {effect}. Remove that line."
+            "Because of `{name}` in gpg-agent.conf, {effect}. Remove that line."
         );
     }
-    Ok("GnuPG uses pinentry-bio".into())
+    Ok("GnuPG uses pinentry-bio")
 }
 
 /// How long `gpg-agent` itself answers without asking anybody.
@@ -221,7 +222,7 @@ fn reuse(settings: &HashMap<String, String>) -> String {
     let mut time = duration(idle);
     if idle < longest {
         time = format!(
-            "{time}, and up to {} if you keep using it",
+            "{time}, or up to {} while you keep using it",
             duration(longest)
         );
     }
@@ -230,7 +231,7 @@ fn reuse(settings: &HashMap<String, String>) -> String {
     } else {
         ""
     };
-    format!("GnuPG will not ask again for {time}{advice}")
+    format!("After you unlock a key, GnuPG won't ask again for {time}{advice}")
 }
 
 fn duration(seconds: u64) -> String {
@@ -283,10 +284,9 @@ pub async fn forget(key: Option<OsString>, privilege: Privilege) -> Result<()> {
     let all_gone = store.forget(ids).await?;
     println!("Deleted");
     if !all_gone {
-        println!("Your keyring still has the encrypted copies, but nothing can open them");
+        println!("Your keyring still has encrypted copies, but nothing can open them");
     }
     println!("To make GnuPG forget too, run: gpgconf --kill gpg-agent");
-    println!("For another GnuPG folder, add: --homedir FOLDER");
     Ok(())
 }
 
@@ -297,7 +297,7 @@ fn identifiers(key: &str) -> Result<Vec<String>> {
     }
     ensure!(
         key.len() == 40 && key.bytes().all(|byte| byte.is_ascii_hexdigit()),
-        "not a keygrip. To see yours: gpg -K --with-keygrip"
+        "that isn't a keygrip. To see yours, run: gpg -K --with-keygrip"
     );
     let key = key.to_ascii_uppercase();
     Ok(["n", "u", "s"].map(|kind| format!("{kind}/{key}")).into())
@@ -317,7 +317,7 @@ mod tests {
             settings(" # note\n[x]\n\ndefault-cache-ttl\t 5\ndefault-cache-ttl 60  \ngrab\n");
         assert_eq!(found.len(), 2);
         assert_eq!(found["default-cache-ttl"], "60");
-        assert!(reuse(&found).contains("again for 60 seconds, and up to 2 hours"));
+        assert!(reuse(&found).contains("again for 60 seconds, or up to 2 hours"));
         assert!(!reuse(&settings("")).contains("default-cache-ttl"));
         assert!(reuse(&settings("default-cache-ttl 0")).contains("asks every time"));
         let long = "default-cache-ttl 34560000\nmax-cache-ttl 34560000";

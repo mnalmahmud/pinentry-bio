@@ -80,7 +80,7 @@ async fn find(bus: &Connection) -> Result<(Proxy<'static>, usize)> {
 pub async fn describe() -> Result<String> {
     let (_, count) = find(&bus::system().await?).await?;
     let fingers = counted(count, "finger");
-    Ok(format!("Fingerprint reader found, with {fingers} enrolled"))
+    Ok(format!("Fingerprint reader found, with {fingers} added"))
 }
 
 const TOUCH: &str = "Touch the fingerprint reader";

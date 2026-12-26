@@ -78,7 +78,7 @@ pub fn check_private(folder: &OwnedFd, shown: &str) -> Result<()> {
     let stat = fstat(folder)?;
     ensure!(
         stat.st_uid == getuid().as_raw() && permissions(&stat) == 0o700,
-        "unsafe owner or permissions on {shown}"
+        "{shown} has an unsafe owner or permissions"
     );
     Ok(())
 }

@@ -48,7 +48,7 @@ def forget():
 # As built it lacks the Hardened Runtime, so it saves nothing.
 _, log = ask(built, "n/MAC", "right")
 assert "CONFIRM" not in log and not in_keychain("n/MAC"), log
-assert "✗ Passphrases cannot be saved: not signed for the Hardened Runtime" in run(built, "--check", "--config", config, ok=False, env=env)
+assert "✗ Can't save passphrases, because pinentry-bio isn't fully installed" in run(built, "--check", "--config", config, ok=False, env=env)
 
 print(run("sudo", installer, built), end="")
 run("codesign", "--verify", "--strict", installed)
@@ -57,7 +57,7 @@ print(output, end="")
 assert "✓ Your login Keychain works, with 0 saved passphrases" in output
 # GitHub's Macs run with this protection off. pinentry-bio must then say so.
 protected = "enabled" in run("csrutil", "status")
-assert ("✓ Other programs cannot read your saved passphrases" in output) == protected, output
+assert ("✓ Other programs can't read your saved passphrases" in output) == protected, output
 assert ("✗ Nothing new is saved: System Integrity Protection is off" in output) != protected, output
 
 # With it on, another program cannot run its code inside the installed one.

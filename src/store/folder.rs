@@ -17,10 +17,18 @@ use anyhow::{Context as _, Result, ensure};
 use nix::{
     errno::Errno,
     fcntl::{OFlag, open, openat},
-    sys::stat::{Mode, SFlag, fstat, mkdirat, umask},
+    sys::{
+        stat::{Mode, SFlag, fstat, mkdirat, umask},
+        statvfs::{FsFlags, statvfs},
+    },
     unistd::{Gid, Group, getgroups, getuid},
 };
-use std::{fs::File, io::Read as _, os::fd::OwnedFd, time::Duration};
+use std::{
+    fs::File,
+    io::Read as _,
+    os::{fd::OwnedFd, unix::fs::MetadataExt as _},
+    time::Duration,
+};
 use zeroize::Zeroizing;
 
 /// Only our group can enter it. Each user owns one folder inside.
@@ -61,15 +69,19 @@ impl Store {
     pub async fn report(&self, report: &mut Report) {
         report.add(
             CANNOT_SAVE,
-            Ok("Other programs cannot read your saved passphrases"),
+            Ok("Other programs can't read your saved passphrases"),
         );
         let tpm = &self.tpm;
         if let Some(result) = tpm.check().await {
-            report.add("The TPM chip is not used", result);
+            if matches!(tpm, Tpm::Denied) {
+                report.problem("Can't use the TPM chip. Run install.sh again.");
+            } else {
+                report.add("Can't use the TPM chip", result);
+            }
         }
         if !matches!(tpm, Tpm::Ready(_)) {
             report.add(
-                "Your desktop keyring does not work",
+                "Your desktop keyring doesn't work",
                 keyring::describe().await,
             );
         }
@@ -213,24 +225,38 @@ async fn forget_in_keyring(ids: Option<&[String]>) -> Result<bool> {
     Ok(gone)
 }
 
+/// Whether install.sh gave us our rights, but the file system we are on takes them away.
+fn is_nosuid() -> bool {
+    let program = std::env::current_exe().unwrap_or_default();
+    program
+        .metadata()
+        .is_ok_and(|file| file.mode() & 0o2000 != 0)
+        && statvfs(&program).is_ok_and(|system| system.flags().contains(FsFlags::ST_NOSUID))
+}
+
 /// Opens this user's folder, and creates it first if needed. Call with our group active.
 /// Refuses users we cannot protect.
 fn open_own(group: Option<Gid>, user: &Owner) -> Result<OwnedFd> {
-    let group = group
-        .context("it has no rights to its folder. Install it with install.sh, on a file system without the nosuid option.")?;
+    let group = group.with_context(|| {
+        if is_nosuid() {
+            "the disk it is on has the nosuid option. Install it on another one."
+        } else {
+            "pinentry-bio isn't fully installed. Run install.sh again."
+        }
+    })?;
     let member = Group::from_gid(group)?.is_some_and(|group| group.mem.contains(&user.name));
     ensure!(
         !member && !getgroups()?.contains(&group),
-        "{0} is a member of our group, so nothing would be protected; remove {0} from it",
+        "{0} is in the group pinentry-bio, so nothing would be protected. Remove {0} from it.",
         user.name
     );
     let flags = OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
     let parent =
-        open(PARENT, flags, Mode::empty()).with_context(|| format!("cannot open {PARENT}"))?;
+        open(PARENT, flags, Mode::empty()).with_context(|| format!("it can't open {PARENT}"))?;
     let stat = fstat(&parent)?;
     ensure!(
         stat.st_uid == 0 && stat.st_gid == group.as_raw() && permissions(&stat) == 0o1770,
-        "unsafe owner or permissions on {PARENT}"
+        "{PARENT} has an unsafe owner or permissions. Run install.sh again."
     );
 
     let name = user.uid.to_string();
@@ -241,10 +267,10 @@ fn open_own(group: Option<Gid>, user: &Owner) -> Result<OwnedFd> {
     if let Err(error) = made
         && error != Errno::EEXIST
     {
-        return Err(error).with_context(|| format!("cannot create {path}"));
+        return Err(error).with_context(|| format!("it can't create {path}"));
     }
     let own = openat(&parent, name.as_str(), flags, Mode::empty())
-        .with_context(|| format!("cannot open {path}"))?;
+        .with_context(|| format!("it can't open {path}"))?;
     check_private(&own, &path)?;
     #[cfg(target_os = "openbsd")]
     crate::sandbox::allow(path.as_ref())?;

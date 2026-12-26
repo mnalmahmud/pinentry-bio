@@ -15,7 +15,7 @@ use crate::{
         hello::{self, Answer},
         request::Request,
     },
-    commands::{CANNOT_SAVE, Report},
+    commands::Report,
     privilege::Privilege,
     secret::Secret,
     windows::{FOLDERID_LocalAppData, folder, user_id},
@@ -58,9 +58,12 @@ impl Store {
     }
 
     /// For `--check`.
+    #[allow(clippy::needless_pass_by_ref_mut, reason = "as on other systems")]
     pub async fn report(&self, report: &mut Report) {
         let works = "Only Windows Hello can open your saved passphrases";
-        report.add(CANNOT_SAVE, hello::available().map(|()| works));
+        if hello::available().is_ok() {
+            report.works(works);
+        }
     }
 
     pub fn contains(&self, id: &[u8]) -> bool {
@@ -95,7 +98,7 @@ impl Store {
     /// Asks once, and the first time more often: see `new_key`.
     pub async fn save(&self, id: &[u8], passphrase: &[u8]) -> Result<()> {
         let salt = format::new_key()?;
-        let text = "pinentry-bio wants to save your passphrase";
+        let text = "Save your passphrase with Windows Hello";
         let known = match self.read(HELLO) {
             Ok(number) => match ask(&number, &salt, text.into(), LIMIT).await? {
                 Answer::Gone => None,
@@ -119,7 +122,7 @@ impl Store {
         let made = in_thread(LIMIT + GRACE, || hello::create(LIMIT)).await;
         let number = made.context("Windows Hello did not answer")??;
         let number = number.context("not approved")?;
-        let text = |step: &str| format!("Setting up pinentry-bio: touch or PIN, step {step} of 3");
+        let text = |step: &str| format!("Setting up pinentry-bio, step {step} of 3");
         let tried = async {
             let first = approved(ask(&number, salt, text("2"), LIMIT).await?)?;
             let second = approved(ask(&number, salt, text("3"), LIMIT).await?)?;

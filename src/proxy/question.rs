@@ -28,26 +28,19 @@ pub async fn ask(native: &mut Native, key: Option<&str>) -> Result<Choice> {
         || "this passphrase".into(),
         |key| format!("the passphrase for {key}").replace('%', "%25"),
     );
-    let text = format!("SETDESC Save {what}?%0ANext time, you can use {APPROVAL}.\n");
+    let text = format!("SETDESC Save {what}?%0ANext time, just use {APPROVAL}.\n");
     let text = text.as_bytes();
     // GNOME's pinentry ignores the third button.
     if flavor.starts_with(b"gnome3")
         || !show(native, text, b"_Save", b"Not _now", Some(b"Ne_ver")).await?
     {
-        show(native, text, b"_Save", b"_Don't save", None).await?;
+        show(native, text, b"_Save", b"Not _now", None).await?;
         return match confirm(native).await? {
             Answer::Ok => Ok(Choice::Save),
             Answer::TimedOut => Ok(Choice::NotNow),
             Answer::Cancel | Answer::Third => {
                 let again = b"SETDESC Ask again next time?\n";
-                show(
-                    native,
-                    again,
-                    b"_Never for this key",
-                    b"_Ask next time",
-                    None,
-                )
-                .await?;
+                show(native, again, b"Ne_ver", b"_Ask again", None).await?;
                 Ok(match confirm(native).await? {
                     Answer::Ok => Choice::Never,
                     Answer::Cancel | Answer::Third | Answer::TimedOut => Choice::NotNow,
@@ -64,7 +57,8 @@ pub async fn ask(native: &mut Native, key: Option<&str>) -> Result<Choice> {
 
 /// Our own errors go to a log that nobody sees.
 pub async fn tell_not_saved(native: &mut Native) -> Result<()> {
-    let text = b"SETDESC Your passphrase was not saved.%0ATo see why, run: pinentry-bio --check\n";
+    let text =
+        b"SETDESC Couldn't save your passphrase.%0ATo find out why, run: pinentry-bio --check\n";
     show(native, text, b"_OK", b"_Cancel", None).await?;
     timeout(LIMIT + GRACE, command(native, b"MESSAGE\n"))
         .await

@@ -50,11 +50,11 @@ print(run("sh", installer, binary), end="", flush=True)
 def check():
     output = run(program, "--check", ok=False, **as_alice)
     print(output, end="", flush=True)
-    assert "cannot read your saved passphrases" in output and "a Polkit rule on this computer approves" in output
+    assert "can't read your saved passphrases" in output and "a Polkit rule on this computer approves" in output
     assert "✓ GnuPG uses pinentry-bio" in output
     assert "✓ GnuPG uses pinentry-bio" in run("sh", "-c", "pinentry-bio --check", ok=False, **as_alice)  # found through PATH
-    assert ("✓ The sandbox is on" in output) == (system == "OpenBSD")
-    assert ("✓ The TPM chip works" in output) == tpm
+    assert ("✓ Extra protection is on" in output) == (system == "OpenBSD")
+    assert ("✓ Your passphrases are locked" in output) == tpm
     return output
 
 
@@ -73,7 +73,7 @@ assert b"returning the saved passphrase of key n/FOLDER to " in logs, "not logge
 print("folder: works", flush=True)
 if shutil.which("gnome-keyring-daemon"):
     def keyring():
-        assert "go into your desktop keyring" in check()
+        assert "are saved in your desktop keyring" in check()
         saves_and_returns("n/KEYRING")
     with_gnome_keyring(keyring)
     print("GNOME Keyring: works", flush=True)

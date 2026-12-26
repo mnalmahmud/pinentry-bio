@@ -1,6 +1,6 @@
 use super::{fprintd, request::Request};
 use crate::commands::Report;
-use anyhow::{Context as _, Result, ensure};
+use anyhow::{Context as _, Result, anyhow, ensure};
 use std::{collections::HashMap, time::Duration};
 use zbus::Variant;
 
@@ -24,7 +24,7 @@ pub async fn ask(request: &Request<'_>, limit: Duration) -> Result<bool> {
         return Ok(answer.approved);
     }
     let verified = fprintd::verify(&request.to_string(), limit).await;
-    verified.context("Polkit has no dialog program, and the fingerprint reader cannot be used")
+    verified.context("Polkit has no dialog program, and the fingerprint reader can't be used")
 }
 
 fn has_display() -> bool {
@@ -36,16 +36,16 @@ fn has_display() -> bool {
 pub async fn check(report: &mut Report) {
     let approval = describe(report).await;
     let can_ask = approval.is_ok();
-    report.add("Polkit cannot ask you", approval);
+    report.add("Can't ask for your approval", approval);
     if !has_display() {
-        report.note("No display here, so you type passphrases as usual");
+        report.note("No screen here, so you'll type passphrases as usual");
     }
     match fprintd::describe().await {
         Ok(text) => report.works(&text),
         Err(error) => {
             tracing::debug!("fingerprint reader: {error:#}");
             if can_ask {
-                report.note("No fingerprint reader found, so you approve with your login password");
+                report.note("No fingerprint reader found");
             }
         }
     }
@@ -59,12 +59,12 @@ async fn describe(report: &Report) -> Result<&'static str> {
     );
     ensure!(
         answer.needs_dialog,
-        "a Polkit rule on this computer never lets you approve"
+        "a Polkit rule on this computer always refuses"
     );
     if !answer.may_say_what {
         report.note("To see which program wants which key, run install.sh again");
     }
-    Ok("Polkit is ready to ask you")
+    Ok("Your system can ask for your approval")
 }
 
 /// Dropping this future closes our connection, and Polkit then closes its dialog.
@@ -95,7 +95,13 @@ async fn authorize(request: &str, allow_dialog: bool) -> Result<Answer> {
     if refused {
         reply = ask(HashMap::new()).await;
     }
-    let reply = reply.context("Polkit or its pinentry-bio policy is missing")?;
+    let reply = reply.map_err(|error| {
+        tracing::debug!("Polkit: {error}");
+        anyhow!(
+            "Polkit isn't running or pinentry-bio isn't fully installed. Install Polkit, then \
+             run install.sh again."
+        )
+    })?;
     let body = reply.body();
     let (approved, needs_dialog, _): (bool, bool, HashMap<String, String>) = body.deserialize()?;
     Ok(Answer {

@@ -107,7 +107,7 @@ try:
     agent = Agent(pins=["typed"])
     assert agent.getpin() == typed("typed")
     asked_nothing(agent)
-    assert "✗ Polkit cannot ask you" in check()
+    assert "✗ Can't ask for your approval, because Polkit isn't running" in check()
     polkit = start_polkit()
 
     # Another user has no such entry. Other forms of the key are other keys.

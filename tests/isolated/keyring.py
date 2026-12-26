@@ -160,12 +160,12 @@ class RealKde:
             client.sendall(b"PBIO=1\n")
         os.close(read)
         os.close(write)
-        wait_until(lambda: "go into your desktop keyring" in check())
+        wait_until(lambda: "are saved in your desktop keyring" in check())
 
     def stop(self):
         self.process.terminate()
         self.process.wait(10)
-        wait_until(lambda: "go into a protected folder" in check())
+        wait_until(lambda: "are saved in a folder only" in check())
 
 
 control.write_text("yes")
@@ -174,13 +174,13 @@ mode.write_text("open")
 processes = [start_bus("/run/dbus/system_bus_socket"), start_bus("/run/dbus/session"), start_polkit()]
 try:
     # No keyring is running: the folder is used, and still works once one is.
-    assert "go into a protected folder" in check()
+    assert "are saved in a folder only" in check()
     save("folder")
     [entry] = files()
     assert entry.read_bytes()[5] == 3
     keyring = start_keyring()
     processes.append(keyring)
-    assert "go into your desktop keyring" in check()
+    assert "are saved in your desktop keyring" in check()
     returns("folder")
     assert not drain(log)
 
@@ -269,7 +269,7 @@ try:
     save("typed")
     mode.write_text("asks-to-delete")
     result = forget()
-    assert result.returncode == 0 and "still has the encrypted copies" in result.stdout, result.stdout
+    assert result.returncode == 0 and "still has encrypted copies" in result.stdout, result.stdout
     assert not files() and len(stored()) == 1 and "Prompt" not in drain(log)
     mode.write_text("open")
     items.write_text("{}")

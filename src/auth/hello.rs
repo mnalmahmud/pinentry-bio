@@ -67,7 +67,7 @@ pub async fn ask(_: &Request<'_>, _: Duration) -> Result<bool> {
 #[allow(clippy::unused_async, reason = "as on other systems")]
 pub async fn check(report: &mut Report) {
     let works = "Windows Hello can ask for your fingerprint, face or PIN";
-    report.add("Windows Hello cannot ask you", available().map(|()| works));
+    report.add("Windows Hello can't ask you", available().map(|()| works));
 }
 
 pub fn available() -> Result<()> {
@@ -77,17 +77,20 @@ pub fn available() -> Result<()> {
         let result = WebAuthNIsUserVerifyingPlatformAuthenticatorAvailable(&raw mut ready);
         (WebAuthNGetApiVersionNumber(), result)
     };
-    ensure!(version >= VERSION, "this needs an up-to-date Windows 11");
+    ensure!(
+        version >= VERSION,
+        "this Windows is too old. Install the latest updates for Windows 11."
+    );
     ensure!(
         !result.is_negative() && ready != 0_i32,
-        "set up a PIN in Settings > Accounts > Sign-in options"
+        "it isn't set up. Add a PIN in Settings > Accounts > Sign-in options."
     );
     Ok(())
 }
 
 /// Makes a new key in Hello, and returns its number. `None` if the person refused.
 pub fn create(limit: Duration) -> Result<Option<Vec<u8>>> {
-    let text = "pinentry-bio wants to keep your passphrases safe with Windows Hello";
+    let text = "Setting up pinentry-bio, step 1 of 3";
     in_window(text, move |window| create_in(window, limit))?
 }
 

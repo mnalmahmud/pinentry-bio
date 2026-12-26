@@ -26,8 +26,8 @@ pub fn check(folder: Option<&Folder>, report: &Report) {
     #[cfg(target_os = "linux")]
     linux::report_policy(report);
     match start(folder) {
-        Ok(on) => report.works(&format!("The sandbox is on ({on})")),
+        Ok(on) => report.works(&format!("Extra protection is on ({on})")),
         Err(_) if cfg!(not(any(target_os = "linux", target_os = "openbsd"))) => (),
-        Err(error) => report.note(&format!("There is no sandbox: {error:#}")),
+        Err(error) => report.note(&format!("Extra protection is off, because {error:#}")),
     }
 }

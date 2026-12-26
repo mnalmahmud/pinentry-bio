@@ -8,15 +8,16 @@ cfg_select! {
         pub enum Chip {}
         const DEVICE: &str = "";
         const SYSTEM_DEVICE: &str = "";
+        #[allow(clippy::needless_pass_by_ref_mut, clippy::unused_self, reason = "as on other systems")]
         impl Chip {
             fn open(_: &str) -> Result<Self> {
                 Err(anyhow!("not supported"))
             }
             fn seal(&mut self, _: &Secret) -> Result<Vec<u8>> {
-                match *self {}
+                Err(anyhow!("not supported"))
             }
             fn unseal(&mut self, _: &[u8]) -> Result<Secret> {
-                match *self {}
+                Err(anyhow!("not supported"))
             }
         }
     }
@@ -85,7 +86,7 @@ impl Tpm {
     pub async fn check(&self) -> Option<Result<String>> {
         match self {
             Self::Absent => None,
-            Self::Denied => Some(Err(anyhow!("no permission. Run install.sh again."))),
+            Self::Denied => Some(Err(anyhow!("no permission"))),
             Self::Failed(_) | Self::Ready(_) => Some(self.try_out().await),
         }
     }
@@ -97,7 +98,7 @@ impl Tpm {
             self.unseal(&sealed).await??[..] == key[..],
             "the TPM returned a wrong key"
         );
-        Ok("The TPM chip works".into())
+        Ok("Your passphrases are locked to this computer's TPM chip".into())
     }
 
     /// The TPM can take a second, or hang.
@@ -107,7 +108,7 @@ impl Tpm {
     ) -> Result<Option<Result<T>>> {
         let chip = match self {
             Self::Absent | Self::Denied => return Ok(None),
-            Self::Failed(why) => return Err(anyhow!("the TPM does not work: {why}")),
+            Self::Failed(why) => return Err(anyhow!("it doesn't work: {why}")),
             Self::Ready(chip) => Arc::clone(chip),
         };
         let answer = in_thread(LIMIT, move || {
@@ -118,7 +119,7 @@ impl Tpm {
                 action(&mut chip)
             }))
         });
-        let answer = answer.await.context("the TPM does not answer")?;
+        let answer = answer.await.context("the TPM doesn't answer")?;
         Ok(Some(answer.context("the TPM is still busy")?))
     }
 }
@@ -174,7 +175,7 @@ mod chip {
         pub fn open(device: &str) -> Result<Self> {
             let transport = TctiNameConf::Device(device.parse()?);
             Ok(Self(
-                Context::new(transport).context("cannot start the TPM")?,
+                Context::new(transport).context("the TPM can't be started")?,
             ))
         }
 
@@ -274,7 +275,7 @@ mod chip {
                 .execute_with_nullauth_session(|tpm| {
                     tpm.create_primary(Hierarchy::Owner, public, None, None, None, None)
                 })
-                .context("cannot create a storage key; does the TPM have an owner password?")?;
+                .context("the TPM can't make a key. Does it have an owner password?")?;
             Ok(primary.key_handle)
         }
 

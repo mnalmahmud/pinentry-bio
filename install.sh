@@ -33,7 +33,7 @@ case ${1-} in
     *) binary=${1-} ;;
 esac
 [ $# -le 1 ] || { usage >&2; exit 2; }
-[ "$(id -u)" = 0 ] || die "run this as root"
+[ "$(id -u)" = 0 ] || die "this must run as root, for example with sudo"
 case $prefix in /*) ;; *) die "PREFIX must be a full path" ;; esac
 case $prefix in *[!A-Za-z0-9/._+-]*) die "PREFIX has an unusual character" ;; esac # it goes into the policies below
 
@@ -93,7 +93,7 @@ EOF
             # stat only knows hexadecimal, and Ubuntu's mknod only decimal.
             major=$((0x$(stat -c %t /dev/tpmrm0))) minor=$((0x$(stat -c %T /dev/tpmrm0)))
             if ! { [ -e "$device" ] || mknod -m 660 "$device" c "$major" "$minor"; } || ! chgrp "$group" "$device"; then
-                say "Warning: cannot give our group access to the TPM"
+                say "Warning: can't give pinentry-bio access to the TPM chip"
             fi
         fi
     elif [ "$system" = FreeBSD ] && ! grep -q "$mark\$" /etc/devfs.conf 2>/dev/null; then
@@ -135,17 +135,17 @@ add_policy() {
     if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled; then
         module=$(mktemp -d)
         sed "s|/usr/local/bin/pinentry-bio|$target|" "$here/assets/pinentry-bio.cil" >"$module/pinentry-bio.cil"
-        say "Adding the SELinux module; this can take a minute"
+        say "Adding SELinux protection. This can take a minute."
         if semodule -i "$module/pinentry-bio.cil"; then
-            restorecon -F "$target" || say "Warning: cannot set the SELinux label of $target"
-            [ ! -e "$device" ] || restorecon -F "$device" || say "Warning: cannot set the SELinux label of $device"
+            restorecon -F "$target" || say "Warning: can't set the SELinux label of $target"
+            [ ! -e "$device" ] || restorecon -F "$device" || say "Warning: can't set the SELinux label of $device"
             # Once labelled, not even root can look inside, and new files get the label.
             case $(stat -c %C "$state") in
                 *:pinentry_bio_state_t:*) ;;
-                *) restorecon -RF "$state" || say "Warning: cannot set the SELinux labels of $state" ;;
+                *) restorecon -RF "$state" || say "Warning: can't set the SELinux labels of $state" ;;
             esac
         else
-            say "Warning: this system's SELinux policy does not accept our module; continuing without it"
+            say "Warning: this system doesn't accept our SELinux module, so it goes on without that protection"
         fi
         rm -rf "$module"
     fi
@@ -154,7 +154,7 @@ add_policy() {
         sed "s|/usr/local/bin/pinentry-bio|$target|" "$here/assets/pinentry-bio.apparmor" >"$profile"
         apparmor_parser -r "$profile" || {
             rm -f "$profile"
-            say "Warning: this system's AppArmor does not accept our profile; continuing without it"
+            say "Warning: this system doesn't accept our AppArmor profile, so it goes on without that protection"
         }
     fi
 }
@@ -165,7 +165,7 @@ remove_policy() {
         rm -f "$profile"
     fi
     if command -v semodule >/dev/null 2>&1 && semodule -l 2>/dev/null | grep -qx pinentry-bio; then
-        semodule -r pinentry-bio || say "Warning: cannot remove the SELinux module"
+        semodule -r pinentry-bio || say "Warning: can't remove the SELinux module"
         [ ! -e "$state" ] || restorecon -RF "$state" || true
     fi
 }
@@ -202,8 +202,8 @@ if [ -z "$binary" ]; then
         [ ! -f "$binary" ] || break
     done
 fi
-[ -f "$binary" ] || die "no program to install; run cargo build --release first"
-"$binary" --version >/dev/null || die "$binary cannot start"
+[ -f "$binary" ] || die "there is no program to install. Run cargo build --release first."
+"$binary" --version >/dev/null || die "$binary can't start"
 
 if [ -n "$state" ]; then
     # Refuse anything unexpected, before changing anything: a wrong owner may mean someone
@@ -252,7 +252,7 @@ else
     # Release builds have it already, with a signature that must stay.
     codesign -d -v "$new" 2>&1 | grep -q 'flags=.*runtime' ||
         codesign --force --sign - --options runtime --identifier io.github.mnalmahmud.pinentry-bio "$new" ||
-        die "cannot sign the program"
+        die "can't sign the program"
     chmod 755 "$new"
 fi
 disarm_old
@@ -266,5 +266,5 @@ if [ ! -e "$config" ]; then
 fi
 
 # Not run from here: root has neither the user's desktop nor their GNUPGHOME.
-say "Installed. Now run this as yourself, not as root:"
+say "Installed. Next, run this as your normal user:"
 say "    $target --check"

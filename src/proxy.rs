@@ -143,7 +143,7 @@ impl Native {
             .stdout(Stdio::piped())
             .kill_on_drop(true)
             .spawn()
-            .with_context(|| format!("cannot start {program}"))?;
+            .with_context(|| format!("{program} can't be started"))?;
         Ok(Self {
             input: child.stdin.take().context("no stdin")?,
             output: LineReader::new(child.stdout.take().context("no stdout")?),

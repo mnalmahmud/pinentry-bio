@@ -63,7 +63,7 @@ answer.write_text(f"""#!/bin/sh
 """)
 answer.chmod(0o755)
 subprocess.run(["mount", "--bind", answer, getent], check=True)
-assert "Other programs cannot read" in run(program, "--check", uid=carol, KEPT="1").stdout
+assert "Other programs can't read" in run(program, "--check", uid=carol, KEPT="1").stdout
 # An account server that does not answer may not keep the passphrase window away for long.
 answer.write_text("#!/bin/sh\nsleep 20\n")
 started = time.monotonic()
@@ -118,24 +118,24 @@ def refused(uid, expected, **options):
     assert expected in Session(uid, *args, **options).end()
 
 
-check(alice, "cannot read your saved passphrases", False, **fake_env)  # no Polkit in this test
+check(alice, "can't read your saved passphrases", False, **fake_env)  # no Polkit in this test
 refused(0, "root is never served")
 assert not (state / "0").exists()
-refused(alice, "no rights to its folder", prefix=no_new_privs)
+refused(alice, "isn't fully installed", prefix=no_new_privs)
 subprocess.run(["mount", "-o", "remount,nosuid", "/usr/local"], check=True)
-refused(alice, "no rights to its folder")
+refused(alice, "has the nosuid option")
 subprocess.run(["mount", "-o", "remount,suid", "/usr/local"], check=True)
 
 own.chmod(0o755)
 refused(alice, "unsafe owner or permissions")
 own.chmod(0o700)
 os.chown(own, bob, bob)
-refused(alice, "cannot open")
+refused(alice, "can't open")
 os.chown(own, alice, alice)
 moved = state / "moved"
 own.rename(moved)
 own.symlink_to(moved)
-refused(alice, "cannot open")
+refused(alice, "can't open")
 own.unlink()
 moved.rename(own)
 
@@ -144,22 +144,22 @@ refused(alice, "unsafe owner or permissions")
 assert f"mv {state} {state}.old" in install(binary, ok=False) and own.is_dir()
 state.chmod(0o1770)
 state.rename("/var/lib/elsewhere")
-refused(alice, "cannot open")
+refused(alice, "can't open")
 state.symlink_to("/var/lib/elsewhere")
-refused(alice, "cannot open")
+refused(alice, "can't open")
 assert "Nothing was changed" in install(binary, ok=False) and state.is_symlink()
 state.unlink()
 Path("/var/lib/elsewhere").rename(state)
 
 groups = Path("/etc/group").read_text()
 Path("/etc/group").write_text(groups.replace(f"pinentry-bio:x:{group}:", f"pinentry-bio:x:{group}:alice"))
-refused(alice, "is a member of our group")
+refused(alice, "is in the group pinentry-bio")
 assert "saved for alice until" in install(binary)
 Path("/etc/group").write_text(groups)
-check(alice, "cannot read your saved passphrases", False, **fake_env)  # no Polkit in this test
+check(alice, "can't read your saved passphrases", False, **fake_env)  # no Polkit in this test
 
 config.write_text("disabled = false\n")
-check(alice, "invalid configuration at line 1", False, **fake_env)
+check(alice, f"✗ There's a mistake in {config}, line 1\n", False, **fake_env)
 
 # Uninstall keeps entries; purge does not.
 old.unlink()

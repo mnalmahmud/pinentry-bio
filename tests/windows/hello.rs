@@ -3,7 +3,7 @@ use super::*;
 use std::path::{Path, PathBuf};
 
 const FAKE: &str = "pinentry = \"FAKE\"";
-const SAVE: &str = "pinentry-bio wants to save your passphrase";
+const SAVE: &str = "Save your passphrase with Windows Hello";
 /// The number we give could come from WSL, where it means another program.
 const USE: &str = "GnuPG wants to use your key key";
 
@@ -40,7 +40,7 @@ impl Hello {
         let (answer, log, windows) = self.request(mode, "right", "ok\nok");
         assert_eq!(answer, "D right OK");
         assert!(log.contains("Windows Hello"), "{log}");
-        let failed = log.contains("was not saved");
+        let failed = log.contains("Couldn't save");
         assert_eq!(failed, entries().is_empty(), "{log}");
         windows
     }
@@ -76,8 +76,8 @@ fn only_hello_opens_what_is_saved() {
 
     // Without a PIN, or on an older Windows, nothing is offered, and --check says why.
     for (mode, advice) in [
-        ("missing", "set up a PIN"),
-        ("old", "this needs an up-to-date Windows 11"),
+        ("missing", "it isn't set up. Add a PIN"),
+        ("old", "this Windows is too old"),
     ] {
         let (answer, log, windows) = hello.request(mode, "typed", "");
         assert_eq!((answer.as_str(), windows.len()), ("D typed OK", 0));
@@ -86,7 +86,7 @@ fn only_hello_opens_what_is_saved() {
         let check = check.arg("--check").env("HELLO_DIR", hello.0.path());
         let output = check.output().unwrap().stdout;
         let output = String::from_utf8_lossy(&output);
-        let expected = format!("✗ Passphrases cannot be saved: {advice}");
+        let expected = format!("✗ Windows Hello can't ask you, because {advice}");
         assert!(output.contains(&expected), "{output}");
     }
 
