@@ -202,10 +202,7 @@ if [ -z "$binary" ]; then
     done
 fi
 [ -f "$binary" ] || die "no program to install; run cargo build --release first"
-"$binary" --version >/dev/null || case $system in
-    FreeBSD) die "$binary cannot start; is the TPM library (tpm2-tss) installed?" ;;
-    *) die "$binary cannot start" ;;
-esac
+"$binary" --version >/dev/null || die "$binary cannot start"
 
 if [ -n "$state" ]; then
     # Refuse anything unexpected, before changing anything: a wrong owner may mean someone

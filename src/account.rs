@@ -13,7 +13,8 @@ pub struct Account {
 /// this can start a program.
 pub fn own() -> Result<Option<Account>> {
     let user = getuid();
-    if let Some(User { name, dir, .. }) = User::from_uid(user)? {
+    let known = User::from_uid(user);
+    if let Ok(Some(User { name, dir, .. })) = known {
         return Ok(Some(Account { name, home: dir }));
     }
     // A static program only knows /etc/passwd, not accounts from sssd, LDAP or systemd-homed.
@@ -21,7 +22,11 @@ pub fn own() -> Result<Option<Account>> {
         .args(["passwd", &user.to_string()])
         .env_clear()
         .output();
-    Ok(answer.ok().and_then(|answer| parse(user, &answer.stdout)))
+    let account = answer.ok().and_then(|answer| parse(user, &answer.stdout));
+    if account.is_none() {
+        known?;
+    }
+    Ok(account)
 }
 
 /// `name:password:uid:gid:comment:home:shell`

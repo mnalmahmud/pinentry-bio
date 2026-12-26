@@ -15,7 +15,7 @@ Works on Linux, FreeBSD, OpenBSD and macOS. **Still new:** nobody has tried Touc
 | System | Command |
 | --- | --- |
 | Linux | nothing else |
-| FreeBSD | `sudo pkg install tpm2-tss polkit dbus` |
+| FreeBSD | `sudo pkg install polkit dbus` |
 | OpenBSD | `doas pkg_add polkit dbus` |
 | macOS | `brew install pinentry-mac` |
 
@@ -91,7 +91,7 @@ Then run `gpgconf --kill gpg-agent`, open a new terminal, and add your key with 
 
 ### Build it yourself
 
-You need [Rust](https://rustup.rs) 1.98 or newer. On Linux, you also need a C compiler, `pkg-config` and the TPM library: `libtss2-dev` on Debian and Ubuntu, `tpm2-tss-devel` on Fedora, `tpm2-tss` on Arch, `app-crypt/tpm2-tss` on Gentoo. FreeBSD needs `llvm` and `pkgconf`.
+You need [Rust](https://rustup.rs) 1.98 or newer. On Linux, you also need a C compiler, `pkg-config` and the TPM library: `libtss2-dev` on Debian and Ubuntu, `tpm2-tss-devel` on Fedora, `tpm2-tss` on Arch, `app-crypt/tpm2-tss` on Gentoo. FreeBSD needs `tpm2-tss`, `llvm` and `pkgconf`.
 
 ```sh
 cargo build --locked --release

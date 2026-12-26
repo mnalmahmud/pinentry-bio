@@ -63,7 +63,7 @@ jobs:
         name: Run unit tests
         run: mise run test
       - name: Build # as for a release, but with the parts that only the tests use
-        run: .github/build-linux.sh
+        run: .github/build-static.sh
       - name: Run integration tests
         run: sudo python3 tests/isolated/run.py
       - name: Upload binary
@@ -171,8 +171,8 @@ jobs:
         uses: vmactions/freebsd-vm@ce0e1b31d546d0c27ad43c9ec18f10bca2487915 # v1.6.1
         with:
           release: '15.2'
-          prepare: pkg install -y mise curl llvm pkgconf tpm2-tss dbus polkit gnupg gnome-keyring python3 $(pkg rquery -x %n '^py31[0-9]-dbus$')
-          run: mise trust && mise run test && mise run build && python3 tests/machine/bsd.py
+          prepare: pkg install -y mise curl gmake llvm pkgconf tpm2-tss dbus polkit gnupg gnome-keyring python3 $(pkg rquery -x %n '^py31[0-9]-dbus$')
+          run: mise trust && mise run test && .github/build-static.sh && python3 tests/machine/bsd.py
 
   test-openbsd:
     needs: lint
