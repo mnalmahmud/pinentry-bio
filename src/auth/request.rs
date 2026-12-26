@@ -170,7 +170,9 @@ mod tests {
     fn names_what_started_gpg() -> anyhow::Result<()> {
         let folder = tempfile::tempdir()?;
         let gpg = folder.path().join("gpg-test");
-        fs::copy("/bin/sleep", &gpg)?;
+        // Not our own copy: a program that another test starts meanwhile would hold it open.
+        let copied = Command::new("cp").arg("/bin/sleep").arg(&gpg).status()?;
+        assert!(copied.success());
         let mut child = Command::new(&gpg).arg("60").spawn()?;
         let programs = Programs::running();
         let name = |id: u32| programs.name(format!("{id}/1000 host").as_bytes());

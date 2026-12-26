@@ -45,7 +45,7 @@ mod tests {
     use anyhow::Result;
     use std::{
         fs::{self, File},
-        net::TcpStream,
+        net::UdpSocket,
         process::Command,
     };
 
@@ -63,8 +63,8 @@ mod tests {
         }
         let folder = tempfile::tempdir()?;
         let opened = File::open(folder.path())?.into();
-        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
-        TcpStream::connect(listener.local_addr()?)?;
+        // Not TCP: connecting to ourselves sometimes never finishes here.
+        UdpSocket::bind("127.0.0.1:0")?;
         super::allow(folder.path())?;
         assert!(nix::unistd::User::from_uid(nix::unistd::getuid())?.is_some());
         assert!(fs::read("/usr/bin/true").is_err());
@@ -72,7 +72,7 @@ mod tests {
 
         assert!(Command::new("/usr/bin/true").status().is_err());
         assert!(File::open("/etc/passwd").is_err() && fs::read_dir("/").is_err());
-        assert!(TcpStream::connect(listener.local_addr()?).is_err());
+        assert!(UdpSocket::bind("127.0.0.1:0").is_err());
         assert!(super::allow("/tmp".as_ref()).is_err());
         let (new, name) = (folder.path().join("new"), folder.path().join("name"));
         fs::write(&new, "x")?;
