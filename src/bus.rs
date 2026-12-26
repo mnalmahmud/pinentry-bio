@@ -1,6 +1,6 @@
 //! Connections to D-Bus.
-use anyhow::{Context as _, Result, ensure};
-use std::{path::Path, time::Duration};
+use anyhow::{Context as _, Result, anyhow};
+use std::{io::ErrorKind, time::Duration};
 use zbus::{Connection, DynamicType, Message, Proxy, connection::Builder};
 
 pub const CALL_LIMIT: Duration = Duration::from_secs(5);
@@ -8,9 +8,14 @@ pub const CALL_LIMIT: Duration = Duration::from_secs(5);
 const SYSTEM: &str = "unix:path=/var/run/dbus/system_bus_socket";
 
 pub async fn system() -> Result<Connection> {
-    let socket = SYSTEM.trim_start_matches("unix:path=");
-    ensure!(Path::new(socket).exists(), "D-Bus is not running");
-    connect(SYSTEM).await.context("cannot reach the system bus")
+    connect(SYSTEM)
+        .await
+        .map_err(|error| match error.downcast_ref() {
+            Some(zbus::Error::Connection(why, _)) if why.kind() == ErrorKind::NotFound => {
+                anyhow!("D-Bus is not running")
+            }
+            _ => error.context("cannot reach the system bus"),
+        })
 }
 
 /// `None` if this user has no session bus.

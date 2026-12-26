@@ -2,7 +2,7 @@
 """Installs and uses pinentry-bio on a BSD, with the real Polkit and D-Bus. It changes the
 system it runs on: run it as root in a throwaway machine, after cargo build. Needs dbus,
 polkit, gnupg, and Python with dbus. GNOME Keyring and a TPM are used if present."""
-import ctypes, os, resource, shutil, signal, subprocess, sys, time
+import atexit, ctypes, os, resource, shutil, signal, subprocess, sys, time
 from pathlib import Path
 
 from machine import (approve_all, as_alice, ask, env, fake, fake_pinentry, forget, home, prepare_alice, program, repo,
@@ -31,6 +31,7 @@ run("dbus-daemon", "--system")
 address = "unix:path=/tmp/alice-bus"
 session = subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--address=" + address], **as_alice)
 env["DBUS_SESSION_BUS_ADDRESS"] = address
+atexit.register(session.kill)  # it would keep a failed CI job waiting
 
 
 def restart_polkit():
@@ -136,5 +137,4 @@ run("sh", installer, binary)
 returns("n/KEPT")
 run("sh", installer, "--purge")
 assert not state.exists() and not Path("/etc/pinentry-bio").exists() and "pinentry-bio" not in Path("/etc/group").read_text()
-session.kill()
 print(system + ": passed", flush=True)
