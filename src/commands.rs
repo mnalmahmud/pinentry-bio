@@ -1,11 +1,11 @@
 //! `--check`: what works, and how to fix what does not. `--forget`: deleting entries.
 use crate::{auth, config::Config, privilege::Privilege, proxy, sandbox, store::Store};
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use std::{
     collections::HashMap,
     ffi::OsString,
     fmt::Display,
-    io::{IsTerminal as _, Write as _},
+    io::{ErrorKind, IsTerminal as _, Write as _},
     path::PathBuf,
     process::ExitCode,
 };
@@ -48,7 +48,9 @@ pub async fn check(config: Result<Config>, privilege: Privilege) -> ExitCode {
 
     // These need files that are out of reach inside the sandbox.
     let settings = agent_settings();
-    let agent = uses_us(&settings);
+    let agent = settings
+        .as_ref()
+        .map_or_else(|error| Err(anyhow!("{error:#}")), uses_us);
     let store = Store::open(privilege);
     // From here on as in normal use, which also shows that the rest works inside it.
     sandbox::check(store.as_ref().ok().map(Store::folder), &mut report);
@@ -58,7 +60,9 @@ pub async fn check(config: Result<Config>, privilege: Privilege) -> ExitCode {
     }
     auth::check(&mut report).await;
     report.add("gpg-agent", agent);
-    report.note("reuse", &reuse(&settings));
+    if let Ok(settings) = settings {
+        report.note("reuse", &reuse(&settings));
+    }
     if report.healthy {
         ExitCode::SUCCESS
     } else {
@@ -88,15 +92,22 @@ fn own_settings_file() -> Option<PathBuf> {
 }
 
 /// The settings in `gpg-agent.conf`: the system's, then this user's.
-fn agent_settings() -> HashMap<String, String> {
+fn agent_settings() -> Result<HashMap<String, String>> {
     let system = PathBuf::from(SYSTEM_GNUPG).join("gpg-agent.conf");
     let mut settings = HashMap::new();
     for file in [Some(system), own_settings_file()].into_iter().flatten() {
-        if let Ok(text) = std::fs::read_to_string(file) {
-            settings.extend(parse_settings(&text));
+        match std::fs::read_to_string(&file) {
+            Ok(text) => settings.extend(parse_settings(&text)),
+            Err(error) if error.kind() == ErrorKind::NotFound => (),
+            // SELinux and AppArmor only let us read the usual places.
+            Err(error) => {
+                return Err(error).with_context(|| {
+                    format!("cannot tell, because {} cannot be read", file.display())
+                });
+            }
         }
     }
-    settings
+    Ok(settings)
 }
 
 fn parse_settings(text: &str) -> impl Iterator<Item = (String, String)> + '_ {

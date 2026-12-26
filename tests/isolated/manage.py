@@ -49,6 +49,10 @@ try:
     check("approves every use without asking", False, answer="always")
     check("never lets you approve", False, answer="no")
     check("policy is missing", False, answer="error")
+    conf.chmod(0)  # as when SELinux or AppArmor refuses
+    result = run(program, "--check", uid=alice, FAKE_DIR=fakes, GNUPGHOME=str(home), DISPLAY=":7")
+    assert f"problem  gpg-agent: cannot tell, because {conf} cannot be read" in result.stdout, result.stdout
+    conf.chmod(0o644)
     # A user's setting replaces the system's.
     os.makedirs("/etc/gnupg", exist_ok=True)
     Path("/etc/gnupg/gpg-agent.conf").write_text(ours)

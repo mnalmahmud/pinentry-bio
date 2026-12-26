@@ -4,7 +4,7 @@ Unlock your GPG keys with a fingerprint or your login password, instead of typin
 
 You type a passphrase once and choose **Save**. Next time GnuPG needs it, you approve with a touch, and pinentry-bio fills it in. If anything goes wrong, your normal passphrase window opens.
 
-Works on Linux, FreeBSD, OpenBSD and macOS. **Not released yet:** nobody has tried Touch ID or a real fingerprint reader with it so far.
+Works on Linux, FreeBSD, OpenBSD and macOS. **Still new:** nobody has tried Touch ID or a real fingerprint reader with it yet.
 
 ## Install
 
@@ -20,7 +20,7 @@ Works on Linux, FreeBSD, OpenBSD and macOS. **Not released yet:** nobody has tri
 | OpenBSD | `doas pkg_add polkit dbus` |
 | macOS | `brew install pinentry-mac` |
 
-**2. Install pinentry-bio.** Download the archive for your system from the [releases](https://github.com/mnalmahmud/pinentry-bio/releases), unpack it, and run this in its folder:
+**2. Install pinentry-bio.** On Linux, the archive needs glibc 2.39 or newer, as in Debian 13 and Ubuntu 24.04; on an older system, [build it yourself](#build-it-yourself). Download the archive for your system from the [releases](https://github.com/mnalmahmud/pinentry-bio/releases), unpack it, and run this in its folder:
 
 ```sh
 sudo ./install.sh

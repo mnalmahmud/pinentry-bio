@@ -48,7 +48,7 @@ What limits the damage is the line in the system log before each returned passph
 - Without a Polkit agent, a notification asks for the fingerprint reader directly. That needs a notification service.
 - `--purge` on macOS leaves the Keychain alone, so run `--forget` first.
 - With System Integrity Protection off, a Mac saves nothing new, because any program could then read it.
-- The Linux archives need glibc, and a system about as new as Debian 13.
+- The Linux archives need glibc 2.39 or newer, because they are built on Ubuntu 26.04. CI runs that build on Debian 13. After changing the build system, check again with `objdump -T` and update the README.
 
 ## Entry file format
 
