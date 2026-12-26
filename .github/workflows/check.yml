@@ -41,14 +41,17 @@ jobs:
       - run: mise run test
       - run: mise run build
       - run: mise exec -- cargo build --locked --examples
-      # It installs, but never ends here. So wait for the files, not for the installer.
-      - run: |
-          Start-Process choco -ArgumentList 'install -y --no-progress gpg4win'
+      # Something that the installer starts never ends, and would keep this step open. A hidden
+      # window makes it independent of us, so wait for the files.
+      - timeout-minutes: 7
+        run: |
+          Start-Process -WindowStyle Hidden choco -ArgumentList 'install -y --no-progress gpg4win'
           $folders = 'C:\Program Files', 'C:\Program Files (x86)'
           foreach ($try in 1..60) {
               Start-Sleep 5
               $gpg = $folders | ForEach-Object { "$_\GnuPG\bin" } | Where-Object { Test-Path "$_\gpg.exe" }
               $window = $folders | Where-Object { Test-Path "$_\Gpg4win\bin\pinentry.exe" }
+              Write-Host "$try gpg: $gpg window: $window"
               if ($gpg -and $window) { Start-Sleep 5; $gpg >> $env:GITHUB_PATH; exit 0 }
           }
           Get-ChildItem -Recurse -Filter pinentry*.exe $folders -ErrorAction Ignore | ForEach-Object FullName

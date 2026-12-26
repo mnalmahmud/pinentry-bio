@@ -132,6 +132,7 @@ fn create_in(window: HWND, limit: Duration) -> Result<Option<Vec<u8>>> {
             dwAuthenticatorAttachment: 1, // this computer's, not a security key
             bRequireResidentKey: 1,
             dwUserVerificationRequirement: 1,
+            bEnablePrf: 1, // the same as the first extension, but Chromium sets both
             ..std::mem::zeroed()
         };
         let result = WebAuthNAuthenticatorMakeCredential(
