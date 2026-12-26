@@ -7,13 +7,14 @@ set -eu
 cd "$(dirname "$0")/.."
 source=$PWD
 if [ "$(uname)" = FreeBSD ]; then
-    make=gmake target=x86_64-unknown-freebsd
+    export MAKE=gmake # also for configure
+    target=x86_64-unknown-freebsd
 elif [ "${1-}" != --inside ]; then
     exec docker run --rm -v "$PWD:/src" alpine:3.25 /src/.github/build-static.sh --inside "$@"
 else
     shift
     apk add -q build-base curl linux-headers mise openssl-dev openssl-libs-static pkgconf
-    make=make target=$(uname -m)-unknown-linux-musl
+    target=$(uname -m)-unknown-linux-musl
 fi
 
 # The systems' own TPM library loads its parts while running, which a static program cannot.
@@ -28,7 +29,7 @@ cd "tpm2-tss-$version"
     --disable-policy --disable-doxygen-doc --disable-tcti-mssim --disable-tcti-swtpm --disable-tcti-pcap \
     --disable-tcti-cmd --disable-tcti-libtpms --disable-tcti-spi-helper --disable-tcti-spi-ltt2go \
     --disable-tcti-spidev --disable-tcti-spi-ftdi --disable-tcti-i2c-helper --disable-tcti-i2c-ftdi
-"$make" -s -j"$(nproc)" install >/tmp/make.log 2>&1 || { tail -50 /tmp/make.log; exit 1; }
+"${MAKE:-make}" -s -j"$(nproc)" install >/tmp/make.log 2>&1 || { tail -50 /tmp/make.log; exit 1; }
 # Its parts need each other in an order that cargo does not keep, so join them.
 cd /opt/tss/lib
 {
