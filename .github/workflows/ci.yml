@@ -1,4 +1,4 @@
-name: Check
+name: CI
 on:
   push:
     branches: [main]
@@ -8,21 +8,20 @@ on:
 permissions:
   contents: read
 concurrency: # a newer run replaces an older one, except on main and for releases
-  group: check-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref_type != 'tag' }}
 
 jobs:
   audit:
-    name: Known problems in libraries
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
       - &checkout
-        name: Get the code
+        name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install mise
+      - name: Set up mise
         uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           install: false # this needs no Rust
@@ -30,118 +29,113 @@ jobs:
         run: mise run audit
 
   lint:
-    name: Format and lint
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
       - *checkout
       - &rust
-        name: Install Rust
+        name: Set up Rust
         uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
-      - name: Install what it needs
+      - name: Install dependencies
         run: sudo apt-get update && sudo apt-get install -y libtss2-dev pkg-config
       - &lint
         name: Lint
         run: mise run lint
 
-  linux:
+  test-linux:
     needs: lint
-    name: Linux (${{ matrix.cpu }})
+    name: test-linux (${{ matrix.arch }})
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { cpu: x86-64, os: ubuntu-26.04 }
-          - { cpu: ARM, os: ubuntu-26.04-arm }
+          - { arch: x86_64, os: ubuntu-26.04 }
+          - { arch: aarch64, os: ubuntu-26.04-arm }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
       - *checkout
       - *rust
-      - name: Install what it needs
+      - name: Install dependencies
         run: sudo apt-get update && sudo apt-get install -y libtss2-dev pkg-config gnupg python3 python3-dbus python3-gi dbus polkitd swtpm swtpm-tools
       - &test
-        name: Test
+        name: Run unit tests
         run: mise run test
       - &build
         name: Build
         run: mise run build
-      - name: Test with GnuPG, Polkit, keyrings and a TPM
+      - name: Run integration tests
         run: sudo python3 tests/isolated/run.py
-      - name: Hand the program to linux-confined
-        if: matrix.cpu == 'x86-64'
+      - name: Upload binary
+        if: matrix.arch == 'x86_64'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: test-program
+          name: linux-binary
           path: target/debug/pinentry-bio
           if-no-files-found: error
           retention-days: 1
 
-  linux-confined:
-    needs: [linux, selinux-policy]
-    # Each in a virtual machine with its own kernel.
-    name: Linux with ${{ matrix.by }} (${{ matrix.system }})
+  test-linux-confined:
+    needs: [test-linux, test-selinux-policy]
+    # SELinux on Fedora, AppArmor on the others, each in a virtual machine with its own kernel.
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { system: fedora, by: SELinux }
-          - { system: ubuntu, by: AppArmor }
-          - { system: debian, by: AppArmor }
+        system: [fedora, ubuntu, debian]
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - *checkout
-      - name: Get the program
+      - name: Download binary
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: test-program
+          name: linux-binary
           path: target/debug
-      - name: Install what it needs
+      - name: Install dependencies
         run: sudo apt-get update && sudo apt-get install -y podman qemu-system-x86 swtpm
-      - name: Test in a virtual machine
+      - name: Run tests in VM
         run: |
           chmod +x target/debug/pinentry-bio
           sudo chmod 666 /dev/kvm
           tests/machine/vm.sh ${{ matrix.system }}
 
-  selinux-policy:
+  test-selinux-policy:
     # Also for confined users, whom the virtual machine does not have.
-    name: Who can reach saved entries under SELinux
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     container: registry.fedoraproject.org/fedora:45
     steps:
       - *checkout
-      - name: Install Fedora's policy and tools
+      - name: Install dependencies
         run: dnf -y -q install selinux-policy-targeted policycoreutils setools-console libselinux-utils
-      - name: Ask the policy
+      - name: Run policy tests
         run: tests/machine/selinux.sh
 
-  macos:
+  test-macos:
     needs: lint
-    name: macOS (${{ matrix.cpu }})
+    name: test-macos (${{ matrix.arch }})
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { cpu: Apple, os: macos-26 }
-          - { cpu: Intel, os: macos-26-intel }
+          - { arch: aarch64, os: macos-26 }
+          - { arch: x86_64, os: macos-26-intel }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
       - *checkout
       - *rust
+      - name: Install dependencies
+        run: brew install pinentry-mac
       - *lint
       - *test
       - *build
-      - name: Test with GnuPG and the Keychain
-        run: brew install pinentry-mac && python3 tests/machine/mac.py
+      - name: Run integration tests
+        run: python3 tests/machine/mac.py
 
-  windows:
+  test-windows:
     needs: lint
     # Nobody can approve here, so a fake library takes the place of Windows Hello.
-    name: Windows and WSL
     runs-on: windows-2025
     timeout-minutes: 20
     env:
@@ -153,41 +147,39 @@ jobs:
       - *lint
       - *test
       - *build
-      - name: Unpack GnuPG # its installer never ends on these machines
+      - name: Install GnuPG # unpacked, because its installer hangs on these runners
         run: |
           curl.exe -sfLo gnupg.exe "https://gnupg.org/ftp/gcrypt/binary/$env:GNUPG"
           7z x -bso0 gnupg.exe "-oC:\Program Files\GnuPG"
           echo "C:\Program Files\GnuPG\bin" >> $env:GITHUB_PATH
-      - name: Install Linux in WSL
+      - name: Set up WSL
         run: |
           wsl --install -d $env:DISTRIBUTION --no-launch
           wsl -d $env:DISTRIBUTION -u root -- sh -c "command -v gpg || (apt-get update -q && apt-get install -yq gnupg)"
-      - name: Test with GnuPG on Windows and in WSL
+      - name: Run integration tests
         run: python -X utf8 tests/windows/run.py $env:DISTRIBUTION
 
   # The BSDs run in virtual machines. There mise comes from their packages, not from an action.
-  freebsd:
+  test-freebsd:
     needs: lint
-    name: FreeBSD
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - *checkout
-      - name: Test in a virtual machine
+      - name: Run tests in VM
         uses: vmactions/freebsd-vm@ce0e1b31d546d0c27ad43c9ec18f10bca2487915 # v1.6.1
         with:
           release: '15.2'
           prepare: pkg install -y mise curl llvm pkgconf tpm2-tss dbus polkit gnupg gnome-keyring python3 $(pkg rquery -x %n '^py31[0-9]-dbus$')
           run: mise trust && mise run test && mise run build && python3 tests/machine/bsd.py
 
-  openbsd:
+  test-openbsd:
     needs: lint
-    name: OpenBSD
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - *checkout
-      - name: Test in a virtual machine
+      - name: Run tests in VM
         uses: vmactions/openbsd-vm@f1ca8bc8ecc5b6ef7218e5b914836e067e1546d3 # v1.4.9
         with:
           release: '8.0'
