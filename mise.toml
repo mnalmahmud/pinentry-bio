@@ -9,6 +9,10 @@ run = "cargo build --locked"
 description = "Run tests"
 run = "cargo test --locked"
 
+[tasks.audit]
+description = "Look for known problems in our libraries"
+run = "mise exec cargo-audit@0.23.0 -- cargo-audit audit --deny unsound --deny yanked"
+
 [tasks.lint]
 description = "Check formatting and lint code"
 run = [
