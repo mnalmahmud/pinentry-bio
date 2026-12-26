@@ -4,17 +4,13 @@ use std::{io, os::windows::ffi::OsStringExt as _, path::PathBuf, ptr, slice};
 pub use windows_sys::Win32::UI::Shell::{FOLDERID_LocalAppData, FOLDERID_RoamingAppData};
 use windows_sys::{
     Win32::{
-        Foundation::{CloseHandle, INVALID_HANDLE_VALUE, LocalFree},
+        Foundation::{CloseHandle, LocalFree},
         Security::{
             Authorization::ConvertSidToStringSidW, GetTokenInformation, TOKEN_QUERY, TOKEN_USER,
             TokenUser,
         },
         System::{
             Com::CoTaskMemFree,
-            Diagnostics::ToolHelp::{
-                CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
-                TH32CS_SNAPPROCESS,
-            },
             Threading::{GetCurrentProcess, OpenProcessToken},
         },
         UI::Shell::SHGetKnownFolderPath,
@@ -81,30 +77,6 @@ pub fn user_id() -> Result<String> {
     }
 }
 
-/// The number, parent and name of every running program.
-pub fn programs() -> impl Iterator<Item = (u32, u32, String)> {
-    let mut found = Vec::new();
-    // SAFETY: the entry says its own size, as Windows wants, and the list is closed once.
-    unsafe {
-        let list = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        let mut entry = PROCESSENTRY32W {
-            dwSize: u32::try_from(size_of::<PROCESSENTRY32W>()).unwrap_or(0),
-            ..std::mem::zeroed()
-        };
-        let mut more =
-            list != INVALID_HANDLE_VALUE && Process32FirstW(list, &raw mut entry) != 0_i32;
-        while more {
-            let name = entry.szExeFile.split(|unit| *unit == 0).next();
-            let name = String::from_utf16_lossy(name.unwrap_or_default());
-            let name = name.strip_suffix(".exe").unwrap_or(&name).into();
-            found.push((entry.th32ProcessID, entry.th32ParentProcessID, name));
-            more = Process32NextW(list, &raw mut entry) != 0_i32;
-        }
-        CloseHandle(list);
-    }
-    found.into_iter()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -112,7 +84,6 @@ mod tests {
     #[test]
     fn knows_the_user() -> Result<()> {
         assert!(user_id()?.starts_with("S-1-"));
-        assert!(programs().any(|(id, ..)| id == std::process::id()));
         assert!(folder(&FOLDERID_LocalAppData)?.is_dir());
         assert_ne!(
             folder(&FOLDERID_LocalAppData)?,

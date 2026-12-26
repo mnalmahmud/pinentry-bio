@@ -42,7 +42,7 @@ def last_noted():
                "@{LogName='Application'; ProviderName='pinentry-bio'}).Message").strip()
 
 
-def flow(where, shell, starter):
+def flow(where, shell):
     """A new key: save its passphrase, then sign with approval, then refuse."""
     def sign(pins="", confirms="", hello=""):
         shell("gpgconf --kill gpg-agent")
@@ -56,9 +56,9 @@ def flow(where, shell, starter):
     windows, log = sign("right", "ok")
     assert "CONFIRM" in log and "was not saved" not in log and windows, (windows, log)
     windows, log = sign()
-    print(windows, last_noted(), [line for line in log.splitlines() if "owner" in line], flush=True)
-    assert len(windows) == 1 and windows[0].startswith(starter), windows
-    assert "wants to use your key" in windows[0] and "test@example.org" in windows[0], windows
+    print(windows, last_noted(), flush=True)
+    assert len(windows) == 1 and windows[0].startswith("GnuPG wants to use your key "), windows
+    assert "test@example.org" in windows[0], windows
     assert "GETPIN" not in log and "CONFIRM" not in log, log
     assert "returning the saved passphrase of key " in last_noted()
     windows, log = sign("right", hello="refuse")
@@ -83,7 +83,7 @@ os.environ["GNUPGHOME"] = str(home)
 text = run(program, "--check")
 print(text)
 assert "GnuPG uses pinentry-bio" in text and "✗" not in text, text
-flow("Windows", lambda command: run(*command.split(), cwd=work), "")
+flow("Windows", lambda command: run(*command.split(), cwd=work))
 run("gpgconf", "--kill", "gpg-agent")
 
 if len(sys.argv) > 1:
@@ -91,7 +91,7 @@ if len(sys.argv) > 1:
     line = "pinentry-program /mnt/c/Program Files/pinentry-bio/pinentry-bio.exe"
     # Each command is a terminal of its own, so the agent outlives the one that started it.
     run(*inside, f"mkdir -m 700 -p ~/.gnupg; echo '{line}' >~/.gnupg/gpg-agent.conf; echo test >~/message")
-    flow("WSL", lambda command: run(*inside, "cd; " + command), "GnuPG wants")
+    flow("WSL", lambda command: run(*inside, "cd; " + command))
     # An agent whose terminal is closed must still reach Windows.
     (work / "hello").write_text("")
     run(*inside, "gpgconf --kill gpg-agent; gpgconf --launch gpg-agent")

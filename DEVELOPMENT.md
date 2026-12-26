@@ -51,7 +51,6 @@ What limits the damage is the line in the system log before each returned passph
 
 - Under SELinux or AppArmor, a configuration outside `~/.config/pinentry-bio` and `/etc/pinentry-bio` cannot be read, also through `XDG_CONFIG_HOME` or `--config`.
 - AppArmor only starts a normal pinentry from the usual `bin` folders. For another, add `/path/to/it Ux,` to `/etc/apparmor.d/local/pinentry-bio` and run `install.sh` again.
-- In WSL, the program that asks is unknown: `gpg-agent` names it by a number that only WSL understands.
 - Windows Hello says little about who asks, so we show a line of text above its window.
 - A mistake in the configuration turns saving and returning off until it is fixed.
 - Without a Polkit agent, a notification asks for the fingerprint reader directly. That needs a notification service.
@@ -102,7 +101,7 @@ Without the secrets `MACOS_CERTIFICATE_BASE64`, `MACOS_CERTIFICATE_PASSWORD` and
 - **OpenBSD's CI job does not use mise.** Every other system runs `mise run test` and `mise run build`; OpenBSD runs the same `cargo` commands directly, with its own packaged Rust. On 2026-12-26 mise had no OpenBSD package or download, and Rust had no official OpenBSD build for mise to install. If both exist, switch the job in `.github/workflows/check.yml`. Until then, keep its commands the same as in `mise.toml`.
 
 - **Actions in CI are pinned to exact commits**, so that nobody can change what they do. Dependabot proposes new versions, and those of our Rust libraries, once a week. It does not know the versions of Rust and cargo-audit in `mise.toml` or the BSD versions in the workflows.
-- **What the approval dialog says is a hint, not proof.** Malware can take any program name, or have another program start it, and can start pinentry-bio with any description. Polkit accepts our text only from users that `install.sh` listed in the policy file; accounts made later get a general text until it runs again. A listed user's programs can also show this dialog with a text of their own, but approving that gives them nothing. On FreeBSD it always says GnuPG, which cannot tell there which program asks.
+- **What the approval dialog says is a hint, not proof.** Malware can take any program name, or have another program start it, and can start pinentry-bio with any description. Polkit accepts our text only from users that `install.sh` listed in the policy file; accounts made later get a general text until it runs again. A listed user's programs can also show this dialog with a text of their own, but approving that gives them nothing. On FreeBSD and Windows it always says GnuPG, which cannot tell there which program asks. Inside WSL it can, but only by a number that Windows does not know.
 
 ## Not done yet
 

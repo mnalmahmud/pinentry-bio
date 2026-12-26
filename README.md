@@ -123,7 +123,7 @@ Settings are optional: copy [config.toml](assets/config.toml) to `~/.config/pine
 Saved passphrases are encrypted, and other users and programs cannot read them. The key is kept in your computer's TPM chip if it has one. On a Mac, they are in your Keychain. On Windows, only Windows Hello can open them, so other programs can copy the files but not read them.
 
 - **Encrypt your disk.** Without a TPM or a desktop keyring, a thief with your disk could read what you saved.
-- **Cancel any approval you didn't expect**, and then the passphrase window that opens next. The approval window names the key, the program and what started it, such as "git, started by code", but malware can lie about all of them. On FreeBSD and in WSL, the program is always "GnuPG".
+- **Cancel any approval you didn't expect**, and then the passphrase window that opens next. The approval window names the key, the program and what started it, such as "git, started by code", but malware can lie about all of them. On FreeBSD and Windows, the program is always "GnuPG".
 - **Never add anyone to the `pinentry-bio` group.** It would remove their protection.
 - **Use a security key**, such as a YubiKey, for keys that matter most. Malware on your account can still trick or watch you.
 
