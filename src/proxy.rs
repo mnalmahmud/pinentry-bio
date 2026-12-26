@@ -52,9 +52,10 @@ pub async fn serve(config: &Config, args: &[OsString], privilege: Privilege) -> 
             return Err(error);
         }
     };
+    // OpenBSD starts no more programs once the folder is open.
+    let programs = Programs::running();
     // After starting pinentry, which must not see the folder or our group.
     let store = open_store(config, privilege);
-    let programs = store.as_ref().map(|_| Programs::running());
     match sandbox::start(store.as_ref().map(Store::folder)) {
         Ok(on) => tracing::debug!("{on}"),
         Err(error) => tracing::info!("no sandbox: {error:#}"),
@@ -68,7 +69,7 @@ pub async fn serve(config: &Config, args: &[OsString], privilege: Privilege) -> 
                     return Err(error);
                 }
             }
-            Session::new(input, &mut output, &mut native, config.enabled, store, programs.unwrap_or_default()).run().await
+            Session::new(input, &mut output, &mut native, config.enabled, store, programs).run().await
         } => result,
         _ = interrupt.recv() => Err(anyhow!("interrupted")),
         _ = terminate.recv() => Err(anyhow!("terminated")),

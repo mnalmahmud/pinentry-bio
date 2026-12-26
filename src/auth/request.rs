@@ -48,7 +48,7 @@ struct Program {
 pub struct Programs(HashMap<u32, Program>);
 
 impl Programs {
-    /// Call it before the sandbox starts and without our group's rights. The program that
+    /// Call it before opening the store. The program that
     /// asks waits for us, so it is included. Linux needs no list: see `find`.
     pub fn running() -> Self {
         if !cfg!(any(target_os = "macos", target_os = "openbsd")) {
