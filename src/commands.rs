@@ -77,16 +77,22 @@ const SYSTEM_GNUPG: &str = if cfg!(target_os = "freebsd") {
     "/etc/gnupg"
 };
 
-/// The settings in `gpg-agent.conf`: the system's, then this user's.
-fn agent_settings() -> HashMap<String, String> {
-    let own = std::env::var_os("GNUPGHOME").filter(|home| !home.is_empty());
-    let own = own.map(PathBuf::from).or_else(|| {
+/// This user's `gpg-agent.conf`.
+fn own_settings_file() -> Option<PathBuf> {
+    let home = std::env::var_os("GNUPGHOME").filter(|home| !home.is_empty());
+    let home = home.map(PathBuf::from).or_else(|| {
         let user = nix::unistd::User::from_uid(nix::unistd::getuid()).ok()??;
         Some(user.dir.join(".gnupg"))
-    });
+    })?;
+    Some(home.join("gpg-agent.conf"))
+}
+
+/// The settings in `gpg-agent.conf`: the system's, then this user's.
+fn agent_settings() -> HashMap<String, String> {
+    let system = PathBuf::from(SYSTEM_GNUPG).join("gpg-agent.conf");
     let mut settings = HashMap::new();
-    for folder in [Some(SYSTEM_GNUPG.into()), own].into_iter().flatten() {
-        if let Ok(text) = std::fs::read_to_string(folder.join("gpg-agent.conf")) {
+    for file in [Some(system), own_settings_file()].into_iter().flatten() {
+        if let Ok(text) = std::fs::read_to_string(file) {
             settings.extend(parse_settings(&text));
         }
     }
@@ -106,8 +112,11 @@ fn parse_settings(text: &str) -> impl Iterator<Item = (String, String)> + '_ {
 fn uses_us(settings: &HashMap<String, String>) -> Result<String> {
     let me = std::env::current_exe()?.canonicalize()?;
     let line = format!(
-        "put `pinentry-program {}` in ~/.gnupg/gpg-agent.conf, then run gpgconf --kill gpg-agent",
-        me.display()
+        "put `pinentry-program {}` in {}, then run gpgconf --kill gpg-agent",
+        me.display(),
+        own_settings_file()
+            .unwrap_or_else(|| "gpg-agent.conf".into())
+            .display()
     );
     let Some(program) = settings.get("pinentry-program") else {
         bail!("does not use pinentry-bio yet; {line}");
@@ -199,6 +208,7 @@ pub async fn forget(key: Option<OsString>, privilege: Privilege) -> Result<()> {
         println!("Your keyring kept its encrypted copies, but nothing can read them any more.");
     }
     println!("gpg-agent may still remember a passphrase; gpgconf --kill gpg-agent ends that.");
+    println!("Each GnuPG folder has its own: add --homedir FOLDER for any other folder.");
     Ok(())
 }
 

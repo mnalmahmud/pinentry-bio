@@ -42,7 +42,7 @@ try:
     check("there is no display here", True, DISPLAY="")
     check("400 days at most; `default-cache-ttl 600`", True,
           ours + "default-cache-ttl 34560000\nmax-cache-ttl 34560000\n")
-    check("does not use pinentry-bio yet; put `pinentry-program /usr/local/bin/pinentry-bio`", False, "")
+    check(f"does not use pinentry-bio yet; put `pinentry-program /usr/local/bin/pinentry-bio` in {conf},", False, "")
     check("uses /bin/true instead", False, "pinentry-program /bin/true\n")
     check("with no-allow-external-cache", False, ours + "no-allow-external-cache\n")
     check("with ignore-cache-for-signing", False, ours + "ignore-cache-for-signing\n")
@@ -90,6 +90,7 @@ try:
 
     # One key, in every form, by its keygrip; or one full identifier.
     result = forget(GRIP.lower())
+    assert "add --homedir FOLDER" in result.stdout, result.stdout
     assert result.returncode == 0 and "2 saved passphrase(s) and 1 " in result.stdout, result.stdout
     assert len(files()) == 1
     assert forget("n/KEY").returncode == 0 and not files()

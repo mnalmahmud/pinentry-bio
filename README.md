@@ -26,7 +26,7 @@ Works on Linux, FreeBSD, OpenBSD and macOS. **Not released yet:** nobody has tri
 sudo ./install.sh
 ```
 
-**3. Turn it on.** Add this line to `~/.gnupg/gpg-agent.conf`:
+**3. Turn it on.** Add this line to `~/.gnupg/gpg-agent.conf`, or to `gpg-agent.conf` in your own folder if you set `GNUPGHOME`:
 
 ```text
 pinentry-program /usr/local/bin/pinentry-bio

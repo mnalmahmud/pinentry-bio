@@ -183,7 +183,7 @@ if [ "$action" != install ]; then
     fi
     [ "$system" != Darwin ] ||
         say "Saved entries stay in each user's login Keychain; search for pinentry-bio in Keychain Access to delete them"
-    say "Remove the pinentry-program line from each user's ~/.gnupg/gpg-agent.conf"
+    say "Remove the pinentry-program line from each user's gpg-agent.conf"
     exit 0
 fi
 
@@ -254,7 +254,7 @@ fi
 
 say "Installed $target"
 say
-say "To use it, put this line in ~/.gnupg/gpg-agent.conf:"
+say "To use it, put this line in ~/.gnupg/gpg-agent.conf (or in \$GNUPGHOME, if you set it):"
 say "    pinentry-program $target"
 say "then run: gpgconf --kill gpg-agent"
 say
