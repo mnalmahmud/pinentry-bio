@@ -93,9 +93,12 @@ if len(sys.argv) > 1:
     # Here systemd starts the agent, without our environment.
     run(*inside, "systemctl --user import-environment WSLENV FAKE_DIR HELLO_DIR")
     settings.write_text(settings.read_text() + "log_level = 'trace'\n")  # DEBUG
-    run(*inside, "printf 'debug ipc\\nlog-file /tmp/agent.log\\nverbose\\n' >>~/.gnupg/gpg-agent.conf")
+    run(*inside, "printf 'debug-pinentry\\ndebug ipc\\nlog-file /tmp/agent.log\\nverbose\\n' >>~/.gnupg/gpg-agent.conf")
     try: flow("WSL", lambda command: run(*inside, "cd; " + command))
-    except AssertionError as error: print(error)
+    except AssertionError as error: print(str(error).replace("OPTION default", "OPTION_default"))
+    (work / "pins").write_text("right"), (work / "confirms").write_text("ok"), take("log")
+    print(run(*inside, "printf 'OPTION allow-external-password-cache\\nSETKEYINFO n/HAND\\nSETDESC x\\nGETPIN\\nBYE\\n' | "
+              "'/mnt/c/Program Files/pinentry-bio/pinentry-bio.exe' 2>&1"), "HAND:", take("log"), entries, list(entries.iterdir()))
     print(run(*inside, "tail -45 /tmp/agent.log; journalctl -b --no-pager | grep -i 'gpg\\|pinentry' | tail -30"))
     flow("WSL", lambda command: run(*inside, "cd; " + command))
     # Without systemd, the agent outlives the terminal it came from, and must still reach Windows.
