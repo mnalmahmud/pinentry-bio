@@ -184,7 +184,7 @@ try:
     returns("folder")
     assert not drain(log)
 
-    # A keyring that never answers may not keep GnuPG waiting for good. It is given a minute,
+    # A keyring that never answers may not keep GnuPG waiting for good. Debug builds give it 15 s,
     # so look at the result further down.
     mode.write_text("silent")
     silent, asked = Agent(key="n/SILENT", pins=["typed"], confirms="ok"), time.monotonic()
@@ -298,7 +298,7 @@ try:
         gnupg.stop()
     for file in files():
         file.unlink()
-    assert silent.process.wait(asked + 75 - time.monotonic()) == 0 and time.monotonic() - asked > 55
+    assert silent.process.wait(asked + 30 - time.monotonic()) == 0 and time.monotonic() - asked > 12
     assert "CONFIRM" in silent.log() and not files()
     keyring.kill()
     keyring.wait()

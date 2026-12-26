@@ -58,7 +58,7 @@ assert "✓ Your login Keychain works, with 0 saved passphrases" in output
 # GitHub's Macs run with this protection off. pinentry-bio must then say so.
 protected = "enabled" in run("csrutil", "status")
 assert ("✓ Other programs can't read your saved passphrases" in output) == protected, output
-assert ("✗ Nothing new is saved: System Integrity Protection is off" in output) != protected, output
+assert ("✗ Nothing new will be saved, because System Integrity Protection is off" in output) != protected, output
 
 # With it on, another program cannot run its code inside the installed one.
 (work / "spy.c").write_text('#include <fcntl.h>\n#include <stdlib.h>\n'
