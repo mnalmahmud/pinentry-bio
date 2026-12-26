@@ -11,7 +11,28 @@ use std::{
 
 const LIMIT: Duration = Duration::from_secs(10);
 
-const FAKE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_pinentry.py");
+#[cfg(windows)]
+#[path = "windows/hello.rs"]
+mod hello;
+
+#[cfg(unix)]
+fn fake() -> String {
+    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_pinentry.py").into()
+}
+
+/// Also puts the fake Windows Hello beside our program, where Windows finds it first.
+#[cfg(windows)]
+fn fake() -> String {
+    static COPIED: std::sync::Once = std::sync::Once::new();
+    let program = std::path::Path::new(env!("CARGO_BIN_EXE_pinentry-bio"));
+    let examples = program.with_file_name("examples");
+    COPIED.call_once(|| {
+        let from = examples.join("webauthn.dll");
+        fs::copy(from, program.with_file_name("webauthn.dll")).unwrap();
+    });
+    let path = examples.join("pinentry.exe");
+    path.to_str().unwrap().replace('\\', "/")
+}
 
 struct Proxy {
     dir: tempfile::TempDir,
@@ -25,11 +46,11 @@ impl Proxy {
         Self::start_with(config, &[], &[])
     }
 
-    /// `FAKE` in the configuration becomes the path of `fake_pinentry.py`.
+    /// `FAKE` in the configuration becomes the path of the scripted pinentry.
     fn start_with(config: &str, args: &[&str], env: &[(&str, &str)]) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("config.toml");
-        fs::write(&file, config.replace("FAKE", FAKE)).unwrap();
+        fs::write(&file, config.replace("FAKE", &fake())).unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_pinentry-bio"))
             .arg("--config")
             .arg(file)
@@ -176,7 +197,10 @@ fn disconnect_during_a_prompt_stops_pinentry() {
     proxy.wait_for("hanging");
     proxy.input = None;
     assert!(!proxy.exit().0.success());
+    #[cfg(unix)]
     assert_eq!(proxy.file("stopped"), "x");
+    #[cfg(windows)]
+    assert!(fs::File::open(proxy.dir.path().join("running")).is_ok());
 }
 
 #[test]
@@ -187,11 +211,12 @@ fn disconnect_while_idle_is_clean() {
 }
 
 /// Some systems treat a pipe differently once its other end is closed.
+#[cfg(unix)]
 #[test]
 fn input_that_ended_before_we_started_is_read() {
     let dir = tempfile::tempdir().unwrap();
     let config = dir.path().join("config.toml");
-    fs::write(&config, format!("pinentry = \"{FAKE}\"")).unwrap();
+    fs::write(&config, format!("pinentry = \"{}\"", fake())).unwrap();
     let result = Command::new("sh")
         .args(["-c", "echo BYE | (sleep 0.3; \"$0\" --config \"$1\")"])
         .arg(env!("CARGO_BIN_EXE_pinentry-bio"))
@@ -203,6 +228,7 @@ fn input_that_ended_before_we_started_is_read() {
     assert!(result.status.success());
 }
 
+#[cfg(unix)]
 #[test]
 fn signals_stop_pinentry() {
     for signal in ["-INT", "-TERM", "-HUP"] {
@@ -260,15 +286,18 @@ fn broken_configuration_falls_back_without_quoting_it() {
     let bin = tempfile::tempdir().unwrap();
     let fallback = if cfg!(target_os = "macos") {
         "pinentry-mac"
+    } else if cfg!(windows) {
+        "pinentry.exe"
     } else {
         "pinentry"
     };
-    std::os::unix::fs::symlink(FAKE, bin.path().join(fallback)).unwrap();
-    let search = format!(
-        "{}:{}",
-        bin.path().display(),
-        std::env::var("PATH").unwrap()
-    );
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(fake(), bin.path().join(fallback)).unwrap();
+    #[cfg(windows)]
+    fs::copy(fake(), bin.path().join(fallback)).unwrap();
+    let search = std::env::var_os("PATH").unwrap();
+    let search = std::iter::once(bin.path().into()).chain(std::env::split_paths(&search));
+    let search = std::env::join_paths(search).unwrap().into_string().unwrap();
     let mut proxy = Proxy::start_with("PBIOsecret = 1", &[], &[("PATH", &search)]);
     proxy.expect(&["OK ready"]);
     proxy.send(b"BYE\n");

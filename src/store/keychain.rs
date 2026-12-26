@@ -1,7 +1,11 @@
 //! macOS keeps entries in the login Keychain. It hands an item only to the program that
 //! made it, and asks the user before any other program may read it.
-use super::{Loaded, check_private, hash, in_thread, is_storable, served_user};
+use super::{
+    Loaded, hash, in_thread, is_storable,
+    unix::{check_private, served_user},
+};
 use crate::{
+    auth::request::Request,
     commands::{CANNOT_SAVE, Report, counted},
     privilege::Privilege,
     secret::Secret,
@@ -81,7 +85,7 @@ impl Store {
     }
 
     /// An error means "not now": the entry may still be fine.
-    pub async fn load(&self, id: &[u8]) -> Result<Loaded> {
+    pub async fn load(&self, id: &[u8], _: &Request<'_>, _: Duration) -> Result<Loaded> {
         let name = hash(id);
         let found = with_dialog(move || {
             let item = PasswordOptions::new_generic_password(SERVICE, &name);

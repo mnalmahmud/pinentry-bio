@@ -7,6 +7,11 @@ use tokio::time::{Instant, timeout};
 const LIMIT: Duration = Duration::from_secs(60);
 /// For normal pinentry to notice that time is up.
 const GRACE: Duration = Duration::from_secs(5);
+const APPROVAL: &str = if cfg!(windows) {
+    "Windows Hello: your fingerprint, face or PIN"
+} else {
+    "your fingerprint or login password"
+};
 const CANCELED: u32 = 99;
 const NOT_CONFIRMED: u32 = 114;
 
@@ -23,9 +28,7 @@ pub async fn ask(native: &mut Native, key: Option<&str>) -> Result<Choice> {
         || "this passphrase".into(),
         |key| format!("the passphrase for {key}").replace('%', "%25"),
     );
-    let text = format!(
-        "SETDESC Save {what}?%0ANext time, you can use your fingerprint or login password.\n"
-    );
+    let text = format!("SETDESC Save {what}?%0ANext time, you can use {APPROVAL}.\n");
     let text = text.as_bytes();
     // GNOME's pinentry ignores the third button.
     if flavor.starts_with(b"gnome3")

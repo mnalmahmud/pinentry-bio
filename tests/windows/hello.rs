@@ -1,0 +1,115 @@
+//! Saving and returning, against the fake Windows Hello in `webauthn.rs`.
+use super::*;
+use std::path::{Path, PathBuf};
+
+const FAKE: &str = "pinentry = \"FAKE\"";
+const SAVE: &str = "pinentry-bio wants to save your passphrase";
+/// Our number means nothing here, because this is not `gpg-agent`. It could be one from WSL.
+const USE: &str = "GnuPG wants to use your key key";
+
+struct Hello(tempfile::TempDir);
+
+impl Hello {
+    /// One request like those of `gpg-agent`. Returns the answer, what normal pinentry saw,
+    /// and the texts of our windows.
+    fn request(&self, mode: &str, pins: &str, confirms: &str) -> (String, String, Vec<String>) {
+        fs::write(self.0.path().join("hello"), mode).unwrap();
+        let _ = fs::remove_file(self.0.path().join("hello.log"));
+        let folder = self.0.path().to_str().unwrap();
+        let mut proxy = Proxy::start_with(FAKE, &[], &[("HELLO_DIR", folder)]);
+        fs::write(proxy.dir.path().join("pins"), pins).unwrap();
+        fs::write(proxy.dir.path().join("confirms"), confirms).unwrap();
+        proxy.send(b"OPTION allow-external-password-cache\n");
+        proxy.send(format!("OPTION owner={}/0 pc\n", std::process::id()).as_bytes());
+        proxy.send(b"SETKEYINFO n/TEST\nSETDESC Unlock%0Akey\nGETPIN\n");
+        proxy.expect(&["OK ready", "OK", "OK", "OK", "OK"]);
+        let mut answer = proxy.line();
+        while !answer.ends_with("OK") {
+            answer += " ";
+            answer += &proxy.line();
+        }
+        proxy.send(b"BYE\n");
+        assert!(proxy.exit().0.success());
+        let windows = fs::read_to_string(self.0.path().join("hello.log")).unwrap_or_default();
+        let windows = windows.lines().map(str::to_owned).collect();
+        (answer, proxy.file("log"), windows)
+    }
+
+    /// Types a passphrase and agrees to save it. Returns the texts of our windows.
+    fn save(&self, mode: &str) -> Vec<String> {
+        let (answer, log, windows) = self.request(mode, "right", "ok\nok");
+        assert_eq!(answer, "D right OK");
+        assert!(log.contains("Windows Hello"), "{log}");
+        let failed = log.contains("was not saved");
+        assert_eq!(failed, entries().is_empty(), "{log}");
+        windows
+    }
+
+    fn saved(&self) {
+        let (answer, log, windows) = self.request("", "", "");
+        assert_eq!(answer, "S PASSWORD_FROM_CACHE D right OK");
+        assert!(!log.contains("GETPIN") && !log.contains("CONFIRM"), "{log}");
+        assert!(windows.len() == 1 && windows[0] == USE, "{windows:?}");
+    }
+}
+
+fn folder() -> PathBuf {
+    Path::new(&std::env::var_os("LOCALAPPDATA").unwrap()).join("pinentry-bio")
+}
+
+fn entries() -> Vec<PathBuf> {
+    let files = fs::read_dir(folder())
+        .unwrap()
+        .map(|file| file.unwrap().path());
+    files.filter(|file| !file.ends_with("hello.key")).collect()
+}
+
+#[test]
+fn only_hello_opens_what_is_saved() {
+    // Somebody's real passphrases could be there.
+    assert!(
+        !folder().join("hello.key").exists(),
+        "run this on a test computer"
+    );
+    let hello = Hello(tempfile::tempdir().unwrap());
+    let has_key = || hello.0.path().join("credential").exists();
+
+    // Hello must be reliable before anything depends on it.
+    assert_eq!(hello.save("random").len(), 3);
+    assert!(!has_key() && !folder().join("hello.key").exists());
+    assert_eq!(hello.save("refuse").len(), 1);
+    assert_eq!(hello.save("unasked").len(), 2);
+    assert!(!has_key());
+
+    assert_eq!(hello.save("").len(), 3);
+    let [entry] = &*entries() else {
+        panic!("not one entry")
+    };
+    let content = fs::read(entry).unwrap();
+    assert!(content.starts_with(b"PBIO\x01\x04"));
+    assert!(!content.windows(5).any(|part| part == b"right"));
+    hello.saved();
+
+    // Refused, or a Hello that did not ask: type it. The entry stays, and no question.
+    for mode in ["refuse", "unasked"] {
+        let (answer, log, windows) = hello.request(mode, "typed", "");
+        assert_eq!((answer.as_str(), windows.len()), ("D typed OK", 1));
+        assert!(!log.contains("CONFIRM"), "{log}");
+        assert_eq!(fs::read(entry).unwrap(), content);
+    }
+
+    // A damaged entry, or one whose key is gone, can be saved again.
+    fs::write(entry, &content[..content.len() - 1]).unwrap();
+    let windows = hello.save("");
+    assert!(windows[0] == USE && windows[1..] == [SAVE], "{windows:?}");
+    hello.saved();
+    fs::remove_file(hello.0.path().join("credential")).unwrap();
+    assert_eq!(hello.save("").len(), 5);
+    hello.saved();
+
+    let mut proxy = Proxy::start(FAKE);
+    proxy.send(b"CLEARPASSPHRASE n/TEST\n");
+    proxy.expect(&["OK ready", "OK"]);
+    assert_eq!(entries(), [""; 0].map(PathBuf::from));
+    fs::remove_dir_all(folder()).unwrap();
+}

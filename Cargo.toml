@@ -10,7 +10,6 @@ repository = "https://github.com/mnalmahmud/pinentry-bio"
 [dependencies]
 anyhow = "1.0.102"
 clap = { version = "4.6.10", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
-nix = { version = "0.32.0", features = ["dir", "fs", "mman", "process", "resource", "signal", "user"] }
 serde = { version = "1.0.228", features = ["derive"] }
 sha2 = "0.11.3"
 tokio = { version = "1.42.0", features = ["io-util", "macros", "net", "process", "rt", "signal", "sync", "time"] }
@@ -19,8 +18,13 @@ tracing = "0.1.44"
 tracing-subscriber = "0.3.23"
 zeroize = "1.8.2"
 
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.32.0", features = ["dir", "fs", "mman", "process", "resource", "signal", "user"] }
+
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 chacha20poly1305 = { version = "0.11.0", features = ["zeroize"] } # without it, keys stay in memory
+
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 futures-util = { version = "0.3.32", default-features = false }
 zbus = { version = "6.8.0", default-features = false, features = ["proxy", "tokio"] }
 
@@ -39,8 +43,33 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = ["s
 objc2-local-authentication = { version = "0.3.2", default-features = false, features = ["std", "LAContext", "LAError", "block2"] }
 security-framework = "3.7.0"
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Networking_WindowsWebServices",
+    "Win32_Security_Authorization",
+    "Win32_System_Com",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_EventLog",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
 [dev-dependencies]
 tempfile = "3.27.0"
+
+# A fake Windows Hello for the tests.
+[[example]]
+name = "webauthn"
+path = "tests/windows/webauthn.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "pinentry"
+path = "tests/windows/pinentry.rs"
 
 [lints.clippy]
 pedantic = { level = "warn", priority = -1 }

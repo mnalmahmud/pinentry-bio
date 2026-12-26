@@ -1,6 +1,6 @@
 //! Returns saved `GnuPG` passphrases after approval.
 mod auth;
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 mod bus;
 mod commands;
 mod config;
@@ -9,6 +9,8 @@ mod proxy;
 mod sandbox;
 mod secret;
 mod store;
+#[cfg(windows)]
+mod windows;
 
 use clap::{CommandFactory as _, Parser, error::ErrorKind};
 use config::Config;

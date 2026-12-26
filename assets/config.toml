@@ -1,5 +1,6 @@
 # Remove a # to change a setting.
-# To change them only for yourself, copy this file to ~/.config/pinentry-bio/config.toml.
+# To change them only for yourself, copy this file to ~/.config/pinentry-bio/config.toml,
+# or on Windows to %APPDATA%\pinentry-bio\config.toml.
 
 # false turns pinentry-bio off.
 # enabled = true

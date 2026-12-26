@@ -3,8 +3,16 @@
 //!
 //! The backend does the actual storing.
 cfg_select! {
+    windows => {
+        mod format;
+        mod windows;
+        use windows as backend;
+        pub use windows::Folder;
+    }
     target_os = "macos" => {
         mod keychain;
+        mod unix;
+        pub use unix::Folder;
         use keychain as backend;
     }
     _ => {
@@ -12,35 +20,33 @@ cfg_select! {
         mod format;
         mod keyring;
         mod tpm;
+        mod unix;
         use folder as backend;
+        pub use unix::Folder;
     }
 }
 
 use crate::secret::Secret;
-use anyhow::{Context as _, Error, Result, ensure};
+use anyhow::{Error, Result};
 pub use backend::Store;
-use nix::{
-    dir::Dir,
-    errno::Errno,
-    fcntl::{AtFlags, OFlag, openat, renameat},
-    sys::stat::{FileStat, Mode, fchmod, fstat, fstatat},
-    unistd::{UnlinkatFlags, User, fsync, geteuid, getuid, unlinkat},
-};
 use sha2::{Digest as _, Sha256};
-use std::{fmt::Write as _, fs::File, io::Write as _, os::fd::OwnedFd, thread, time::Duration};
+use std::{fmt::Write as _, thread, time::Duration};
 use tokio::{sync::oneshot, time::timeout};
 
 const MAX_PASSPHRASE: usize = 255;
 
 pub enum Loaded {
     Passphrase(Secret),
+    /// Denied, cancelled or timed out, where opening an entry is what asks.
+    #[cfg(windows)]
+    Refused,
     /// Beyond repair, so saving again makes sense.
     Unreadable(Error),
 }
 
 /// What the backends have in common: a private folder.
 impl Store {
-    pub const fn folder(&self) -> &OwnedFd {
+    pub const fn folder(&self) -> &Folder {
         &self.folder
     }
 
@@ -48,37 +54,10 @@ impl Store {
         backend::is_protected() && !self.exists(&never(id))
     }
 
-    fn exists(&self, name: &str) -> bool {
-        fstatat(&self.folder, name, AtFlags::AT_SYMLINK_NOFOLLOW).is_ok()
-    }
-
     /// Also deletes an entry that cannot be read. It would still ask for approval each time.
     pub async fn save_never(&self, id: &[u8]) -> Result<()> {
         self.write(&never(id), b"")?;
         self.delete(id).await
-    }
-
-    /// Other readers see the old file or the whole new one, never part of it.
-    fn write(&self, name: &str, bytes: &[u8]) -> Result<()> {
-        let temporary = format!("{name}.{}.new", std::process::id());
-        let flags =
-            OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
-        // Left by a crashed process that had our process ID.
-        let _ = unlinkat(&self.folder, temporary.as_str(), UnlinkatFlags::NoRemoveDir);
-        let private = Mode::S_IRUSR | Mode::S_IWUSR;
-        let mut file = File::from(openat(&self.folder, temporary.as_str(), flags, private)?);
-        let written = (|| {
-            fchmod(&file, private)?; // whatever the umask is
-            file.write_all(bytes)?;
-            file.sync_all()?;
-            renameat(&self.folder, temporary.as_str(), &self.folder, name)?;
-            fsync(&self.folder)?;
-            Ok(())
-        })();
-        if written.is_err() {
-            let _ = unlinkat(&self.folder, temporary.as_str(), UnlinkatFlags::NoRemoveDir);
-        }
-        written
     }
 
     /// Every entry, or those of some keys, including "never" markers.
@@ -90,53 +69,6 @@ impl Store {
         }
         Ok(files)
     }
-
-    fn files(&self) -> Result<Vec<String>> {
-        let flags = OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC;
-        let mut folder = Dir::openat(&self.folder, ".", flags, Mode::empty())?;
-        let mut files = Vec::new();
-        for file in folder.iter() {
-            let file = file?.file_name().to_string_lossy().into_owned();
-            if file != "." && file != ".." {
-                files.push(file);
-            }
-        }
-        Ok(files)
-    }
-
-    fn remove(&self, files: &[String]) -> Result<()> {
-        for file in files {
-            match unlinkat(&self.folder, file.as_str(), UnlinkatFlags::NoRemoveDir) {
-                Ok(()) | Err(Errno::ENOENT) => {}
-                Err(error) => return Err(error).context("cannot delete an entry"),
-            }
-        }
-        fsync(&self.folder)?;
-        Ok(())
-    }
-}
-
-/// The user running us, never a name from the environment. Refuses users we cannot serve.
-fn served_user() -> Result<User> {
-    let user = getuid();
-    ensure!(!user.is_root(), "root is never served");
-    ensure!(user == geteuid(), "real and effective users differ");
-    User::from_uid(user)?.context("this user has no account name")
-}
-
-fn check_private(folder: &OwnedFd, shown: &str) -> Result<()> {
-    let stat = fstat(folder)?;
-    ensure!(
-        stat.st_uid == getuid().as_raw() && permissions(&stat) == 0o700,
-        "unsafe owner or permissions on {shown}"
-    );
-    Ok(())
-}
-
-const fn permissions(stat: &FileStat) -> u32 {
-    #[allow(clippy::unnecessary_cast, reason = "u16 on some systems")]
-    let mode = stat.st_mode as u32;
-    mode & 0o7777
 }
 
 /// For what can hang or wait for a person, so that it cannot keep us from ending. `None` if

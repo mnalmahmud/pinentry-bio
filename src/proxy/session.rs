@@ -219,16 +219,16 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
         }
         self.progress.tried_saved = true;
 
-        let limit = match self.prompt.timeout {
+        let limit = Duration::from_secs(match self.prompt.timeout {
             0 => APPROVAL_LIMIT,
             seconds => seconds.min(APPROVAL_LIMIT),
-        };
+        });
         let request = Request::new(&self.prompt.asker, self.prompt.key_name().as_deref());
         let approve_and_load = async {
-            if !auth::approve(&request, Duration::from_secs(limit)).await? {
+            if !auth::approve(&request, limit).await? {
                 return Ok(None);
             }
-            let loaded = store.load(key).await?;
+            let loaded = store.load(key, &request, limit).await?;
             if matches!(loaded, Loaded::Passphrase(_)) {
                 auth::record(key, &self.prompt.asker)?;
             }
@@ -254,6 +254,8 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
                 tracing::warn!("cannot read the saved passphrase: {error:#}");
                 self.progress.may_offer = store.may_save(key);
             }
+            #[cfg(windows)]
+            Ok(Some(Loaded::Refused)) => {}
             Ok(None) => {}
             Err(error) => tracing::warn!("cannot use the saved passphrase: {error:#}"),
         }

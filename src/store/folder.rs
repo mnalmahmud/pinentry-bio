@@ -1,13 +1,14 @@
 //! One file per entry. The key that opens it, or the passphrase itself, may be elsewhere.
 use super::{
-    Loaded, check_private,
+    Loaded,
     format::{self, Entry, Owner, Sealed, Storage},
     hash,
     keyring::{self, Keyring},
-    permissions, served_user,
     tpm::Tpm,
+    unix::{check_private, permissions, served_user},
 };
 use crate::{
+    auth::request::Request,
     commands::{CANNOT_SAVE, Report},
     privilege::Privilege,
     secret::Secret,
@@ -19,7 +20,7 @@ use nix::{
     sys::stat::{Mode, SFlag, fstat, mkdirat, umask},
     unistd::{Gid, Group, getgroups},
 };
-use std::{fs::File, io::Read as _, os::fd::OwnedFd};
+use std::{fs::File, io::Read as _, os::fd::OwnedFd, time::Duration};
 use zeroize::Zeroizing;
 
 /// Only our group can enter it. Each user owns one folder inside.
@@ -77,7 +78,7 @@ impl Store {
 
     /// May show the keyring's unlock dialog. An error means "not now": the entry may
     /// still be fine.
-    pub async fn load(&self, id: &[u8]) -> Result<Loaded> {
+    pub async fn load(&self, id: &[u8], _: &Request<'_>, _: Duration) -> Result<Loaded> {
         let unreadable = |error| Ok(Loaded::Unreadable(error));
         let file = match self.read(id) {
             Ok(file) => file,

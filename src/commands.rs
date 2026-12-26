@@ -6,7 +6,7 @@ use std::{
     ffi::OsString,
     fmt::Display,
     io::{ErrorKind, IsTerminal as _, Write as _},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::ExitCode,
 };
 
@@ -79,7 +79,13 @@ pub async fn check(config: Result<Config>, privilege: Privilege) -> ExitCode {
 
     match agent {
         Ok((agent, reuse)) => {
-            report.add("GnuPG is not set up", agent);
+            match agent {
+                // Fine for those who only use GnuPG inside WSL.
+                Err(error) if cfg!(windows) => report.note(&format!(
+                    "If you use GnuPG on Windows, {error}\n    {IN_WSL}"
+                )),
+                agent => report.add("GnuPG is not set up", agent),
+            }
             report.note(&reuse);
         }
         Err(error) => {
@@ -101,10 +107,13 @@ pub async fn check(config: Result<Config>, privilege: Privilege) -> ExitCode {
     report.finish()
 }
 
+const IN_WSL: &str = "If you use it in WSL, add this to ~/.gnupg/gpg-agent.conf there:\n        pinentry-program /mnt/c/Program Files/pinentry-bio/pinentry-bio.exe";
 pub const CANNOT_SAVE: &str = "Passphrases cannot be saved";
 
 /// As `gpgconf --list-dirs sysconfdir` says for each system's own package, or Homebrew's.
-const SYSTEM_GNUPG: &str = if cfg!(target_os = "freebsd") {
+const SYSTEM_GNUPG: &str = if cfg!(windows) {
+    r"C:\ProgramData\GNU\etc\gnupg"
+} else if cfg!(target_os = "freebsd") {
     "/usr/local/etc/gnupg"
 } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
     "/opt/homebrew/etc/gnupg"
@@ -117,11 +126,26 @@ const SYSTEM_GNUPG: &str = if cfg!(target_os = "freebsd") {
 /// This user's `gpg-agent.conf`.
 fn own_settings_file() -> Option<PathBuf> {
     let home = std::env::var_os("GNUPGHOME").filter(|home| !home.is_empty());
-    let home = home.map(PathBuf::from).or_else(|| {
-        let user = nix::unistd::User::from_uid(nix::unistd::getuid()).ok()??;
-        Some(user.dir.join(".gnupg"))
-    })?;
+    let home = home.map(PathBuf::from).or_else(gnupg_folder)?;
     Some(home.join("gpg-agent.conf"))
+}
+
+#[cfg(unix)]
+fn gnupg_folder() -> Option<PathBuf> {
+    let user = nix::unistd::User::from_uid(nix::unistd::getuid()).ok()??;
+    Some(user.dir.join(".gnupg"))
+}
+
+#[cfg(windows)]
+fn gnupg_folder() -> Option<PathBuf> {
+    use crate::windows::{FOLDERID_RoamingAppData, folder};
+    Some(folder(&FOLDERID_RoamingAppData).ok()?.join("gnupg"))
+}
+
+/// As people write it. Windows' own full form starts with `\\?\`.
+fn shown(path: &Path) -> String {
+    let path = path.display().to_string();
+    path.strip_prefix(r"\\?\").unwrap_or(&path).into()
 }
 
 /// The settings in `gpg-agent.conf`: the system's, then this user's.
@@ -158,7 +182,7 @@ fn uses_us(settings: &HashMap<String, String>) -> Result<String> {
         own_settings_file()
             .unwrap_or_else(|| "gpg-agent.conf".into())
             .display(),
-        me.display()
+        shown(&me)
     );
     let Some(program) = settings.get("pinentry-program") else {
         bail!("{fix}");

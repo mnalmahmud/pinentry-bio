@@ -6,13 +6,23 @@ use std::{
     env,
     fmt::{self, Display, Formatter},
     fs, iter,
-    process::Command,
 };
 
 /// Never worth naming: what the person ran in them, or what opened them, is.
-const SHELLS: [&str; 7] = ["sh", "bash", "dash", "zsh", "fish", "ksh", "login"];
+const SHELLS: [&str; 10] = [
+    "sh",
+    "bash",
+    "dash",
+    "zsh",
+    "fish",
+    "ksh",
+    "login",
+    "cmd",
+    "powershell",
+    "pwsh",
+];
 /// They start everything on a desktop, so naming them says nothing.
-const DESKTOPS: [&str; 3] = ["systemd", "gnome-shell", "plasmashell"];
+const DESKTOPS: [&str; 4] = ["systemd", "gnome-shell", "plasmashell", "explorer"];
 
 /// Shown as "git, started by claude, wants to use your key Alice".
 pub struct Request<'a> {
@@ -100,13 +110,36 @@ struct Program {
 pub struct Programs(HashMap<u32, Program>);
 
 impl Programs {
+    #[cfg(windows)]
+    pub fn running() -> Self {
+        let known = crate::windows::programs().map(|(id, parent, name)| {
+            let terminal = String::new();
+            (
+                id,
+                Program {
+                    name,
+                    parent,
+                    terminal,
+                },
+            )
+        });
+        let known = Self(known.collect());
+        // An agent inside WSL names programs by Linux' numbers, which mean others here.
+        let ours = known.find(std::process::id());
+        match ours.and_then(|ours| known.find(ours.parent)) {
+            Some(agent) if agent.name == "gpg-agent" => known,
+            _ => Self::default(),
+        }
+    }
+
     /// Call it before opening the store. The program that asks waits for us, so it is
     /// included. Linux needs no list: see `find`.
+    #[cfg(unix)]
     pub fn running() -> Self {
         if !cfg!(any(target_os = "macos", target_os = "openbsd")) {
             return Self::default();
         }
-        let list = Command::new("/bin/ps")
+        let list = std::process::Command::new("/bin/ps")
             .args(["-ax", "-o", "pid=", "-o", "ppid="])
             .args(["-o", "tty=", "-o", "comm="])
             .output();
@@ -159,6 +192,7 @@ impl Programs {
 
 /// A line of `ps`: number, parent, terminal, and a name, on macOS with its folder. Login
 /// shells have a `-` before theirs.
+#[cfg(any(unix, test))]
 fn parse_ps(line: &str) -> Option<(u32, Program)> {
     let (id, rest) = line.trim().split_once(' ')?;
     let (parent, rest) = rest.trim_start().split_once(' ')?;
@@ -240,9 +274,10 @@ mod tests {
     }
 
     /// With real programs, as `ps` or Linux itself reports them.
-    #[cfg(not(target_os = "freebsd"))]
+    #[cfg(all(unix, not(target_os = "freebsd")))]
     #[test]
     fn names_what_started_gpg() -> anyhow::Result<()> {
+        use std::process::Command;
         let folder = tempfile::tempdir()?;
         let gpg = folder.path().join("gpg-test");
         // Not our own copy: a program that another test starts meanwhile would hold it open.

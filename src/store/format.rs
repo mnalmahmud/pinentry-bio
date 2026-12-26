@@ -24,6 +24,9 @@ pub enum Storage {
     Tpm = 1,
     Keyring = 2,
     Folder = 3,
+    /// Windows Hello has the key. The file keeps what Hello needs to find it.
+    #[cfg(windows)]
+    Hello = 4,
 }
 
 /// Whose entry this is. The name stops a new account that inherits an old user ID.
@@ -114,6 +117,8 @@ impl<'a> Entry<'a> {
             [1] => Storage::Tpm,
             [2] => Storage::Keyring,
             [3] => Storage::Folder,
+            #[cfg(windows)]
+            [4] => Storage::Hello,
             _ => bail!("unknown storage type"),
         };
         ensure!(
@@ -124,7 +129,7 @@ impl<'a> Entry<'a> {
         ensure!(field(&mut rest)? == id, "entry belongs to another key");
         let stored = field(&mut rest)?;
         ensure!(
-            storage == Storage::Tpm || stored.len() == KEY,
+            stored.len() == KEY || !matches!(storage, Storage::Keyring | Storage::Folder),
             "damaged entry"
         );
         ensure!(

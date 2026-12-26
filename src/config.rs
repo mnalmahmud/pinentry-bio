@@ -46,11 +46,7 @@ impl Config {
         if let Some(path) = explicit {
             return Self::read(path)?.with_context(|| format!("{} not found", path.display()));
         }
-        // The account database, not HOME, decides whose configuration this is.
-        let home = nix::unistd::User::from_uid(nix::unistd::getuid())?.map(|user| user.dir);
-        let user = home.map(|home| home.join(".config/pinentry-bio/config.toml"));
-        let system = PathBuf::from("/etc/pinentry-bio/config.toml");
-        for path in user.into_iter().chain([system]) {
+        for path in places()? {
             if let Some(config) = Self::read(&path)? {
                 return Ok(config);
             }
@@ -77,6 +73,22 @@ impl Config {
             anyhow!("invalid configuration at line {line}")
         })
     }
+}
+
+/// The account database, not HOME, decides whose configuration this is.
+#[cfg(unix)]
+fn places() -> Result<Vec<PathBuf>> {
+    let home = nix::unistd::User::from_uid(nix::unistd::getuid())?.map(|user| user.dir);
+    let user = home.map(|home| home.join(".config/pinentry-bio/config.toml"));
+    let system = PathBuf::from("/etc/pinentry-bio/config.toml");
+    Ok(user.into_iter().chain([system]).collect())
+}
+
+/// Only the user's: any user may create a missing folder where programs keep shared ones.
+#[cfg(windows)]
+fn places() -> Result<Vec<PathBuf>> {
+    let settings = crate::windows::folder(&crate::windows::FOLDERID_RoamingAppData)?;
+    Ok(vec![settings.join(r"pinentry-bio\config.toml")])
 }
 
 #[cfg(test)]

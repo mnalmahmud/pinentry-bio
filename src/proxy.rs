@@ -2,33 +2,28 @@
 mod assuan;
 mod question;
 mod session;
+cfg_select! {
+    windows => {
+        mod windows;
+        use windows as system;
+    }
+    _ => {
+        mod unix;
+        use unix as system;
+    }
+}
 
 use crate::{
     auth::request::Programs, config::Config, privilege::Privilege, sandbox, secret::Secret,
     store::Store,
 };
-use anyhow::{Context as _, Result, anyhow, bail, ensure};
+use anyhow::{Context as _, Result, bail, ensure};
 use assuan::LineReader;
-use nix::{
-    fcntl::{FcntlArg, OFlag, fcntl},
-    sys::signal::{Signal, kill},
-    unistd::Pid,
-};
 use session::Session;
-use std::{
-    ffi::OsString,
-    fs::File,
-    io::{self, Read as _, Write as _},
-    os::fd::AsFd,
-    pin::Pin,
-    process::Stdio,
-    task::{self, Poll, ready},
-    time::Duration,
-};
+use std::{ffi::OsString, process::Stdio, time::Duration};
 use tokio::{
-    io::{AsyncRead, AsyncWrite, AsyncWriteExt as _, Interest, ReadBuf, unix::AsyncFd},
+    io::AsyncWriteExt as _,
     process::{Child, ChildStdin, ChildStdout, Command},
-    signal::unix::{SignalKind, signal},
     time::timeout,
 };
 
@@ -38,12 +33,8 @@ const NO_PINENTRY: &[u8] = b"ERR 83886165 No pinentry <pinentry-bio>\n";
 
 /// Runs until the agent is done.
 pub async fn serve(config: &Config, args: &[OsString], privilege: Privilege) -> Result<()> {
-    // Output first, so it drops last and a shared terminal gets its original flags back.
-    let mut output = Pipe::new(io::stdout(), Interest::WRITABLE)?;
-    let input = Pipe::new(io::stdin(), Interest::READABLE)?;
-    let mut interrupt = signal(SignalKind::interrupt())?;
-    let mut terminate = signal(SignalKind::terminate())?;
-    let mut hangup = signal(SignalKind::hangup())?;
+    let (mut output, input) = system::pipes()?;
+    let stopped = system::stopped()?;
 
     // OpenBSD starts no more programs once the folder is open.
     let programs = Programs::running();
@@ -71,9 +62,7 @@ pub async fn serve(config: &Config, args: &[OsString], privilege: Privilege) -> 
             }
             Session::new(input, &mut output, &mut native, config.enabled, store, programs).run().await
         } => result,
-        _ = interrupt.recv() => Err(anyhow!("interrupted")),
-        _ = terminate.recv() => Err(anyhow!("terminated")),
-        _ = hangup.recv() => Err(anyhow!("hung up")),
+        why = stopped => Err(why),
     };
     native.stop().await;
     result
@@ -95,6 +84,9 @@ fn start(config: &Config, args: &[OsString], over_ssh: bool) -> Result<Native> {
         std::env::var_os(GUARD).is_none(),
         "`pinentry` in the configuration leads back to pinentry-bio"
     );
+    #[cfg(windows)]
+    return Native::spawn(&system::find_pinentry(&config.pinentry), args, over_ssh);
+    #[cfg(not(windows))]
     Native::spawn(&config.pinentry, args, over_ssh)
 }
 
@@ -138,6 +130,8 @@ impl Native {
             path.push("/usr/local/MacGPG2/libexec/pinentry-mac.app/Contents/MacOS");
             path
         });
+        #[cfg(windows)] // it would open an empty one beside its real one
+        command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
         if over_ssh {
             // Lets pinentry-mac ask in the terminal, not in a window on the Mac's own screen.
             command.env("PINENTRY_USER_DATA", "USE_CURSES=1");
@@ -169,78 +163,10 @@ impl Native {
         let _ = self.child.wait().await;
     }
 
-    /// SIGTERM first, so a terminal pinentry can restore the screen.
     pub async fn stop(mut self) {
-        if let Some(pid) = self.child.id().and_then(|id| i32::try_from(id).ok()) {
-            let _ = kill(Pid::from_raw(pid), Signal::SIGTERM);
-        }
+        system::ask_to_stop(&self.child);
         if timeout(STOP_LIMIT, self.child.wait()).await.is_err() {
             let _ = self.child.kill().await;
         }
-    }
-}
-
-/// Our unbuffered, cancellable stdin or stdout. Tokio's own keep unwiped copies and block
-/// shutdown.
-struct Pipe {
-    file: AsyncFd<File>,
-    flags: OFlag,
-}
-
-impl Pipe {
-    /// `interest` is the one direction it is used in. Systems can refuse to watch the other
-    /// one once the agent has closed its end, even if there is still something to read.
-    fn new(stream: impl AsFd, interest: Interest) -> Result<Self> {
-        let file = File::from(stream.as_fd().try_clone_to_owned()?);
-        let flags = OFlag::from_bits_retain(fcntl(&file, FcntlArg::F_GETFL)?);
-        fcntl(&file, FcntlArg::F_SETFL(flags | OFlag::O_NONBLOCK))?;
-        // SAFETY: the file is owned here, and never closed or replaced while registered.
-        let file = unsafe { AsyncFd::register_with_interest(file, interest) }
-            .context("stdin and stdout must be pipes or a terminal")?;
-        Ok(Self { file, flags })
-    }
-}
-
-/// The flags belong to the open file, which a shell may share with us.
-impl Drop for Pipe {
-    fn drop(&mut self) {
-        let _ = fcntl(self.file.get_ref(), FcntlArg::F_SETFL(self.flags));
-    }
-}
-
-impl AsyncRead for Pipe {
-    fn poll_read(
-        self: Pin<&mut Self>,
-        cx: &mut task::Context<'_>,
-        buffer: &mut ReadBuf<'_>,
-    ) -> Poll<io::Result<()>> {
-        loop {
-            let mut ready = ready!(self.file.poll_read_ready(cx))?;
-            let read = |file: &AsyncFd<File>| file.get_ref().read(buffer.initialize_unfilled());
-            if let Ok(result) = ready.try_io(read) {
-                return Poll::Ready(result.map(|count| buffer.advance(count)));
-            }
-        }
-    }
-}
-
-impl AsyncWrite for Pipe {
-    fn poll_write(
-        self: Pin<&mut Self>,
-        cx: &mut task::Context<'_>,
-        bytes: &[u8],
-    ) -> Poll<io::Result<usize>> {
-        loop {
-            let mut ready = ready!(self.file.poll_write_ready(cx))?;
-            if let Ok(result) = ready.try_io(|file| file.get_ref().write(bytes)) {
-                return Poll::Ready(result);
-            }
-        }
-    }
-    fn poll_flush(self: Pin<&mut Self>, _: &mut task::Context<'_>) -> Poll<io::Result<()>> {
-        Poll::Ready(Ok(()))
-    }
-    fn poll_shutdown(self: Pin<&mut Self>, _: &mut task::Context<'_>) -> Poll<io::Result<()>> {
-        Poll::Ready(Ok(()))
     }
 }

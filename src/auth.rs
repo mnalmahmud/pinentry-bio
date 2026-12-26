@@ -2,6 +2,10 @@
 pub mod request;
 
 cfg_select! {
+    windows => {
+        pub mod hello;
+        use hello as backend;
+    }
     target_os = "macos" => {
         mod macos;
         use macos as backend;
@@ -15,9 +19,8 @@ cfg_select! {
 
 use anyhow::Result;
 pub use backend::check;
-use nix::libc;
 use request::{Asker, Request};
-use std::{ffi::CString, time::Duration};
+use std::time::Duration;
 
 /// `Ok(false)` means denied, cancelled or timed out.
 pub async fn approve(request: &Request<'_>, limit: Duration) -> Result<bool> {
@@ -32,7 +35,13 @@ pub fn record(key: &[u8], asker: &Asker) -> Result<()> {
         "returning the saved passphrase of key {} to {asker}",
         key.escape_ascii()
     );
-    let text = CString::new(text)?;
+    write_to_log(&text)
+}
+
+#[cfg(unix)]
+fn write_to_log(text: &str) -> Result<()> {
+    use nix::libc;
+    let text = std::ffi::CString::new(text)?;
     // SAFETY: all strings end in a zero byte. The name, which is kept, is never freed. A
     // fixed one, because whoever starts us chooses the default.
     unsafe {
@@ -40,4 +49,31 @@ pub fn record(key: &[u8], asker: &Asker) -> Result<()> {
         libc::syslog(libc::LOG_NOTICE, c"%s".as_ptr(), text.as_ptr());
     }
     Ok(())
+}
+
+/// The "Application" part of the event log. Only administrators can empty it.
+#[cfg(windows)]
+fn write_to_log(text: &str) -> Result<()> {
+    use crate::windows::wide;
+    use std::{io::Error, ptr};
+    use windows_sys::Win32::System::EventLog::{
+        DeregisterEventSource, EVENTLOG_INFORMATION_TYPE, RegisterEventSourceW, ReportEventW,
+    };
+    let (name, text) = (wide("pinentry-bio"), wide(text));
+    let texts = [text.as_ptr()];
+    // SAFETY: the texts end in a zero and live until the calls return. The log is closed once.
+    unsafe {
+        let log = RegisterEventSourceW(ptr::null(), name.as_ptr());
+        anyhow::ensure!(!log.is_null(), Error::last_os_error());
+        let kind = EVENTLOG_INFORMATION_TYPE;
+        let none = ptr::null_mut();
+        let noted = ReportEventW(log, kind, 0, 1, none, 1, 0, texts.as_ptr(), ptr::null());
+        let result = if noted == 0 {
+            Err(Error::last_os_error().into())
+        } else {
+            Ok(())
+        };
+        DeregisterEventSource(log);
+        result
+    }
 }

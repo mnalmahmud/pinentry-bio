@@ -13,17 +13,16 @@ cfg_select! {
     }
     _ => {
         /// `FreeBSD`'s Capsicum would stop us from connecting to D-Bus later on.
-        pub fn start(_: Option<&OwnedFd>) -> anyhow::Result<&'static str> {
+        pub fn start(_: Option<&Folder>) -> anyhow::Result<&'static str> {
             anyhow::bail!("this system has none that fits")
         }
     }
 }
 
-use crate::commands::Report;
-use std::os::fd::OwnedFd;
+use crate::{commands::Report, store::Folder};
 
 /// For `--check`. Also starts it.
-pub fn check(folder: Option<&OwnedFd>, report: &Report) {
+pub fn check(folder: Option<&Folder>, report: &Report) {
     #[cfg(target_os = "linux")]
     linux::report_policy(report);
     match start(folder) {

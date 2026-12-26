@@ -28,6 +28,26 @@ jobs:
         run: sudo python3 tests/isolated/run.py
       - if: runner.os == 'macOS'
         run: brew install pinentry-mac && python3 tests/machine/mac.py
+  windows:
+    # Nobody can approve here, so a fake library takes the place of Windows Hello.
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
+      - run: mise run lint
+      - run: mise run test
+      - run: mise run build
+      - run: mise exec -- cargo build --locked --examples
+      - run: choco install -y --no-progress gnupg
+      - run: wsl --install -d Ubuntu-24.04 --no-launch
+      - run: wsl -d Ubuntu-24.04 -u root -- sh -c "command -v gpg || (apt-get update -q && apt-get install -yq gnupg)"
+      - run: |
+          $env:PATH = "C:\Program Files (x86)\GnuPG\bin;C:\Program Files\GnuPG\bin;$env:PATH"
+          $env:PYTHONUTF8 = 1
+          python tests/windows/run.py Ubuntu-24.04
   audit:
     runs-on: ubuntu-26.04
     steps:
