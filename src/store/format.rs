@@ -6,7 +6,7 @@ use crate::{
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use chacha20poly1305::{
     KeyInit as _, XChaCha20Poly1305, XNonce,
-    aead::{Aead as _, OsRng, Payload, rand_core::RngCore as _},
+    aead::{Aead as _, Payload, common::getrandom},
 };
 use zeroize::Zeroizing;
 
@@ -41,9 +41,7 @@ pub struct Sealed {
 pub fn new_key() -> Result<Zeroizing<[u8; KEY]>> {
     let mut key = Zeroizing::new([0; KEY]);
     keep_out_of_swap(&*key);
-    OsRng
-        .try_fill_bytes(&mut *key)
-        .map_err(|e| anyhow!("no random numbers: {e}"))?;
+    getrandom::fill(&mut *key).map_err(|e| anyhow!("no random numbers: {e}"))?;
     Ok(key)
 }
 
@@ -57,9 +55,7 @@ pub fn seal(
     stored: &[u8],
 ) -> Result<Sealed> {
     let mut nonce = [0; NONCE];
-    OsRng
-        .try_fill_bytes(&mut nonce)
-        .map_err(|e| anyhow!("no random numbers: {e}"))?;
+    getrandom::fill(&mut nonce).map_err(|e| anyhow!("no random numbers: {e}"))?;
     encode(owner, id, passphrase, key, &nonce, storage, stored)
 }
 
@@ -89,7 +85,7 @@ fn encode(
         aad: &file,
     };
     let sealed = XChaCha20Poly1305::new(key.into())
-        .encrypt(XNonce::from_slice(nonce), payload)
+        .encrypt(nonce.into(), payload)
         .ok()
         .context("encryption failed")?;
     Ok(Sealed {
@@ -144,7 +140,7 @@ impl<'a> Entry<'a> {
     }
 
     pub fn open(&self, key: &[u8], mut body: &[u8]) -> Result<Secret> {
-        let nonce = take(&mut body, NONCE)?;
+        let nonce: &XNonce = take(&mut body, NONCE)?.try_into()?;
         let payload = Payload {
             msg: body,
             aad: self.header,
@@ -152,7 +148,7 @@ impl<'a> Entry<'a> {
         let passphrase = XChaCha20Poly1305::new_from_slice(key)
             .ok()
             .context("damaged entry")?
-            .decrypt(XNonce::from_slice(nonce), payload)
+            .decrypt(nonce, payload)
             .map(Zeroizing::new)
             .ok()
             .context("damaged entry")?;
