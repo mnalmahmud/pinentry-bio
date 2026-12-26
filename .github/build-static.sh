@@ -20,7 +20,8 @@ fi
 version=4.1.7
 cd /tmp
 curl -sfLO "https://github.com/tpm2-software/tpm2-tss/releases/download/$version/tpm2-tss-$version.tar.gz"
-echo "d54293e9dab7f6457783c229ed63737912cfed22443aa52534af3498a70f45c3  tpm2-tss-$version.tar.gz" | sha256sum -c
+echo "d54293e9dab7f6457783c229ed63737912cfed22443aa52534af3498a70f45c3  tpm2-tss-$version.tar.gz" >checksum
+sha256sum -c checksum
 tar -xzf "tpm2-tss-$version.tar.gz"
 cd "tpm2-tss-$version"
 ./configure --quiet --prefix=/opt/tss --disable-shared --enable-static --enable-nodl --disable-fapi \
