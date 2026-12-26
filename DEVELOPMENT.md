@@ -25,7 +25,7 @@ The tests in `tests/machine` use a whole system. `vm.sh fedora`, `ubuntu` or `de
 - If the TPM or keyring is there but fails, nothing is saved. Never fall back quietly to something weaker. Only a TPM we have no permission for counts as absent, and `--check` reports it.
 - Normal pinentry never gets the real key identifier or the caching option. Otherwise it could save a passphrase itself and later return it without approval.
 - Two rejected passphrases in a row: do not offer to save. GnuPG ends a third failure just like a success.
-- Before a saved passphrase is returned, the system log gets a line. Otherwise malware that got one could hide it by stopping us.
+- Before a saved passphrase is returned, the system log gets a line with the key and the program. Otherwise malware that got one could hide it by stopping us.
 - The sandbox starts after normal pinentry and the folder are open, and before anything else.
 
 ## What it cannot stop
@@ -93,11 +93,11 @@ Without the secrets `MACOS_CERTIFICATE_BASE64`, `MACOS_CERTIFICATE_PASSWORD` and
 - **OpenBSD's CI job does not use mise.** Every other system runs `mise run test` and `mise run build`; OpenBSD runs the same `cargo` commands directly, with its own packaged Rust. On 2026-12-26 mise had no OpenBSD package or download, and Rust had no official OpenBSD build for mise to install. If both exist, switch the job in `.github/workflows/check.yml`. Until then, keep its commands the same as in `mise.toml`.
 
 - **Actions in CI are pinned to exact commits**, so that nobody can change what they do. Dependabot proposes new versions, and those of our Rust libraries, once a week. It does not know the versions of Rust and cargo-audit in `mise.toml` or the BSD versions in the workflows.
-- **What the approval dialog says is a hint, not proof.** Malware can take any program name, and can start pinentry-bio with any description. Polkit accepts our text only from users that `install.sh` listed in the policy file; accounts made later get a general text until it runs again. A listed user's programs can also show this dialog with a text of their own, but approving that gives them nothing. On FreeBSD it always says GnuPG, which cannot tell there which program asks.
+- **What the approval dialog says is a hint, not proof.** Malware can take any program name, or have another program start it, and can start pinentry-bio with any description. Polkit accepts our text only from users that `install.sh` listed in the policy file; accounts made later get a general text until it runs again. A listed user's programs can also show this dialog with a text of their own, but approving that gives them nothing. On FreeBSD it always says GnuPG, which cannot tell there which program asks.
 
 ## Not done yet
 
 - Try by hand on real hardware: save, `gpgconf --kill gpg-agent`, approve, sign. Then cancel, a wrong finger, and the login password. Nothing below has been tried with a person yet: Touch ID, a fingerprint reader, a real TPM, the Polkit dialog on a BSD desktop.
 - A Mac with System Integrity Protection on: `tests/machine/mac.py` must show that other programs' code is kept out. GitHub's Macs seem to have it off.
 - `pinentry-mac` should ignore its own Keychain once the key identifier is hidden. That comes from reading its source.
-- Releases: notarizing the macOS build, and a Homebrew tap.
+- Releases: notarizing the macOS build.

@@ -49,6 +49,22 @@ On a Mac, Touch ID works by itself. On Linux, first add your finger in your desk
 | Fedora | `sudo dnf install fprintd-pam`, then `sudo authselect enable-feature with-fingerprint` |
 | Others | See [fprint in the Arch Wiki](https://wiki.archlinux.org/title/Fprint) |
 
+### Use it for SSH keys
+
+GnuPG can also keep your SSH keys, and then they work the same way. Add this line to `gpg-agent.conf`:
+
+```text
+enable-ssh-support
+```
+
+Add this one to your shell's startup file, such as `~/.bashrc` or `~/.zshrc`:
+
+```sh
+export SSH_AUTH_SOCK=$(gpgconf --list-dirs agent-ssh-socket)
+```
+
+Then run `gpgconf --kill gpg-agent`, open a new terminal, and add your key with `ssh-add ~/.ssh/id_ed25519`. GnuPG asks for its passphrase, and for a new one to keep it with.
+
 ### Build it yourself
 
 You need [Rust](https://rustup.rs) 1.98 or newer. Fedora also needs `tpm2-tss-devel`, and FreeBSD `llvm` and `pkgconf`.
@@ -65,11 +81,11 @@ sudo ./install.sh
 | See what works and how to fix what doesn't | `pinentry-bio --check` |
 | Delete everything you saved | `pinentry-bio --forget` |
 | Delete one key's passphrase | `pinentry-bio --forget KEYGRIP` (from `gpg -K --with-keygrip`) |
-| See when saved passphrases were used | `sudo journalctl -t pinentry-bio`, or without systemd, look in `/var/log/auth.log`, `authlog` or `secure` |
+| See what used your saved passphrases, and when | `sudo journalctl -t pinentry-bio`, or without systemd, look in `/var/log/auth.log`, `authlog` or `secure` |
 | Uninstall, but keep what is saved | `sudo ./install.sh --uninstall` |
 | Uninstall and delete everything, for all users | `sudo ./install.sh --purge` (on a Mac, first `pinentry-bio --forget`) |
 
-GnuPG remembers a passphrase for 10 minutes, so it won't ask every time.
+GnuPG remembers a passphrase for 10 minutes, or 30 for SSH keys, so it won't ask every time.
 
 Settings are optional: copy [config.toml](assets/config.toml) to `~/.config/pinentry-bio/config.toml`.
 
@@ -78,7 +94,7 @@ Settings are optional: copy [config.toml](assets/config.toml) to `~/.config/pine
 Saved passphrases are encrypted, and other users and programs cannot read them. The key is kept in your computer's TPM chip if it has one. On a Mac, they are in your Keychain.
 
 - **Encrypt your disk.** Without a TPM or a desktop keyring, a thief with your disk could read what you saved.
-- **Cancel any approval you didn't expect**, and then the passphrase window that opens next. The approval window names the program and the key, but malware can lie about both. On FreeBSD, the program is always "GnuPG".
+- **Cancel any approval you didn't expect**, and then the passphrase window that opens next. The approval window names the key, the program and what started it, such as "git, started by code", but malware can lie about all of them. On FreeBSD, the program is always "GnuPG".
 - **Never add anyone to the `pinentry-bio` group.** It would remove their protection.
 - **Use a security key**, such as a YubiKey, for keys that matter most. Malware on your account can still trick or watch you.
 
@@ -89,6 +105,7 @@ More in [what it cannot stop](DEVELOPMENT.md#what-it-cannot-stop).
 Run `pinentry-bio --check` first. If that doesn't help:
 
 - **No approval dialog on Linux or a BSD:** your desktop must run a Polkit agent. Most do; on Sway, Hyprland and similar, start one yourself. On a BSD, start the desktop with `ck-launch-session`.
+- **You use a Mac over SSH:** you type the passphrase in the terminal, because nobody may be at the Mac's screen. In tmux, first run `export PINENTRY_USER_DATA=USE_CURSES=1`.
 - **macOS refuses to open it:** run `xattr -dr com.apple.quarantine .` in the unpacked folder.
 - **macOS asks about the Keychain after an upgrade:** choose Always Allow.
 - **Everything saved is gone after going back to a btrfs snapshot:** run `install.sh` again and save again. Snapshots leave saved passphrases out on purpose.

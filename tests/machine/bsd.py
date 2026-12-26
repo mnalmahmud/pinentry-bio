@@ -67,9 +67,9 @@ if tpm:
 saves_and_returns("n/FOLDER")
 fake_pinentry(pins="typed", confirms="cancel")
 errors = ask("n/OTHER")[2]
-assert ('asked by Some("python' in errors) == (system == "OpenBSD"), errors
+assert ("asked by python" in errors) == (system == "OpenBSD"), errors
 logs = b"".join(log.read_bytes() for log in Path("/var/log").iterdir() if log.is_file())
-assert b"returning the saved passphrase of key n/FOLDER" in logs, "not logged"
+assert b"returning the saved passphrase of key n/FOLDER to " in logs, "not logged"
 print("folder: works", flush=True)
 if shutil.which("gnome-keyring-daemon"):
     def keyring():

@@ -9,7 +9,7 @@ import socket
 import time
 from pathlib import Path
 
-from desktop import (Agent, GnuPG, asked_nothing, calls, check, control, delete_files, files, polkit_calls,
+from desktop import (Agent, GnuPG, asked_nothing, calls, check, control, delete_files, files, git, polkit_calls,
                      requests, returns, save, saved, start_bus, start_polkit, typed, wait_until)
 from isolation import alice, bob, fake, program
 
@@ -39,19 +39,22 @@ try:
     agent = Agent(key="n/KEY", DBUS_SYSTEM_BUS_ADDRESS="unix:path=/nowhere")
     assert agent.getpin() == saved(" p%25 q ")
     noted = system_log.recv(9999)
-    assert noted.endswith(b"]: returning the saved passphrase of key n/KEY") and b" pinentry-bio[" in noted, noted
-    system_log.close()
-    Path("/dev/log").unlink()
+    assert noted.endswith(b"]: returning the saved passphrase of key n/KEY to GnuPG") and b" pinentry-bio[" in noted, noted
     log = agent.bye()
     assert "GETPIN" not in log and "CONFIRM" not in log and "n/KEY" not in log, log
     assert polkit_calls() == ["io.github.mnalmahmud.pinentry-bio.unlock 1 True"]
 
-    # The dialog names the program and the key. Users that the policy does not list get its own text.
-    agent = Agent(options=("allow-external-password-cache", f"owner={os.getpid()}/{alice} host"))
-    assert agent.getpin() == saved(" p%25 q ")
-    agent.bye()
-    me = Path("/proc/self/comm").read_text().strip()
-    assert requests.read_text() == f"{me} wants to use your key key"
+    # The dialog and the log name the program, what started it, and the key. Users that the
+    # policy does not list get its own text.
+    with git() as owner:
+        agent = Agent(options=("allow-external-password-cache", owner))
+        assert agent.getpin() == saved(" p%25 q ")
+        agent.bye()
+    assert requests.read_text() == "git, started by claude, wants to use your key key"
+    noted = system_log.recv(9999)
+    assert noted.endswith(b" key n/KEY to git, started by claude"), noted
+    system_log.close()
+    Path("/dev/log").unlink()
     polkit_calls()
     control.write_text("stranger")
     returns(" p%25 q ")
@@ -233,7 +236,8 @@ try:
         assert len(files()) == 1 and not polkit_calls()
         assert gnupg.sign() == (True, 0, 0)
         said = requests.read_text()
-        assert said == f"{me} wants to use your key test@example.invalid", said
+        me = Path("/proc/self/comm").read_text().strip()
+        assert said.startswith(me) and said.endswith(" wants to use your key test@example.invalid"), said
         assert polkit_calls() == ["io.github.mnalmahmud.pinentry-bio.unlock 1 True"]
         control.write_text("no")
         assert gnupg.sign("right") == (True, 1, 0)
@@ -247,6 +251,15 @@ try:
         assert gnupg.sign("right", "ok")[0] is False and not files()
         assert gnupg.sign("right", "ok") == (True, 1, 1)
         assert gnupg.sign() == (True, 0, 0)
+        # The same key as an SSH key, which GnuPG keeps apart.
+        assert gnupg.sign("wrong\nright", "ok", ssh=True) == (True, 2, 1)
+        polkit_calls()
+        assert gnupg.sign(ssh=True) == (True, 0, 0)
+        said = requests.read_text()
+        assert said.startswith(me) and " wants to use your key " in said, said
+        assert len(polkit_calls()) == 1 and len(files()) == 2
+        control.write_text("no")
+        assert gnupg.sign("right", ssh=True) == (True, 1, 0)
     finally:
         gnupg.stop()
 finally:

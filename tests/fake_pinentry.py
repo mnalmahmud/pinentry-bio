@@ -11,6 +11,7 @@ def send(text):
     sys.stdout.buffer.write(text); sys.stdout.buffer.flush()
 note("args", "\n".join(sys.argv[1:]).encode())
 note("pid", str(os.getpid()).encode())
+note("user_data", os.environ.get("PINENTRY_USER_DATA", "").encode())
 send(b"OK ready\n")
 while line := sys.stdin.buffer.readline():
     note("log", line)

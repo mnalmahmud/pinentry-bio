@@ -17,7 +17,7 @@ struct Answer {
 }
 
 /// Polkit, or the fingerprint reader if Polkit has no dialog program. `limit` is only shown.
-pub async fn ask(request: &Request, limit: Duration) -> Result<bool> {
+pub async fn ask(request: &Request<'_>, limit: Duration) -> Result<bool> {
     ensure!(has_display(), "no display to ask on");
     let answer = authorize(&request.to_string(), true).await?;
     if !answer.needs_dialog {

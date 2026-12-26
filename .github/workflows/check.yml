@@ -27,7 +27,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo python3 tests/isolated/run.py
       - if: runner.os == 'macOS'
-        run: python3 tests/machine/mac.py
+        run: brew install pinentry-mac && python3 tests/machine/mac.py
   audit:
     runs-on: ubuntu-26.04
     steps:

@@ -25,12 +25,12 @@ impl Drop for Closer {
 }
 
 /// `Ok(false)` means denied or cancelled.
-pub async fn ask(request: &Request, _: Duration) -> Result<bool> {
+pub async fn ask(request: &Request<'_>, _: Duration) -> Result<bool> {
     let (sender, first) = channel();
     let (done, answer) = oneshot::channel();
     let _closer = Closer(sender.clone());
     // macOS puts "pinentry-bio is trying to" before it.
-    let reason = format!("{} for {}", request.purpose, request.program);
+    let reason = format!("{} for {}", request.purpose, request.asker);
     // One thread owns the dialog, because Apple does not say that it may move.
     thread::spawn(move || {
         // SAFETY: nothing is required of us here.
@@ -77,6 +77,9 @@ fn is_refusal(error: &NSError) -> bool {
 #[allow(clippy::unused_async, reason = "as on other systems")]
 pub async fn check(report: &mut Report) {
     report.add("macOS cannot ask you", describe());
+    if std::env::var_os("SSH_CONNECTION").is_some() {
+        report.note("You are connected over SSH, so you type passphrases as usual");
+    }
 }
 
 fn describe() -> Result<&'static str> {

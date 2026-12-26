@@ -64,10 +64,10 @@ run("udevadm", "trigger", "--action=add", "--settle", "/dev/tpmrm0")
 assert "✓ The TPM chip works" in check()
 quiet("--check")
 saves_and_returns("n/TPM")
-assert "returning the saved passphrase of key n/TPM" in run("journalctl", "-b", "-t", "pinentry-bio"), "not logged"
+assert "returning the saved passphrase of key n/TPM to python" in run("journalctl", "-b", "-t", "pinentry-bio"), "not logged"
 fake_pinentry(pins="typed", confirms="cancel")
 errors = ask("n/OTHER")[2]
-assert 'asked by Some("python' in errors, errors
+assert "asked by python" in errors, errors
 quiet("TPM")
 
 device.unlink()

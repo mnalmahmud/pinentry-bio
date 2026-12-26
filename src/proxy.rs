@@ -45,15 +45,15 @@ pub async fn serve(config: &Config, args: &[OsString], privilege: Privilege) -> 
     let mut terminate = signal(SignalKind::terminate())?;
     let mut hangup = signal(SignalKind::hangup())?;
 
-    let mut native = match start(config, args) {
+    // OpenBSD starts no more programs once the folder is open.
+    let programs = Programs::running();
+    let mut native = match start(config, args, programs.over_ssh()) {
         Ok(native) => native,
         Err(error) => {
             output.write_all(NO_PINENTRY).await?;
             return Err(error);
         }
     };
-    // OpenBSD starts no more programs once the folder is open.
-    let programs = Programs::running();
     // After starting pinentry, which must not see the folder or our group.
     let store = open_store(config, privilege);
     match sandbox::start(store.as_ref().map(Store::folder)) {
@@ -90,12 +90,12 @@ fn open_store(config: &Config, privilege: Privilege) -> Option<Store> {
         .ok()
 }
 
-fn start(config: &Config, args: &[OsString]) -> Result<Native> {
+fn start(config: &Config, args: &[OsString], over_ssh: bool) -> Result<Native> {
     ensure!(
         std::env::var_os(GUARD).is_none(),
         "`pinentry` in the configuration leads back to pinentry-bio"
     );
-    Native::spawn(&config.pinentry, args)
+    Native::spawn(&config.pinentry, args, over_ssh)
 }
 
 async fn greeting(native: &mut Native) -> Result<Secret> {
@@ -110,7 +110,7 @@ async fn greeting(native: &mut Native) -> Result<Secret> {
 
 /// Whether normal pinentry works, for `--check`.
 pub async fn try_pinentry(config: &Config) -> Result<()> {
-    let mut native = start(config, &[])?;
+    let mut native = start(config, &[], false)?;
     let result = greeting(&mut native).await;
     native.stop().await;
     result.map(|_| ())
@@ -128,7 +128,7 @@ pub struct Native {
 }
 
 impl Native {
-    pub fn spawn(program: &str, args: &[OsString]) -> Result<Self> {
+    pub fn spawn(program: &str, args: &[OsString], over_ssh: bool) -> Result<Self> {
         let mut command = Command::new(program);
         // Mac apps start gpg-agent with a PATH that lacks these.
         #[cfg(target_os = "macos")]
@@ -138,6 +138,10 @@ impl Native {
             path.push("/usr/local/MacGPG2/libexec/pinentry-mac.app/Contents/MacOS");
             path
         });
+        if over_ssh {
+            // Lets pinentry-mac ask in the terminal, not in a window on the Mac's own screen.
+            command.env("PINENTRY_USER_DATA", "USE_CURSES=1");
+        }
         let mut child = command
             .args(args)
             .env(GUARD, "1")

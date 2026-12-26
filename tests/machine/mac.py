@@ -2,7 +2,7 @@
 """Installs and uses pinentry-bio on a Mac, with the real login Keychain. It changes the
 system it runs on: run it in a throwaway Mac after cargo build, as a normal user who can use
 sudo without a password. Approving needs a person, so try that by hand: see DEVELOPMENT.md."""
-import hashlib, os, subprocess, tempfile
+import atexit, hashlib, os, subprocess, tempfile, time
 from pathlib import Path
 
 tests = Path(__file__).resolve().parents[1]
@@ -79,9 +79,38 @@ assert "SETOK Save\n" in log and "CONFIRM" in log and in_keychain("n/MAC"), (res
 # Now it wants approval. Nobody gives it here, so normal pinentry opens and nothing changes.
 result, log = ask(installed, "n/MAC", "typed")
 assert "PASSWORD_FROM_CACHE" not in result.stdout and "GETPIN" in log and "CONFIRM" not in log, (result, log)
-assert f'asked by Some("{Path(run("ps", "-o", "comm=", "-p", str(os.getpid())).strip()).name}' in result.stderr, result.stderr
+assert f'asked by {Path(run("ps", "-o", "comm=", "-p", str(os.getpid())).strip()).name}' in result.stderr and not (work / "user_data").read_text(), result.stderr
 print("not approved:", result.stderr.strip() or "closed after the time limit")
 assert in_keychain("n/MAC")
+
+# Over SSH nobody sees this Mac's screen, so the passphrase is typed in the terminal.
+for name in ("host", "user"):
+    run("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", work / name)
+(work / "sshd").write_text(f"Port 2222\nListenAddress 127.0.0.1\nHostKey {work}/host\nAuthorizedKeysFile {work}/user.pub\nStrictModes no\nPidFile {work}/sshd.pid\n")
+server = subprocess.Popen(["sudo", "/usr/sbin/sshd", "-D", "-e", "-f", work / "sshd"])
+atexit.register(lambda: run("sudo", "sh", "-c", f"kill $(cat {work}/sshd.pid)", ok=False))
+
+
+def ask_over_ssh(settings):
+    (work / "commands").write_text("OPTION allow-external-password-cache\nSETKEYINFO n/MAC\nSETDESC Typed-in-the-terminal\n"
+                                   "OPTION ttytype=xterm\nSETTIMEOUT 3\nGETPIN\nBYE\n")
+    (work / "script").write_text(f"export FAKE_DIR={work} TERM=xterm GPG_TTY=$(tty)\n(echo OPTION ttyname=$GPG_TTY; cat {work}/commands) | "
+                                 f"{installed} --config {settings}\n")
+    return run("ssh", "-tt", "-q", "-p", "2222", "-i", work / "user", "-o", "StrictHostKeyChecking=no",
+               "-o", "UserKnownHostsFile=/dev/null", "127.0.0.1", "sh", work / "script", ok=False, timeout=60, stdin=subprocess.DEVNULL)
+
+
+time.sleep(2)
+(work / "pins").write_text("typed")
+output = ask_over_ssh(config)
+assert "not asking for approval over SSH" in output and "D typed" in output, output
+assert (work / "user_data").read_text() == "USE_CURSES=1"
+real = work / "real.toml"
+real.write_text('pinentry = "pinentry-mac"\n')
+output = ask_over_ssh(real)
+assert output.count("Typed-in-the-terminal") == 1, output
+print("SSH: asks in the terminal")
+
 # Upgrading keeps it.
 run("sudo", installer, built)
 assert "works, with 1 saved passphrase\n" in run(installed, "--check", "--config", config, ok=False, env=env)

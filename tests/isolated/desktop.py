@@ -2,6 +2,7 @@
 
 Needs dbus-daemon and the Python packages dbus and gi.
 """
+import contextlib
 import os
 import subprocess
 import sys
@@ -92,6 +93,31 @@ class Agent(Session):
         self.process.stdout.close()
         assert self.process.wait(10) == 0
         return self.log()
+
+
+STARTED = '''
+import os, time
+for name in ("claude", "sh", "git"):
+    open("/proc/self/comm", "w").write(name)
+    if name != "git" and os.fork():
+        os.wait()
+        os._exit(0)
+print(os.getpid(), flush=True)
+time.sleep(60)
+'''
+
+
+@contextlib.contextmanager
+def git(uid=alice):
+    """A process named git that a shell in claude started, as the agent's option for it."""
+    claude = subprocess.Popen([sys.executable, "-c", STARTED], user=uid, group=uid, extra_groups=[],
+                              stdout=subprocess.PIPE, text=True)
+    pid = int(claude.stdout.readline())
+    try:
+        yield f"owner={pid}/{uid} host"
+    finally:
+        os.kill(pid, 9)
+        claude.wait()
 
 
 def typed(pin):
@@ -186,7 +212,7 @@ class GnuPG:
         home = self.root / "gnupg"
         self.env = {"GNUPGHOME": str(home), "FAKE_DIR": str(self.root), "DISPLAY": ":7", **env}
         assert self.user("mkdir", "-m", "700", home).returncode == 0
-        self.write("gnupg/gpg-agent.conf", f"pinentry-program {program}\n")
+        self.write("gnupg/gpg-agent.conf", f"pinentry-program {program}\nenable-ssh-support\n")
         self.write("message", "test\n")
         made = self.gpg("--pinentry-mode", "loopback", "--passphrase", "right", "--quick-generate-key",
                         "test@example.invalid", "ed25519", "sign", "1d")
@@ -206,16 +232,35 @@ class GnuPG:
     def stop(self):
         self.user("gpgconf", "--kill", "gpg-agent")
 
-    def sign(self, pins="", confirms=""):
+    def sign_with_gpg(self):
+        ok = self.gpg("--output", self.root / "sig", "--detach-sign", self.root / "message").returncode == 0
+        assert not ok or self.gpg("--verify", self.root / "sig", self.root / "message").returncode == 0
+        return ok
+
+    def sign_with_ssh(self):
+        """As logging in or git's SSH signing does, with the same key and gpg-agent as SSH's agent."""
+        keys = self.gpg("--with-colons", "--with-keygrip", "--list-secret-keys").stdout
+        [grip] = [line.split(":")[9] for line in keys.splitlines() if line.startswith("grp:")]
+        self.write("gnupg/sshcontrol", grip + "\n")
+        self.user("gpgconf", "--launch", "gpg-agent")
+        self.env["SSH_AUTH_SOCK"] = self.user("gpgconf", "--list-dirs", "agent-ssh-socket").stdout.strip()
+        self.write("key.pub", self.user("ssh-add", "-L").stdout)
+        signature = self.root / "message.sig"
+        signature.unlink(missing_ok=True)
+        ok = self.user("ssh-keygen", "-Y", "sign", "-f", self.root / "key.pub", "-n", "test", self.root / "message").returncode == 0
+        verify = 'ssh-keygen -Y check-novalidate -n test -s "$1.sig" < "$1"'
+        assert not ok or self.user("sh", "-c", verify, "sh", self.root / "message").returncode == 0
+        return ok
+
+    def sign(self, pins="", confirms="", ssh=False):
         """Whether it worked, and how often a passphrase and a decision were asked for."""
         self.stop()  # empties its cache
         self.write("pins", pins)
         self.write("confirms", confirms)
         self.write("log", "")
-        ok = self.gpg("--output", self.root / "sig", "--detach-sign", self.root / "message").returncode == 0
-        assert not ok or self.gpg("--verify", self.root / "sig", self.root / "message").returncode == 0
+        ok = (self.sign_with_ssh if ssh else self.sign_with_gpg)()
         log = (self.root / "log").read_text()
-        assert "SETKEYINFO n/" not in log and "allow-external-password-cache" not in log, log
+        assert "SETKEYINFO n/" not in log and "SETKEYINFO s/" not in log and "allow-external-password-cache" not in log, log
         return ok, log.count("GETPIN"), log.count("CONFIRM")
 
 

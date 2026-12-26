@@ -4,12 +4,11 @@
 Usage: tests/isolated/polkit.py [path to pinentry-bio]
 The dialog program is ours. It writes down what it should show, and cancels.
 """
-import os
 import subprocess
 import sys
 from pathlib import Path
 
-from desktop import Agent, asked_nothing, control, save, start_bus, typed, wait_until
+from desktop import Agent, asked_nothing, control, git, save, start_bus, typed, wait_until
 from isolation import alice, bob, policies
 
 DIALOG = '''
@@ -36,7 +35,8 @@ GLib.MainLoop().run()
 
 def shown(uid=alice):
     """What the dialog says when a saved passphrase is needed."""
-    agent = Agent(uid, pins=["typed"], options=("allow-external-password-cache", f"owner={os.getpid()}/{uid} host"))
+    with git(uid) as owner:
+        agent = Agent(uid, pins=["typed"], options=("allow-external-password-cache", owner))
     agent.ask("SETDESC Unlock:%0A%22$(user) <a@b.c>%22%0A255-bit key, ID 12AB,%0Acreated today")
     dialog = subprocess.Popen([sys.executable, "-c", DIALOG, str(agent.process.pid)], user=uid, group=uid,
                               extra_groups=[], stdout=subprocess.PIPE, text=True)
@@ -67,8 +67,7 @@ bus = start_bus("/run/dbus/system_bus_socket")
 polkit = start()
 try:
     save("right")
-    me = Path("/proc/self/comm").read_text().strip()
-    assert shown() == f"{me} wants to use your key $(user) (a@b.c)"
+    assert shown() == "git, started by claude, wants to use your key $(user) (a@b.c)"
     # Someone who came after the installation gets the policy's own text.
     policy.write_text(policy.read_text().replace(f" unix-user:{alice}", ""))
     polkit.kill()

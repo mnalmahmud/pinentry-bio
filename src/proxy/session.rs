@@ -7,7 +7,7 @@ use super::{
 use crate::{
     auth::{
         self,
-        request::{Programs, Request, key_name},
+        request::{Asker, Programs, Request, key_name},
     },
     secret::Secret,
     store::{self, Loaded, Store},
@@ -41,8 +41,7 @@ struct Prompt {
     is_retry: bool,
     is_new_passphrase: bool,
     timeout: u64,
-    /// The program that asks, if known.
-    program: Option<String>,
+    asker: Asker,
 }
 
 impl Prompt {
@@ -174,8 +173,8 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
             self.reply.write_all(b"OK\n").await?;
             return Ok(true);
         } else if let Some(owner) = assuan::option_value(line, b"owner") {
-            self.prompt.program = self.programs.name(owner);
-            tracing::debug!("asked by {:?}", self.prompt.program);
+            self.prompt.asker = self.programs.asker(owner);
+            tracing::debug!("asked by {}", self.prompt.asker);
         } else if assuan::is(line, "CLEARPASSPHRASE") {
             self.clear(assuan::parts(line).1).await;
             self.reply.write_all(b"OK\n").await?;
@@ -214,23 +213,24 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
         if self.prompt.is_retry || self.progress.tried_saved {
             return Ok(false);
         }
+        if self.programs.over_ssh() {
+            tracing::info!("not asking for approval over SSH");
+            return Ok(false);
+        }
         self.progress.tried_saved = true;
 
         let limit = match self.prompt.timeout {
             0 => APPROVAL_LIMIT,
             seconds => seconds.min(APPROVAL_LIMIT),
         };
-        let request = Request::new(
-            self.prompt.program.as_deref(),
-            self.prompt.key_name().as_deref(),
-        );
+        let request = Request::new(&self.prompt.asker, self.prompt.key_name().as_deref());
         let approve_and_load = async {
             if !auth::approve(&request, Duration::from_secs(limit)).await? {
                 return Ok(None);
             }
             let loaded = store.load(key).await?;
             if matches!(loaded, Loaded::Passphrase(_)) {
-                auth::record(key)?;
+                auth::record(key, &self.prompt.asker)?;
             }
             Ok(Some(loaded))
         };
@@ -298,7 +298,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
                 self.prompt = Prompt {
                     caching_allowed: self.prompt.caching_allowed,
                     timeout: self.prompt.timeout,
-                    program: self.prompt.program.take(),
+                    asker: std::mem::take(&mut self.prompt.asker),
                     ..Prompt::default()
                 };
                 self.progress = Progress::default();
