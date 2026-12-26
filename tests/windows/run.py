@@ -89,23 +89,17 @@ run("gpgconf", "--kill", "gpg-agent")
 if len(sys.argv) > 1:
     inside = ["wsl", "-d", sys.argv[1], "--", "sh", "-ec"]
     line = "pinentry-program /mnt/c/Program Files/pinentry-bio/pinentry-bio.exe"
-    # Each command is a terminal of its own, so the agent outlives the one that started it.
     run(*inside, f"mkdir -m 700 -p ~/.gnupg; echo '{line}' >~/.gnupg/gpg-agent.conf; echo test >~/message")
-    def look(command):  # DEBUG
-        got = subprocess.run([*inside, command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
-        print("$", command, "->", got.returncode, got.stdout.decode("utf-8", "replace").replace("\0", ""), flush=True)
-    exe = "'/mnt/c/Program Files/pinentry-bio/pinentry-bio.exe'"
-    look("uname -a; cat /etc/wsl.conf; env | grep -i 'wsl\\|fake\\|hello'; ls -l /run/WSL; id; cat ~/.gnupg/gpg-agent.conf; ls -l " + exe)
-    look(f"printf 'BYE\\n' | {exe}; echo $?")
-    look(f"cd /; printf 'BYE\\n' | env -i WSLENV=$WSLENV FAKE_DIR=\"$FAKE_DIR\" HELLO_DIR=\"$HELLO_DIR\" {exe}; echo $?")
-    look("gpgconf --kill gpg-agent; printf 'debug-pinentry\\ndebug ipc\\nlog-file /tmp/agent.log\\nverbose\\n' >>~/.gnupg/gpg-agent.conf; cp ~/.gnupg/gpg-agent.conf /root/x || true; gpg-connect-agent 'GET_PASSPHRASE --data x x x x' /bye; tail -40 /tmp/agent.log")
+    # Here systemd starts the agent, without our environment.
+    run(*inside, "systemctl --user import-environment WSLENV FAKE_DIR HELLO_DIR")
     flow("WSL", lambda command: run(*inside, "cd; " + command))
-    # An agent whose terminal is closed must still reach Windows.
+    # Without systemd, the agent outlives the terminal it came from, and must still reach Windows.
+    run(*inside, "systemctl --user mask --now gpg-agent.socket gpg-agent.service; gpgconf --kill gpg-agent; "
+                 "gpgconf --launch gpg-agent")
     (work / "hello").write_text("")
-    run(*inside, "gpgconf --kill gpg-agent; gpgconf --launch gpg-agent")
-    run(*inside, "cd; gpg --batch --yes -o signed --sign message")
+    print(run(*inside, "ps -eo ppid,args | grep '[g]pg-agent'; cd; gpg --batch --yes -o signed --sign message"))
     assert "wants to use your key" in take("hello.log")
-    print("WSL, from another terminal: works", flush=True)
+    print("WSL, after closing the terminal: works", flush=True)
 
 installer("-Uninstall")
 assert not folder.exists() and entries.exists()
