@@ -20,7 +20,8 @@ profile pinentry-bio /usr/local/bin/pinentry-bio {
   # Saved entries, and the TPM that seals their keys.
   /var/lib/pinentry-bio/ r,
   owner /var/lib/pinentry-bio/** rw,
-  /dev/tpmrm0 rw,
+  /dev/pinentry-bio-tpm rw,
+  /dev/tpmrm0 r, # only to see that it exists
 
   # Who the user is.
   /etc/nsswitch.conf r,

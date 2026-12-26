@@ -4,7 +4,7 @@ set -eu
 umask 022
 PATH=/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/sbin:/usr/local/bin
 
-group=_pinentrybio
+group=pinentry-bio
 prefix=${PREFIX:-/usr/local}
 target=$prefix/bin/pinentry-bio
 config=/etc/pinentry-bio/config.toml
@@ -49,6 +49,7 @@ policy=io.github.mnalmahmud.pinentry-bio.policy
 policies=$policies/polkit-1/actions
 
 rule=/etc/udev/rules.d/70-pinentry-bio.rules
+device=/dev/pinentry-bio-tpm
 mark='# pinentry-bio' # on each line we add to devfs.conf
 
 group_line() {
@@ -75,20 +76,24 @@ remove_group() {
 }
 
 # Lets our group use the TPM, now and after each start, and changes nobody else's access.
+# On Linux it gets a device file of its own, because the TPM's usual one has another group.
 allow_tpm() {
     if [ "$system" = Linux ]; then
-        if acl=$(command -v setfacl); then
-            if [ -d /etc/udev ] || [ -d /usr/lib/udev ] || [ -d /lib/udev ]; then
-                mkdir -p /etc/udev/rules.d
-                echo "KERNEL==\"tpmrm0\", ACTION!=\"remove\", RUN+=\"$acl -m g:$group:rw /dev/%k\"" >"$rule"
-                udevadm control --reload >/dev/null 2>&1 || true
-            elif [ -e /dev/tpmrm0 ]; then
-                say "Warning: without udev, the TPM can only be used until the next restart"
-            fi
-            [ ! -e /dev/tpmrm0 ] || "$acl" -m "g:$group:rw" /dev/tpmrm0 ||
-                say "Warning: cannot give our group access to the TPM"
+        if [ -d /etc/udev ] || [ -d /usr/lib/udev ] || [ -d /lib/udev ]; then
+            mkdir -p /etc/udev/rules.d
+            cat >"$rule" <<EOF
+KERNEL=="tpmrm0", ACTION=="add", RUN+="/bin/sh -c 'mknod -m 660 $device c %M %m && chgrp $group $device'"
+KERNEL=="tpmrm0", ACTION=="remove", RUN+="/bin/rm -f $device"
+EOF
+            udevadm control --reload >/dev/null 2>&1 || true
         elif [ -e /dev/tpmrm0 ]; then
-            say "Warning: the TPM is not used; install the acl package (setfacl), then run this again"
+            say "Warning: without udev, the TPM can only be used until the next restart"
+        fi
+        if [ -e /dev/tpmrm0 ]; then
+            # stat only knows hexadecimal, and Ubuntu's mknod only decimal.
+            major=$((0x$(stat -c %t /dev/tpmrm0))) minor=$((0x$(stat -c %T /dev/tpmrm0)))
+            { [ -e "$device" ] || mknod -m 660 "$device" c "$major" "$minor"; } &&
+                chgrp "$group" "$device" || say "Warning: cannot give our group access to the TPM"
         fi
     elif [ "$system" = FreeBSD ] && ! grep -q "$mark\$" /etc/devfs.conf 2>/dev/null; then
         # A device has one group here, so do not take it from another program.
@@ -103,10 +108,8 @@ allow_tpm() {
 
 forbid_tpm() {
     if [ "$system" = Linux ]; then
-        rm -f "$rule"
+        rm -f "$rule" "$device"
         udevadm control --reload >/dev/null 2>&1 || true
-        [ ! -e /dev/tpmrm0 ] || [ -z "$(group_line)" ] ||
-            setfacl -x "g:$group" /dev/tpmrm0 2>/dev/null || true
     elif [ "$system" = FreeBSD ] && grep -q "$mark\$" /etc/devfs.conf 2>/dev/null; then
         rest=$(grep -v "$mark\$" /etc/devfs.conf || true)
         printf '%s\n' "$rest" >/etc/devfs.conf
@@ -129,6 +132,7 @@ add_policy() {
         say "Adding the SELinux module; this can take a minute"
         if semodule -i "$module/pinentry-bio.cil"; then
             restorecon -F "$target" || say "Warning: cannot set the SELinux label of $target"
+            [ ! -e "$device" ] || restorecon -F "$device" || say "Warning: cannot set the SELinux label of $device"
             # Once labelled, not even root can look inside, and new files get the label.
             case $(stat -c %C "$state") in
                 *:pinentry_bio_state_t:*) ;;

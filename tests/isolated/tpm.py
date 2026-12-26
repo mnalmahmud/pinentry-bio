@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests TPM storage against emulated TPMs that look like /dev/tpmrm0.
+"""Tests TPM storage against emulated TPMs that look like our group's device file.
 
 Usage: tests/isolated/tpm.py [path to pinentry-bio]
 Needs swtpm and swtpm_setup.
@@ -18,7 +18,7 @@ from desktop import (Agent, GnuPG, asked_nothing, check, control, delete_files, 
                      start_polkit, typed)
 from isolation import alice, bob, program, run
 
-device = Path("/dev/tpmrm0")
+device = Path("/dev/pinentry-bio-tpm")
 START_SESSION, CREATE_PRIMARY, LOAD, UNSEAL = 0x176, 0x131, 0x157, 0x15E
 LOCKOUT, OWNER = 0x4000000A, 0x40000001
 
@@ -123,6 +123,10 @@ def chip(*args, **options):
 
 try:
     assert "TPM" not in check()
+    system_device = Path("/dev/tpmrm0")
+    system_device.touch()
+    assert "problem  TPM: no permission" in check()
+    system_device.unlink()
 
     # No standard key: a temporary one is used. Nothing stays behind in the chip.
     tpm = chip()

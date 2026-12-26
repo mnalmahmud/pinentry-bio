@@ -12,10 +12,10 @@ Works on Linux, FreeBSD, OpenBSD and macOS. **Not released yet:** nobody has tri
 
 | System | Command |
 | --- | --- |
-| Debian, Ubuntu | `sudo apt install libtss2-dev acl` |
-| Fedora | `sudo dnf install tpm2-tss acl` |
-| Arch | `sudo pacman -S tpm2-tss acl` |
-| Gentoo | `sudo emerge app-crypt/tpm2-tss sys-apps/acl` |
+| Debian, Ubuntu | `sudo apt install libtss2-dev` |
+| Fedora | `sudo dnf install tpm2-tss` |
+| Arch | `sudo pacman -S tpm2-tss` |
+| Gentoo | `sudo emerge app-crypt/tpm2-tss` |
 | FreeBSD | `sudo pkg install tpm2-tss polkit dbus` |
 | OpenBSD | `doas pkg_add polkit dbus` |
 | macOS | `brew install pinentry-mac` |
@@ -71,7 +71,7 @@ What you should do:
 
 - **Encrypt your disk.** Without a TPM or a desktop keyring, someone who steals the disk could otherwise read what you saved.
 - **Cancel any approval you didn't expect.** A malicious program running as you can ask for one, and the dialog cannot say which key it is for.
-- **Never add anyone to the `_pinentrybio` group.** It would remove their protection.
+- **Never add anyone to the `pinentry-bio` group.** It would remove their protection.
 - **Use a security key**, such as a YubiKey, for keys that matter most. No software can fully protect a passphrase from malware that already runs as you.
 
 [DEVELOPMENT.md](DEVELOPMENT.md#what-it-cannot-stop) has the full list of what it cannot stop.

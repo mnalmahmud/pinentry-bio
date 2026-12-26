@@ -2,7 +2,7 @@
 """Runs all tests of this folder at once.
 
 Usage: tests/isolated/run.py [path to pinentry-bio]
-Needs Linux, dbus-daemon, gnupg, swtpm, swtpm_setup, acl, and Python with dbus and gi. Does not
+Needs Linux, dbus-daemon, gnupg, swtpm, swtpm_setup, and Python with dbus and gi. Does not
 change the system: see isolation.py.
 """
 import subprocess

@@ -53,6 +53,7 @@ done
 type_of() { matchpathcon -n "$1" | cut -d: -f3; }
 expect "label" pinentry_bio_exec_t "$(type_of /usr/local/bin/pinentry-bio)"
 expect "label" pinentry_exec_t "$(type_of /usr/bin/pinentry)"
+expect "label" tpm_device_t "$(type_of /dev/pinentry-bio-tpm)"
 expect "label" pinentry_bio_state_t "$(type_of /var/lib/pinentry-bio)"
 expect "label" pinentry_bio_state_t "$(type_of /var/lib/pinentry-bio/1000/entry)"
 semodule -n -r pinentry-bio

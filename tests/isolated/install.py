@@ -24,26 +24,15 @@ def check(uid, expected, ok, **options):
     return result.stdout
 
 
-# Install, then upgrade. A plain file stands in for the TPM, whose other users keep their access.
-tpm = Path("/dev/tpmrm0")
-rule = Path("/etc/udev/rules.d/70-pinentry-bio.rules")
-access = lambda: run("getfacl", "-cpE", tpm).stdout.split()
-tpm.touch()
-os.chown(tpm, 0, alice)
-tpm.chmod(0o660)
+# Install, then upgrade.
 output = install(binary, SUDO_USER="alice")
 assert "is protected" in output, output
 assert "SELinux module" not in output and not Path("/etc/apparmor.d/pinentry-bio").exists(), "changed the real system"
-group = grp.getgrnam("_pinentrybio").gr_gid
+group = grp.getgrnam("pinentry-bio").gr_gid
 assert mode(program) == (0o2755, 0, group)
 assert mode(state) == (0o1770, 0, group)
 policy = policies / "io.github.mnalmahmud.pinentry-bio.policy"
 assert mode(policy)[0] == 0o644
-assert access() == ["user::rw-", "group::rw-", "group:_pinentrybio:rw-", "mask::rw-", "other::---"], access()
-assert os.stat(tpm).st_gid == alice and "/setfacl -m g:_pinentrybio:rw /dev/%k" in rule.read_text()
-checked = run("udevadm", "verify", rule)
-assert checked.returncode == 0 or "Unknown command" in checked.stdout, checked.stdout
-tpm.unlink()
 config = Path("/etc/pinentry-bio/config.toml")
 config.write_text(f'pinentry = "{fake}"\nlog_level = "warn"\n')
 
@@ -144,7 +133,7 @@ state.unlink()
 Path("/var/lib/elsewhere").rename(state)
 
 groups = Path("/etc/group").read_text()
-Path("/etc/group").write_text(groups.replace(f"_pinentrybio:x:{group}:", f"_pinentrybio:x:{group}:alice"))
+Path("/etc/group").write_text(groups.replace(f"pinentry-bio:x:{group}:", f"pinentry-bio:x:{group}:alice"))
 refused(alice, "is a member of our group")
 assert "Warning: alice" in install(binary)
 Path("/etc/group").write_text(groups)
@@ -157,38 +146,55 @@ assert "invalid configuration at line 1" in install(binary, SUDO_USER="alice")
 # Uninstall keeps entries; purge does not.
 old.unlink()
 os.link(program, old)
-tpm.touch()
-run("setfacl", "-m", "g:_pinentrybio:rw", tpm)
 install("--uninstall")
-assert not rule.exists() and "group:_pinentrybio:rw-" not in access()
 assert not Path(program).exists() and not policy.exists() and entry.exists() and config.exists()
 assert mode(old)[0] == 0o755
 install(binary)
 assert entry.exists()
 install("--purge")
 assert not any(path.exists() for path in (Path(program), state, config.parent))
-assert "_pinentrybio" not in Path("/etc/group").read_text()
+assert "pinentry-bio" not in Path("/etc/group").read_text()
 state.mkdir()  # as after going back to a btrfs snapshot
 install(binary)
 assert mode(state)[0] == 0o1770
 install("--purge")
 
-
-# FreeBSD's part, with its name and tools simulated.
+# The TPM gets a second device file for our group. Plain files stand in for both, because only
+# real root may make device files; confined.py makes one.
 tools = Path("/usr/local/bin")
 tools.mkdir(exist_ok=True)
-for name, text in (("pw", 'groupadd --system "$2"'), ("service", 'echo "$@" >>/tmp/services')):
+for name, text in (("pw", 'groupadd --system "$2"'), ("service", 'echo "$@" >>/tmp/services'),
+                   ("mknod", 'echo "$@" >>/tmp/devices; touch "$3"; chmod "$2" "$3"')):
     (tools / name).write_text(f"#!/bin/sh\n{text}\n")
     (tools / name).chmod(0o755)
 script = Path("/usr/local/share/install.sh")
-script.write_text((repo / "install.sh").read_text().replace("$(uname -s)", "FreeBSD")
-                  .replace("PATH=", f"PATH={tools}:", 1)  # before the real ones
-                  .replace('$(cd "$(dirname "$0")" && pwd)', str(repo)))
+text = ((repo / "install.sh").read_text().replace("PATH=", f"PATH={tools}:", 1)  # before the real ones
+        .replace('$(cd "$(dirname "$0")" && pwd)', str(repo)))
+script.write_text(text)
+tpm, device = Path("/dev/tpmrm0"), Path("/dev/pinentry-bio-tpm")
+rule = Path("/etc/udev/rules.d/70-pinentry-bio.rules")
+tpm.touch()
+os.chown(tpm, 0, alice)
+tpm.chmod(0o640)
+for _ in range(2):
+    result = run("sh", script, binary)
+    assert result.returncode == 0 and "Warning" not in result.stdout, result.stdout
+    assert mode(device) == (0o660, 0, grp.getgrnam("pinentry-bio").gr_gid) and mode(tpm) == (0o640, 0, alice)
+assert Path("/tmp/devices").read_text() == f"-m 660 {device} c 0 0\n"
+assert f"mknod -m 660 {device} c %M %m && chgrp pinentry-bio {device}" in rule.read_text()
+checked = run("udevadm", "verify", rule)
+assert checked.returncode == 0 or "Unknown command" in checked.stdout, checked.stdout
+assert run("sh", script, "--purge").returncode == 0
+assert not rule.exists() and not device.exists() and mode(tpm) == (0o640, 0, alice)
+tpm.unlink()
+
+# FreeBSD's part, with its name and tools simulated.
+script.write_text(text.replace("$(uname -s)", "FreeBSD"))
 os.makedirs("/var/db", exist_ok=True)
 subprocess.run(["mount", "-t", "tmpfs", "tmpfs", "/var/db"], check=True)
 devfs = Path("/etc/devfs.conf")
 devfs.write_text("link cd0 cdrom\n")
-ours = "own tpm0 root:_pinentrybio # pinentry-bio\nperm tpm0 0660 # pinentry-bio\n"
+ours = "own tpm0 root:pinentry-bio # pinentry-bio\nperm tpm0 0660 # pinentry-bio\n"
 for _ in range(2):
     result = run("sh", script, binary)
     assert result.returncode == 0 and devfs.read_text() == "link cd0 cdrom\n" + ours, result.stdout

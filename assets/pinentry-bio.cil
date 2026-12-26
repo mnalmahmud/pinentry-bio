@@ -101,6 +101,8 @@
   (file (create getattr setattr open read write rename unlink ioctl lock)))
 (allow pinentry_bio_domain device_t (dir (getattr search)))
 (allow pinentry_bio_domain tpm_device_t (chr_file (getattr open read write ioctl)))
+; Our group's own device file for the TPM, which udev makes at each start.
+(typetransition udev_t device_t chr_file "pinentry-bio-tpm" tpm_device_t)
 
 ; Settings in the user's home. SELinux cannot tell gpg-agent.conf, which --check reads,
 ; from other files of GnuPG; Landlock closes them again before anything else happens.
@@ -162,4 +164,5 @@
 (deny pinentry_bio_other_domain pinentry_bio_domain (process (ptrace dyntransition)))
 
 (filecon "/usr/local/bin/pinentry-bio" file (system_u object_r pinentry_bio_exec_t ((s0) (s0))))
+(filecon "/dev/pinentry-bio-tpm" char (system_u object_r tpm_device_t ((s0) (s0))))
 (filecon "/var/lib/pinentry-bio(/.*)?" any (system_u object_r pinentry_bio_state_t ((s0) (s0))))

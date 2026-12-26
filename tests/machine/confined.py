@@ -58,13 +58,16 @@ def check():
     return output
 
 
+device = Path("/dev/pinentry-bio-tpm")
+device.unlink()  # as at each start, when udev makes it
+run("udevadm", "trigger", "--action=add", "--settle", "/dev/tpmrm0")
 assert "ok       TPM" in check()
 quiet("--check")
 saves_and_returns("n/TPM")
 assert "returning the saved passphrase of key n/TPM" in run("journalctl", "-b", "-t", "pinentry-bio"), "not logged"
 quiet("TPM")
 
-run("setfacl", "-x", "g:_pinentrybio", "/dev/tpmrm0")
+device.unlink()
 def keyring():
     assert "ok       keyring" in check()
     saves_and_returns("n/KEYRING")

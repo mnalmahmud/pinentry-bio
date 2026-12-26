@@ -1,12 +1,13 @@
 //! Seals entry keys so that only this computer's TPM can recover them.
 cfg_select! {
     any(target_os = "linux", target_os = "freebsd") => {
-        use chip::{Chip, DEVICE};
+        use chip::{Chip, DEVICE, SYSTEM_DEVICE};
     }
     _ => {
         /// OpenBSD has no TPM support that we can use, so there is never one.
         pub enum Chip {}
         const DEVICE: &str = "";
+        const SYSTEM_DEVICE: &str = "";
         impl Chip {
             fn open(_: &str) -> Result<Self> {
                 Err(anyhow!("not supported"))
@@ -32,6 +33,7 @@ use anyhow::{Context as _, Result, anyhow, ensure};
 use std::{
     fs::OpenOptions,
     io::ErrorKind,
+    path::Path,
     sync::{Arc, Mutex},
     thread,
     time::Duration,
@@ -51,9 +53,10 @@ impl Tpm {
     /// Call with our group active. The chip stays open afterwards.
     pub fn open() -> Self {
         if let Err(error) = OpenOptions::new().read(true).write(true).open(DEVICE) {
-            return if error.kind() == ErrorKind::NotFound {
+            let missing = error.kind() == ErrorKind::NotFound;
+            return if missing && !Path::new(SYSTEM_DEVICE).exists() {
                 Self::Absent
-            } else if error.kind() == ErrorKind::PermissionDenied {
+            } else if missing || error.kind() == ErrorKind::PermissionDenied {
                 Self::Denied
             } else {
                 Self::Failed(format!("cannot open {DEVICE}: {error}"))
@@ -83,7 +86,7 @@ impl Tpm {
         match self {
             Self::Absent => None,
             Self::Denied => Some(Err(anyhow!(
-                "no permission for {DEVICE}, so new passphrases lack its protection; run install.sh again"
+                "no permission to use it, so new passphrases lack its protection; run install.sh again"
             ))),
             Self::Failed(_) | Self::Ready(_) => Some(self.try_out().await),
         }
@@ -146,11 +149,18 @@ mod chip {
         },
     };
 
-    /// Linux only has this one for TPM 2.0, and it lets programs share the chip.
-    pub const DEVICE: &str = if cfg!(target_os = "linux") {
+    /// The system's own device file. Linux only has this one for TPM 2.0, and it lets
+    /// programs share the chip.
+    pub const SYSTEM_DEVICE: &str = if cfg!(target_os = "linux") {
         "/dev/tpmrm0"
     } else {
         "/dev/tpm0"
+    };
+    /// On Linux `install.sh` makes a second one for our group.
+    pub const DEVICE: &str = if cfg!(target_os = "linux") {
+        "/dev/pinentry-bio-tpm"
+    } else {
+        SYSTEM_DEVICE
     };
     /// Where system tools put the TPM's standard storage key.
     const STANDARD_KEY: u32 = 0x8100_0001;

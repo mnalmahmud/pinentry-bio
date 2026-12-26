@@ -6,7 +6,7 @@
 set -eu
 cd "$(dirname "$0")/../.."
 name=$1
-common="systemd fprintd acl sudo python3 gnome-keyring e2fsprogs"
+common="systemd fprintd sudo python3 gnome-keyring e2fsprogs"
 case $name in
     fedora)
         from=registry.fedoraproject.org/fedora:45 lsm=selinux

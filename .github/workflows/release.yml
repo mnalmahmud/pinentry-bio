@@ -48,7 +48,7 @@ jobs:
         with:
           cache: false
       - if: runner.os == 'Linux' && !matrix.bsd
-        run: sudo apt-get update && sudo apt-get install -y libtss2-dev pkg-config acl
+        run: sudo apt-get update && sudo apt-get install -y libtss2-dev pkg-config
       - if: '!matrix.bsd'
         run: mise exec -- cargo build --locked --release && cp target/release/pinentry-bio .
       - if: matrix.bsd == 'freebsd'
