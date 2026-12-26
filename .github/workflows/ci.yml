@@ -76,7 +76,7 @@ jobs:
           retention-days: 1
 
   test-linux-confined:
-    needs: [test-linux, test-selinux-policy]
+    needs: test-linux
     # SELinux on Fedora, AppArmor on the others, each in a virtual machine with its own kernel.
     strategy:
       fail-fast: false
@@ -93,23 +93,17 @@ jobs:
           path: target/debug
       - name: Install dependencies
         run: sudo apt-get update && sudo apt-get install -y podman qemu-system-x86 swtpm
+      - name: Check the SELinux policy # also for confined users, whom the VM does not have
+        if: matrix.system == 'fedora'
+        run: |
+          podman run --rm -v "$PWD:/src" registry.fedoraproject.org/fedora:45 sh -ec '
+              dnf -y -q install selinux-policy-targeted policycoreutils setools-console libselinux-utils
+              /src/tests/machine/selinux.sh'
       - name: Run tests in VM
         run: |
           chmod +x target/debug/pinentry-bio
           sudo chmod 666 /dev/kvm
           tests/machine/vm.sh ${{ matrix.system }}
-
-  test-selinux-policy:
-    # Also for confined users, whom the virtual machine does not have.
-    runs-on: ubuntu-26.04
-    timeout-minutes: 10
-    container: registry.fedoraproject.org/fedora:45
-    steps:
-      - *checkout
-      - name: Install dependencies
-        run: dnf -y -q install selinux-policy-targeted policycoreutils setools-console libselinux-utils
-      - name: Run policy tests
-        run: tests/machine/selinux.sh
 
   test-macos:
     needs: lint
