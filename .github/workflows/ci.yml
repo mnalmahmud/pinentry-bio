@@ -77,11 +77,11 @@ jobs:
 
   test-linux-confined:
     needs: test-linux
-    # SELinux on Fedora, AppArmor on the others, each in a virtual machine with its own kernel.
+    # SELinux on Fedora, AppArmor on Ubuntu, each in a virtual machine with its own kernel.
     strategy:
       fail-fast: false
       matrix:
-        system: [fedora, ubuntu, debian]
+        system: [fedora, ubuntu]
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:

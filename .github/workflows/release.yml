@@ -64,6 +64,12 @@ jobs:
         if: '!matrix.bsd'
         shell: bash
         run: mise exec -- cargo build --locked --release && cp target/release/pinentry-bio .
+      - name: Check that it runs with glibc 2.39
+        if: startsWith(matrix.name, 'linux')
+        run: |
+          newest=$(objdump -T pinentry-bio | grep -o 'GLIBC_[0-9.]\+' | sort -Vu | tail -1)
+          echo "needs $newest"
+          test "$(printf '%s\n' "$newest" GLIBC_2.39 | sort -V | tail -1)" = GLIBC_2.39
       - name: Build and install (FreeBSD)
         if: matrix.bsd == 'freebsd'
         uses: vmactions/freebsd-vm@ce0e1b31d546d0c27ad43c9ec18f10bca2487915 # v1.6.1

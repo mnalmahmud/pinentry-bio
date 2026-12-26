@@ -18,7 +18,7 @@ The last line needs Linux, `dbus-daemon`, `swtpm`, and Python with `dbus` and `g
 
 On Windows, only `lint`, `audit`, `test` and `build` work, and `tests/windows/run.py`, which changes the computer. They use a fake Windows Hello, `tests/windows/webauthn.rs`: `mise run test` puts it beside the program, and `run.py` in the place of Windows' own.
 
-The tests in `tests/machine` use a whole system. `vm.sh fedora`, `ubuntu` or `debian` starts a virtual machine with SELinux or AppArmor, and needs podman, qemu, swtpm and `/dev/kvm`. `bsd.py` and `mac.py` change the computer they run on, so only use them in a throwaway one.
+The tests in `tests/machine` use a whole system. `vm.sh fedora` or `ubuntu` starts a virtual machine with SELinux or AppArmor, and needs podman, qemu, swtpm and `/dev/kvm`. `bsd.py` and `mac.py` change the computer they run on, so only use them in a throwaway one.
 
 ## Rules that must not break
 
@@ -56,7 +56,7 @@ What limits the damage is the line in the system log before each returned passph
 - Without a Polkit agent, a notification asks for the fingerprint reader directly. That needs a notification service.
 - `--purge` on macOS leaves the Keychain alone, so run `--forget` first.
 - With System Integrity Protection off, a Mac saves nothing new, because any program could then read it.
-- The Linux archives need glibc 2.39 or newer, because they are built on Ubuntu 26.04. CI runs that build on Debian 13. After changing the build system, check again with `objdump -T` and update the README.
+- The Linux archives need glibc 2.39 or newer, because they are built on Ubuntu 26.04. The release checks it. If that ever fails, change the version there and in the README.
 
 ## Entry file format
 

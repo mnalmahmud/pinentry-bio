@@ -138,17 +138,14 @@ polkit = call(dbus.SystemBus, "org.freedesktop.PolicyKit1", "/org/freedesktop/Po
 network = lambda: socket.create_connection(("127.0.0.1", 9))
 login(); systemd()
 open("/proc/self/attr/current", "w").write("changeprofile pinentry-bio")
-if BUS_RULES: assert refused(login) and refused(systemd), "D-Bus"
+assert refused(login) and refused(systemd), "D-Bus"
 assert not refused(polkit), "Polkit"  # it answers that the arguments are wrong
 assert refused(network), "network"
 assert refused(lambda: open(os.environ["HOME"] + "/elsewhere.toml")) and refused(lambda: os.listdir("/home")), "files"
 assert refused(lambda: os.execv("/usr/bin/true", ["true"])), "programs"
 '''
-    # Debian's kernel, for one, has no support for them.
-    bus_rules = "dbus rules not enforced" not in run("apparmor_parser", "-Q", "-K", "--warn=all", "/etc/apparmor.d/pinentry-bio")
-    run("python3", "-c", probe.replace("BUS_RULES", str(bus_rules)), **as_alice)
-    print("the network, files and programs are refused" + (", and other D-Bus services" * bus_rules or
-          "; this kernel cannot refuse D-Bus services"), flush=True)
+    run("python3", "-c", probe, **as_alice)
+    print("the network, files, programs and other D-Bus services are refused", flush=True)
 process.stdin.close()
 process.wait()
 

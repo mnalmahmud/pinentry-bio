@@ -2,7 +2,7 @@
 # Runs confined.py in a throwaway virtual machine, with the system's own kernel, the files
 # of a container image, and an emulated TPM. The kernel matters: some do not enforce
 # AppArmor's D-Bus rules. Needs podman, qemu, swtpm and /dev/kvm, not root.
-# Usage: vm.sh fedora|ubuntu|debian
+# Usage: vm.sh fedora|ubuntu
 set -eu
 cd "$(dirname "$0")/../.."
 name=$1
@@ -12,12 +12,10 @@ case $name in
         from=registry.fedoraproject.org/fedora:45 lsm=selinux
         get="dnf -y -q install $common selinux-policy-targeted policycoreutils libselinux-utils systemd-udev systemd-pam polkit dbus-broker gnupg2 pinentry tpm2-tss util-linux util-linux-script passwd shadow-utils python3-dbus procps-ng kernel-core dracut"
         kernel='dracut -q --no-hostonly --kver "$(ls /lib/modules)" /boot/start-initrd && cp /lib/modules/*/vmlinuz /boot/start-kernel' ;;
-    ubuntu | debian)
-        lsm=apparmor
-        if [ "$name" = ubuntu ]; then from=docker.io/library/ubuntu:26.04 image=linux-image-virtual
-        else from=docker.io/library/debian:trixie image=linux-image-amd64; fi
+    ubuntu)
+        from=docker.io/library/ubuntu:26.04 lsm=apparmor
         kernel='cp /boot/initrd.img-* /boot/start-initrd && cp /boot/vmlinuz-* /boot/start-kernel'
-        get="apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends $common apparmor systemd-sysv udev polkitd dbus dbus-user-session libpam-systemd gnupg pinentry-curses libtss2-dev python3-dbus procps $image initramfs-tools" ;;
+        get="apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends $common apparmor systemd-sysv udev polkitd dbus dbus-user-session libpam-systemd gnupg pinentry-curses libtss2-dev python3-dbus procps linux-image-virtual initramfs-tools" ;;
     *) echo "unknown: $name" >&2; exit 2 ;;
 esac
 work=$(mktemp -d "${TMPDIR:-/tmp}/pbio-vm.XXXXXX")
