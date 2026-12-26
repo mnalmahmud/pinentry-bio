@@ -27,11 +27,7 @@ profile pinentry-bio /usr/local/bin/pinentry-bio {
   /etc/nsswitch.conf r,
   /etc/passwd r,
   /etc/group r,
-  @{run}/systemd/userdb/ r,
-  @{run}/systemd/userdb/* rw,
-  /var/lib/sss/mc/* r,
-  /var/lib/sss/pipes/nss rw,
-  /{usr/,}bin/getent Ux, # knows accounts that a static program does not
+  /{usr/,}bin/getent Ux, # knows accounts that are not in /etc/passwd
 
   # What this profile is called, for --check. Root owns it, because we cannot be debugged.
   @{PROC}/@{pid}/attr/current r,

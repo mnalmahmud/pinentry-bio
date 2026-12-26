@@ -11,7 +11,7 @@ from pathlib import Path
 
 from desktop import (Agent, GnuPG, asked_nothing, calls, check, control, delete_files, files, git, polkit_calls,
                      requests, returns, save, saved, start_bus, start_polkit, typed, wait_until)
-from isolation import alice, bob, fake, program
+from isolation import bob, fake, program
 
 
 bus = start_bus("/run/dbus/system_bus_socket")

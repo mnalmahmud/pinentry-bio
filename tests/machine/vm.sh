@@ -11,6 +11,7 @@ case $name in
     fedora)
         from=registry.fedoraproject.org/fedora:45 lsm=selinux
         get="dnf -y -q install $common selinux-policy-targeted policycoreutils libselinux-utils systemd-udev systemd-pam polkit dbus-broker gnupg2 pinentry util-linux util-linux-script passwd shadow-utils python3-dbus procps-ng kernel-core dracut"
+        # shellcheck disable=SC2016 # the image's shell expands it
         kernel='dracut -q --no-hostonly --kver "$(ls /lib/modules)" /boot/start-initrd && cp /lib/modules/*/vmlinuz /boot/start-kernel' ;;
     ubuntu)
         from=docker.io/library/ubuntu:26.04 lsm=apparmor
@@ -22,7 +23,7 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/pbio-vm.XXXXXX")
 trap 'kill $(cat "$work/tpm.pid" 2>/dev/null) 2>/dev/null || true; rm -rf "$work"' EXIT
 
 mkdir "$work/src"
-cp -r install.sh assets tests target/debug/pinentry-bio "$work/src"
+cp -R install.sh assets tests target/debug/pinentry-bio "$work/src"
 # First start: give every file its SELinux label. Also log what Fedora's policy hides.
 cat >"$work/src/label" <<'EOF'
 #!/bin/bash

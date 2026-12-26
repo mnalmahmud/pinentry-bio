@@ -7,6 +7,7 @@ import grp
 import os
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 from isolation import Session, alice, binary, bob, fake, mode, policies, program, readable, repo, run, state
@@ -63,6 +64,12 @@ answer.write_text(f"""#!/bin/sh
 answer.chmod(0o755)
 subprocess.run(["mount", "--bind", answer, getent], check=True)
 assert "Other programs cannot read" in run(program, "--check", uid=carol, KEPT="1").stdout
+# An account server that does not answer may not keep the passphrase window away for long.
+answer.write_text("#!/bin/sh\nsleep 20\n")
+started = time.monotonic()
+slow = Session(carol)
+assert 2 < time.monotonic() - started < 6, "asked for too long, or more than once"
+assert "no account name" in slow.end()
 subprocess.run(["umount", getent], check=True)
 assert mode(state / str(carol))[:2] == (0o700, carol)
 

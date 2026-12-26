@@ -215,6 +215,9 @@ fn reuse(settings: &HashMap<String, String>) -> String {
     };
     let longest: u64 = seconds("max-cache-ttl", 7200);
     let idle = seconds("default-cache-ttl", 600).min(longest);
+    if idle == 0 {
+        return "GnuPG asks every time".into();
+    }
     let mut time = duration(idle);
     if idle < longest {
         time = format!(
@@ -316,6 +319,7 @@ mod tests {
         assert_eq!(found["default-cache-ttl"], "60");
         assert!(reuse(&found).contains("again for 60 seconds, and up to 2 hours"));
         assert!(!reuse(&settings("")).contains("default-cache-ttl"));
+        assert!(reuse(&settings("default-cache-ttl 0")).contains("asks every time"));
         let long = "default-cache-ttl 34560000\nmax-cache-ttl 34560000";
         assert!(reuse(&settings(long)).contains("again for 400 days."));
         assert!(!reuse(&settings("default-cache-ttl 34560000")).contains("400 days"));

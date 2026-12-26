@@ -42,6 +42,8 @@ jobs:
       - &lint
         name: Lint
         run: mise run lint
+      - name: Check shell scripts
+        run: mise run shellcheck
 
   test-linux:
     needs: lint

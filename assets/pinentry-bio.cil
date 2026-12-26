@@ -75,18 +75,8 @@
 (dontaudit pinentry_bio_domain domain (dir (getattr search)))
 (dontaudit pinentry_bio_domain domain (file (getattr open read)))
 
-; Looking up the user, also through sssd and systemd. The attribute nsswitch_domain would
-; allow this too, but it brings network access with it.
+; Looking up the user. getent, which knows more accounts, runs outside of this.
 (allow pinentry_bio_domain passwd_file_t (file (getattr open read map ioctl lock)))
-(allow pinentry_bio_domain sssd_var_lib_t (dir (getattr search)))
-(allow pinentry_bio_domain sssd_var_lib_t (sock_file (getattr write)))
-(allow pinentry_bio_domain sssd_public_t (dir (getattr search)))
-(allow pinentry_bio_domain sssd_public_t (file (getattr open read map ioctl lock)))
-(allow pinentry_bio_domain sssd_t (unix_stream_socket (connectto)))
-(allow pinentry_bio_domain systemd_userdbd_runtime_t (dir (getattr open read search ioctl)))
-(allow pinentry_bio_domain systemd_userdbd_runtime_t (lnk_file (getattr read)))
-(allow pinentry_bio_domain systemd_userdbd_runtime_t (sock_file (getattr write)))
-(allow pinentry_bio_domain systemd_userdbd_t (unix_stream_socket (connectto)))
 
 ; OpenSSL's settings, for the TPM library.
 (allow pinentry_bio_domain cert_t (dir (getattr open read search)))

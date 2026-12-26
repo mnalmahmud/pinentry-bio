@@ -49,7 +49,7 @@ impl Store {
         privilege.with_group(|group| {
             let owner = Owner {
                 uid: getuid().as_raw(),
-                name: user?.name,
+                name: user?.name.clone(),
             };
             let folder = open_own(group, &owner)?;
             let tpm = Tpm::open();

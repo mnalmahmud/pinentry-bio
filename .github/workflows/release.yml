@@ -8,6 +8,7 @@ permissions:
 jobs:
   prepare:
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -49,6 +50,7 @@ jobs:
           - { name: freebsd15-x86_64, os: ubuntu-26.04, bsd: freebsd }
           - { name: openbsd8.0-x86_64, os: ubuntu-26.04, bsd: openbsd }
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -148,6 +150,7 @@ jobs:
     if: github.event_name == 'push'
     needs: build
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:

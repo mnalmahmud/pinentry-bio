@@ -8,7 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from desktop import Agent, asked_nothing, control, git, save, start_bus, typed, wait_until
+from desktop import Agent, asked_nothing, git, save, start_bus, typed, wait_until
 from isolation import alice, bob, policies
 
 DIALOG = '''
@@ -57,9 +57,6 @@ def start():
 
 
 daemon = Path("/usr/lib/polkit-1/polkitd")
-if not daemon.exists():
-    print("real Polkit: skipped, not installed")
-    sys.exit()
 policy = policies / "io.github.mnalmahmud.pinentry-bio.policy"
 owners = f"unix-user:{alice} unix-user:{bob}<"
 assert owners in policy.read_text() and "unix-user:65534" not in policy.read_text(), policy.read_text()

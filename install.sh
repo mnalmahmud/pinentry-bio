@@ -92,8 +92,9 @@ EOF
         if [ -e /dev/tpmrm0 ]; then
             # stat only knows hexadecimal, and Ubuntu's mknod only decimal.
             major=$((0x$(stat -c %t /dev/tpmrm0))) minor=$((0x$(stat -c %T /dev/tpmrm0)))
-            { [ -e "$device" ] || mknod -m 660 "$device" c "$major" "$minor"; } &&
-                chgrp "$group" "$device" || say "Warning: cannot give our group access to the TPM"
+            if ! { [ -e "$device" ] || mknod -m 660 "$device" c "$major" "$minor"; } || ! chgrp "$group" "$device"; then
+                say "Warning: cannot give our group access to the TPM"
+            fi
         fi
     elif [ "$system" = FreeBSD ] && ! grep -q "$mark\$" /etc/devfs.conf 2>/dev/null; then
         # A device has one group here, so do not take it from another program.

@@ -8,13 +8,14 @@ What the code alone does not tell you.
 
 ```sh
 mise run lint
+mise run shellcheck
 mise run audit
 mise run test
 mise run build
 python3 tests/isolated/run.py
 ```
 
-The last line needs Linux, `dbus-daemon`, `swtpm`, and Python with `dbus` and `gi`. It uses private mounts, so your system is not changed.
+The last line needs Linux, `dbus-daemon`, `polkitd`, `swtpm`, and Python with `dbus` and `gi`. It uses private mounts, so your system is not changed. It also tests KDE's own keyring if `ksecretd` is installed, which CI does not have, so run it on a KDE desktop after changing `src/store/keyring.rs`.
 
 On Windows, only `lint`, `audit`, `test` and `build` work, and `tests/windows/run.py`, which changes the computer. They use a fake Windows Hello, `tests/windows/webauthn.rs`: `mise run test` puts it beside the program, and `run.py` in the place of Windows' own.
 
@@ -29,7 +30,6 @@ The tests in `tests/machine` use a whole system. `vm.sh fedora` or `ubuntu` star
 - Two rejected passphrases in a row: do not offer to save. GnuPG ends a third failure just like a success.
 - Before a saved passphrase is returned, the system log gets a line with the key and the program. Otherwise malware that got one could hide it by stopping us.
 - The sandbox starts after normal pinentry and the folder are open, and before anything else.
-
 - On Windows, only Hello's key opens an entry. Never add a way around it, such as a stored key with a separate yes or no question: every program of the user could read that key.
 
 ## What it cannot stop
@@ -56,7 +56,7 @@ What limits the damage is the line in the system log before each returned passph
 - Without a Polkit agent, a notification asks for the fingerprint reader directly. That needs a notification service.
 - `--purge` on macOS leaves the Keychain alone, so run `--forget` first.
 - With System Integrity Protection off, a Mac saves nothing new, because any program could then read it.
-- The Linux and FreeBSD programs are static, so they bring their own TPM library, OpenSSL and C library. `.github/build-static.sh` builds them. A security fix in one of them needs a new release: for the TPM library, change its version and checksum there; the others come from Alpine or FreeBSD. Nothing watches for such fixes.
+- The Linux and FreeBSD programs are static, so they bring their own TPM library, OpenSSL and C library. `.github/build-static.sh` builds them. A security fix in one of them needs a new release: for the TPM library, change its version and checksum there; the others come from Alpine or FreeBSD. A weekly workflow, `.github/workflows/tpm2-tss.yml`, fails when a newer TPM library is out. GitHub stops it after 60 days without a commit. Nothing watches OpenSSL and the C libraries.
 - A static program only finds accounts in `/etc/passwd`, so it asks `getent` for all others.
 
 ## Entry file format
@@ -100,8 +100,7 @@ Without the secrets `MACOS_CERTIFICATE_BASE64`, `MACOS_CERTIFICATE_PASSWORD` and
 ## To tidy later
 
 - **OpenBSD's CI job does not use mise.** Every other system runs `mise run test` and `mise run build`; OpenBSD runs the same `cargo` commands directly, with its own packaged Rust. On 2026-12-26 mise had no OpenBSD package or download, and Rust had no official OpenBSD build for mise to install. If both exist, switch the job in `.github/workflows/ci.yml`. Until then, keep its commands the same as in `mise.toml`.
-
-- **Actions in CI are pinned to exact commits**, so that nobody can change what they do. Dependabot proposes new versions, and those of our Rust libraries, once a week. It does not know the versions of Rust and cargo-audit in `mise.toml` or the BSD versions in the workflows.
+- **Actions in CI are pinned to exact commits**, so that nobody can change what they do. Dependabot proposes new versions, and those of our Rust libraries, once a week. It does not know the versions of Rust, cargo-audit and shellcheck in `mise.toml` or the BSD versions in the workflows.
 - **What the approval dialog says is a hint, not proof.** Malware can take any program name, or have another program start it, and can start pinentry-bio with any description. Polkit accepts our text only from users that `install.sh` listed in the policy file; accounts made later get a general text until it runs again. A listed user's programs can also show this dialog with a text of their own, but approving that gives them nothing. On FreeBSD and Windows it always says GnuPG, which cannot tell there which program asks. Inside WSL it can, but only by a number that Windows does not know.
 
 ## Not done yet

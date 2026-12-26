@@ -1,7 +1,21 @@
 //! The user's name and home, from the account database.
 use anyhow::Result;
-use nix::unistd::{Uid, User, getuid};
-use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _, path::PathBuf, process::Command};
+use nix::{
+    errno::Errno,
+    unistd::{Uid, User, getuid},
+};
+use std::{
+    ffi::OsStr,
+    os::unix::ffi::OsStrExt as _,
+    path::PathBuf,
+    process::{Command, Stdio},
+    sync::OnceLock,
+    thread,
+    time::{Duration, Instant},
+};
+
+/// Nobody can type a passphrase while we wait for an account server.
+const LIMIT: Duration = Duration::from_secs(3);
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Account {
@@ -10,23 +24,48 @@ pub struct Account {
 }
 
 /// The user running us, never one from the environment. Not with our group active, because
-/// this can start a program.
-pub fn own() -> Result<Option<Account>> {
+/// this can start a program. Looked up only once, because that can take long.
+pub fn own() -> Result<Option<&'static Account>> {
+    static OWN: OnceLock<Result<Option<Account>, Errno>> = OnceLock::new();
+    let own = OWN.get_or_init(look_up).as_ref();
+    Ok(own.map_err(|error| *error)?.as_ref())
+}
+
+fn look_up() -> Result<Option<Account>, Errno> {
     let user = getuid();
     let known = User::from_uid(user);
     if let Ok(Some(User { name, dir, .. })) = known {
         return Ok(Some(Account { name, home: dir }));
     }
     // A static program only knows /etc/passwd, not accounts from sssd, LDAP or systemd-homed.
-    let answer = Command::new("/usr/bin/getent")
-        .args(["passwd", &user.to_string()])
-        .env_clear()
-        .output();
-    let account = answer.ok().and_then(|answer| parse(user, &answer.stdout));
+    let account = getent(user).and_then(|answer| parse(user, &answer));
     if account.is_none() {
         known?;
     }
     Ok(account)
+}
+
+/// Without a thread, which the sandbox would not cover. The answer is short enough for the
+/// pipe to hold it until the end.
+fn getent(user: Uid) -> Option<Vec<u8>> {
+    let mut child = Command::new("/usr/bin/getent")
+        .args(["passwd", &user.to_string()])
+        .env_clear()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let end = Instant::now() + LIMIT;
+    while child.try_wait().ok()?.is_none() {
+        if Instant::now() > end {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    Some(child.wait_with_output().ok()?.stdout)
 }
 
 /// `name:password:uid:gid:comment:home:shell`

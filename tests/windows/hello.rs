@@ -74,6 +74,22 @@ fn only_hello_opens_what_is_saved() {
     let hello = Hello(tempfile::tempdir().unwrap());
     let has_key = || hello.0.path().join("credential").exists();
 
+    // Without a PIN, or on an older Windows, nothing is offered, and --check says why.
+    for (mode, advice) in [
+        ("missing", "set up a PIN"),
+        ("old", "this needs an up-to-date Windows 11"),
+    ] {
+        let (answer, log, windows) = hello.request(mode, "typed", "");
+        assert_eq!((answer.as_str(), windows.len()), ("D typed OK", 0));
+        assert!(!log.contains("CONFIRM"), "{log}");
+        let mut check = Command::new(env!("CARGO_BIN_EXE_pinentry-bio"));
+        let check = check.arg("--check").env("HELLO_DIR", hello.0.path());
+        let output = check.output().unwrap().stdout;
+        let output = String::from_utf8_lossy(&output);
+        let expected = format!("✗ Passphrases cannot be saved: {advice}");
+        assert!(output.contains(&expected), "{output}");
+    }
+
     // Hello must be reliable before anything depends on it.
     assert_eq!(hello.save("random").len(), 3);
     assert!(!has_key() && !folder().join("hello.key").exists());

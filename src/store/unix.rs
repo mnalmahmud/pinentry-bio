@@ -67,7 +67,7 @@ impl Store {
 }
 
 /// The user running us, never a name from the environment. Refuses users we cannot serve.
-pub fn served_user() -> Result<Account> {
+pub fn served_user() -> Result<&'static Account> {
     let user = getuid();
     ensure!(!user.is_root(), "root is never served");
     ensure!(user == geteuid(), "real and effective users differ");
