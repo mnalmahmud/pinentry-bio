@@ -1,6 +1,9 @@
 //! Asking the fingerprint reader directly, for desktops without a Polkit dialog
 //! program. It can only be used from this user's active session: fprintd checks that.
-use crate::bus::{self, call};
+use crate::{
+    bus::{self, call},
+    commands::counted,
+};
 use anyhow::{Context as _, Result, bail, ensure};
 use futures_util::StreamExt as _;
 use std::{collections::HashMap, time::Duration};
@@ -76,11 +79,12 @@ async fn find(bus: &Connection) -> Result<(Proxy<'static>, usize)> {
 /// For `--check`.
 pub async fn describe() -> Result<String> {
     let (_, count) = find(&bus::system().await?).await?;
-    Ok(format!("Fingerprint reader works, with {count} enrolled"))
+    let fingers = counted(count, "finger");
+    Ok(format!("Fingerprint reader found, with {fingers} enrolled"))
 }
 
 const TOUCH: &str = "Touch the fingerprint reader";
-const AGAIN: &str = "Not recognized. Try again";
+const AGAIN: &str = "Not recognized. Try again.";
 
 /// Tells the person what their finger is for. Closed on drop, also when cancelled.
 struct Notice<'a> {

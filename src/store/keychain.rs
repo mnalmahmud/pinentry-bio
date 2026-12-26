@@ -2,7 +2,7 @@
 //! made it, and asks the user before any other program may read it.
 use super::{Loaded, check_private, hash, in_thread, is_storable, served_user};
 use crate::{
-    commands::{CANNOT_SAVE, Report},
+    commands::{CANNOT_SAVE, Report, counted},
     privilege::Privilege,
     secret::Secret,
 };
@@ -70,7 +70,8 @@ impl Store {
         SecKeychain::default().context("there is no login Keychain")?;
         let names = self.names().context("the login Keychain cannot be used")?;
         let count = names.iter().filter(|name| !name.contains('.')).count();
-        Ok(format!("Your login Keychain works, with {count} saved"))
+        let saved = counted(count, "saved passphrase");
+        Ok(format!("Your login Keychain works, with {saved}"))
     }
 
     /// Asks nobody, even when the Keychain is locked.
@@ -193,7 +194,7 @@ fn check_protection() -> Result<&'static str> {
     ensure!(
         !is_sip_off(),
         "System Integrity Protection is off, so any program could read it. Turn it on, or \
-         run pinentry-bio --forget"
+         run pinentry-bio --forget."
     );
     Ok("Other programs cannot read your saved passphrases")
 }

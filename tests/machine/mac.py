@@ -54,7 +54,7 @@ print(run("sudo", installer, built), end="")
 run("codesign", "--verify", "--strict", installed)
 output = run(installed, "--check", "--config", config, ok=False, env=env)
 print(output, end="")
-assert "✓ Your login Keychain works, with 0 saved" in output
+assert "✓ Your login Keychain works, with 0 saved passphrases" in output
 # GitHub's Macs run with this protection off. pinentry-bio must then say so.
 protected = "enabled" in run("csrutil", "status")
 assert ("✓ Other programs cannot read your saved passphrases" in output) == protected, output
@@ -84,7 +84,7 @@ print("not approved:", result.stderr.strip() or "closed after the time limit")
 assert in_keychain("n/MAC")
 # Upgrading keeps it.
 run("sudo", installer, built)
-assert "works, with 1 saved" in run(installed, "--check", "--config", config, ok=False, env=env)
+assert "works, with 1 saved passphrase\n" in run(installed, "--check", "--config", config, ok=False, env=env)
 
 ask(installed, "n/NEVER", "right", "third")
 assert len(list(folder.iterdir())) == 1 and not in_keychain("n/NEVER")
@@ -100,9 +100,9 @@ assert "right" not in output, output
 print("other programs cannot read entries")
 
 output = forget()
-assert 'deletes 1 saved passphrase and 1 "Never' in output and "Deleted." in output, output
+assert 'deletes 1 saved passphrase and 1 "Never' in output and "Deleted\n" in output, output
 assert not in_keychain("n/MAC") and not list(folder.iterdir())
-assert "Nothing is saved." in forget()
+assert "Nothing is saved" in forget()
 run("sudo", installer, "--purge")
 assert not installed.exists() and not Path("/etc/pinentry-bio").exists()
 print("macOS: passed")

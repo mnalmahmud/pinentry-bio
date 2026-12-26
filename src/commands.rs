@@ -37,7 +37,7 @@ impl Report {
 
     fn finish(self) -> ExitCode {
         if self.problems.is_empty() {
-            println!("\nEverything works.");
+            println!("\nEverything works");
             return ExitCode::SUCCESS;
         }
         println!("\nTo fix:");
@@ -176,7 +176,7 @@ fn uses_us(settings: &HashMap<String, String>) -> Result<String> {
     ] {
         ensure!(
             !settings.contains_key(name),
-            "because of `{name}` in gpg-agent.conf, {effect}. Remove that line"
+            "because of `{name}` in gpg-agent.conf, {effect}. Remove that line."
         );
     }
     Ok("GnuPG uses pinentry-bio".into())
@@ -200,7 +200,7 @@ fn reuse(settings: &HashMap<String, String>) -> String {
         );
     }
     let advice = if idle > 3600 {
-        ".\n    To make that 10 minutes, put `default-cache-ttl 600` in gpg-agent.conf"
+        ".\n    To make that 10 minutes, put `default-cache-ttl 600` in gpg-agent.conf."
     } else {
         ""
     };
@@ -217,6 +217,10 @@ fn duration(seconds: u64) -> String {
     format!("{count} {unit}")
 }
 
+pub fn counted(count: usize, what: &str) -> String {
+    format!("{count} {what}{}", if count == 1 { "" } else { "s" })
+}
+
 pub async fn forget(key: Option<OsString>, privilege: Privilege) -> Result<()> {
     let ids = key
         .map(|key| identifiers(&key.to_string_lossy()))
@@ -227,19 +231,23 @@ pub async fn forget(key: Option<OsString>, privilege: Privilege) -> Result<()> {
     let _ = sandbox::start(Some(store.folder()));
     if files.is_empty() {
         let which = ids.map_or("", |_| " for this key");
-        println!("Nothing is saved{which}.");
+        println!("Nothing is saved{which}");
         return Ok(());
     }
 
     let never = files.iter().filter(|file| file.ends_with("never")).count();
     let entries = files.iter().filter(|file| !file.contains('.')).count();
     ensure!(std::io::stdin().is_terminal(), "run this in a terminal");
-    let count = |count, what| format!("{count} {what}{}", if count == 1 { "" } else { "s" });
-    println!(
-        "This deletes {} and {}. Your GPG keys stay.",
-        count(entries, "saved passphrase"),
-        count(never, "\"Never\" choice")
-    );
+    let what = match (
+        counted(entries, "saved passphrase"),
+        counted(never, "\"Never\" choice"),
+    ) {
+        _ if entries + never == 0 => "unfinished files".into(),
+        (entries, _) if never == 0 => entries,
+        (_, never) if entries == 0 => never,
+        (entries, never) => format!("{entries} and {never}"),
+    };
+    println!("This deletes {what}. Your GPG keys stay.");
     print!("Type yes to delete: ");
     std::io::stdout().flush()?;
     let mut answer = String::new();
@@ -247,9 +255,9 @@ pub async fn forget(key: Option<OsString>, privilege: Privilege) -> Result<()> {
     ensure!(answer.trim() == "yes", "nothing was deleted");
 
     let all_gone = store.forget(ids).await?;
-    println!("Deleted.");
+    println!("Deleted");
     if !all_gone {
-        println!("Your keyring still has the encrypted copies, but nothing can open them.");
+        println!("Your keyring still has the encrypted copies, but nothing can open them");
     }
     println!("To make GnuPG forget too, run: gpgconf --kill gpg-agent");
     println!("For another GnuPG folder, add: --homedir FOLDER");

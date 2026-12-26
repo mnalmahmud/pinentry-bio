@@ -201,7 +201,7 @@ try:
     delete_files()
     tpm.authorized(0x129, OWNER, struct.pack(">H", 4) + b"word")
     assert "owner password" in check()
-    save()
+    assert "SETDESC Your passphrase was not saved." in save()
     assert not files()
     tpm.close()
 

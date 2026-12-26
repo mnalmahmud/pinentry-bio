@@ -5,6 +5,8 @@ use std::time::Duration;
 use tokio::time::{Instant, timeout};
 
 const LIMIT: Duration = Duration::from_secs(60);
+/// For normal pinentry to notice that time is up.
+const GRACE: Duration = Duration::from_secs(5);
 const CANCELED: u32 = 99;
 const NOT_CONFIRMED: u32 = 114;
 
@@ -57,6 +59,16 @@ pub async fn ask(native: &mut Native, key: Option<&str>) -> Result<Choice> {
     })
 }
 
+/// Our own errors go to a log that nobody sees.
+pub async fn tell_not_saved(native: &mut Native) -> Result<()> {
+    let text = b"SETDESC Your passphrase was not saved.%0ATo see why, run: pinentry-bio --check\n";
+    show(native, text, b"_OK", b"_Cancel", None).await?;
+    timeout(LIMIT + GRACE, command(native, b"MESSAGE\n"))
+        .await
+        .context("no answer")??;
+    Ok(())
+}
+
 /// Sets up a question. Returns false if a third button was asked for but refused.
 async fn show(
     native: &mut Native,
@@ -97,8 +109,7 @@ enum Answer {
 
 async fn confirm(native: &mut Native) -> Result<Answer> {
     let start = Instant::now();
-    let grace = Duration::from_secs(5);
-    let code = timeout(LIMIT + grace, command(native, b"CONFIRM\n"))
+    let code = timeout(LIMIT + GRACE, command(native, b"CONFIRM\n"))
         .await
         .context("no answer")??
         .0;

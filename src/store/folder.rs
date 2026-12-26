@@ -214,7 +214,7 @@ async fn forget_in_keyring(ids: Option<&[String]>) -> Result<bool> {
 fn open_own(group: Option<Gid>) -> Result<OwnedFd> {
     let user = served_user()?;
     let group = group
-        .context("it has no rights to its folder. Install it with install.sh, on a file system without the nosuid option")?;
+        .context("it has no rights to its folder. Install it with install.sh, on a file system without the nosuid option.")?;
     let member = Group::from_gid(group)?.is_some_and(|group| group.mem.contains(&user.name));
     ensure!(
         !member && !getgroups()?.contains(&group),

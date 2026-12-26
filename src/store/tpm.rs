@@ -85,7 +85,7 @@ impl Tpm {
     pub async fn check(&self) -> Option<Result<String>> {
         match self {
             Self::Absent => None,
-            Self::Denied => Some(Err(anyhow!("no permission. Run install.sh again"))),
+            Self::Denied => Some(Err(anyhow!("no permission. Run install.sh again."))),
             Self::Failed(_) | Self::Ready(_) => Some(self.try_out().await),
         }
     }

@@ -25,7 +25,7 @@ use std::{
 #[command(
     version,
     override_usage = "pinentry-bio [OPTIONS]",
-    after_help = "Other options go to your passphrase window."
+    after_help = "Other options go to your passphrase window"
 )]
 struct Options {
     /// See if everything works
@@ -48,17 +48,19 @@ struct Options {
 
 impl Options {
     /// `GnuPG` may start us with any option, but never from a terminal. A person there, or
-    /// one who asked us for something, made a mistake.
-    fn refuse_unknown(&self) {
+    /// one who asked us for something, made a mistake. Returns whether to show the help.
+    fn refuse_unknown(&self) -> bool {
         let is_ours = self.check || self.forget.is_some();
+        let is_by_hand = is_ours || io::stdin().is_terminal();
         if let Some(other) = self.others.first()
-            && (is_ours || io::stdin().is_terminal())
+            && is_by_hand
         {
             let text = format!("unknown option {}", other.display());
             Self::command()
                 .error(ErrorKind::UnknownArgument, text)
                 .exit();
         }
+        is_by_hand && !is_ours
     }
 }
 
@@ -71,7 +73,10 @@ fn main() -> ExitCode {
         }
     };
     let options = Options::parse();
-    options.refuse_unknown();
+    if options.refuse_unknown() {
+        let _ = Options::command().print_help();
+        return ExitCode::SUCCESS;
+    }
     run(options, privilege)
 }
 

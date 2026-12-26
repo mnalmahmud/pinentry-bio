@@ -20,9 +20,9 @@ fn system_policy() -> Option<Result<&'static str, &'static str>> {
         label if label.contains(":pinentry_bio") => Some(Ok("SELinux is on")),
         "" => None,
         label if label.contains(':') => {
-            Some(Err("SELinux protection is missing. Run install.sh again"))
+            Some(Err("SELinux protection is missing. Run install.sh again."))
         }
-        _ => Some(Err("AppArmor protection is missing. Run install.sh again")),
+        _ => Some(Err("AppArmor protection is missing. Run install.sh again.")),
     }
 }
 

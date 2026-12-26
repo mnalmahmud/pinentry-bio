@@ -318,7 +318,13 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
             return;
         }
         let result = match question::ask(self.native, self.prompt.key_name().as_deref()).await {
-            Ok(Choice::Save) => store.save(key, &typed).await,
+            Ok(Choice::Save) => {
+                let saved = store.save(key, &typed).await;
+                if saved.is_err() {
+                    let _ = question::tell_not_saved(self.native).await;
+                }
+                saved
+            }
             Ok(Choice::Never) => store.save_never(key).await,
             Ok(Choice::NotNow) => Ok(()),
             Err(error) => Err(error),

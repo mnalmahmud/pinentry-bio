@@ -147,6 +147,7 @@ def save(pin="right", **options):
     assert agent.getpin() == typed(pin)
     log = agent.bye()
     assert log.count("CONFIRM") == 1, log
+    assert ("MESSAGE" in log) == ("was not saved" in log), log
     return log
 
 

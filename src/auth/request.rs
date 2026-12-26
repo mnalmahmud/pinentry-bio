@@ -13,7 +13,7 @@ const SHELLS: [&str; 6] = ["sh", "bash", "dash", "zsh", "fish", "ksh"];
 
 /// Shown as "git wants to use your key Alice".
 pub struct Request {
-    program: String,
+    pub program: String,
     /// What it wants, such as "use your key Alice".
     pub purpose: String,
 }
@@ -48,8 +48,8 @@ struct Program {
 pub struct Programs(HashMap<u32, Program>);
 
 impl Programs {
-    /// Call it before opening the store. The program that
-    /// asks waits for us, so it is included. Linux needs no list: see `find`.
+    /// Call it before opening the store. The program that asks waits for us, so it is
+    /// included. Linux needs no list: see `find`.
     pub fn running() -> Self {
         if !cfg!(any(target_os = "macos", target_os = "openbsd")) {
             return Self::default();

@@ -2,7 +2,7 @@
 
 Unlock your GPG keys with a fingerprint or your login password, instead of typing the passphrase every time.
 
-Type a passphrase once and choose **Save**. Next time, a touch is enough. If anything goes wrong, you type it as usual.
+Type a passphrase once and choose **Save**. Next time, a touch or your login password is enough. If anything goes wrong, you type it as usual.
 
 Works on Linux, FreeBSD, OpenBSD and macOS. **Still new:** nobody has tried Touch ID or a real fingerprint reader with it yet.
 
@@ -39,6 +39,16 @@ gpgconf --kill gpg-agent
 pinentry-bio --check
 ```
 
+### Use a fingerprint reader
+
+On a Mac, Touch ID works by itself. On Linux, first add your finger in your desktop's settings or with `fprintd-enroll`. If the approval window still only asks for your password, let your system accept fingerprints. This also applies to `sudo` and logging in.
+
+| System | Command |
+| --- | --- |
+| Debian, Ubuntu | `sudo apt install libpam-fprintd`, then `sudo pam-auth-update --enable fprintd` |
+| Fedora | `sudo dnf install fprintd-pam`, then `sudo authselect enable-feature with-fingerprint` |
+| Others | See [fprint in the Arch Wiki](https://wiki.archlinux.org/title/Fprint) |
+
 ### Build it yourself
 
 You need [Rust](https://rustup.rs) 1.98 or newer. Fedora also needs `tpm2-tss-devel`, and FreeBSD `llvm` and `pkgconf`.
@@ -55,7 +65,7 @@ sudo ./install.sh
 | See what works and how to fix what doesn't | `pinentry-bio --check` |
 | Delete everything you saved | `pinentry-bio --forget` |
 | Delete one key's passphrase | `pinentry-bio --forget KEYGRIP` (from `gpg -K --with-keygrip`) |
-| See when saved passphrases were used | `sudo journalctl -t pinentry-bio` |
+| See when saved passphrases were used | `sudo journalctl -t pinentry-bio`, or without systemd, look in `/var/log/auth.log`, `authlog` or `secure` |
 | Uninstall, but keep what is saved | `sudo ./install.sh --uninstall` |
 | Uninstall and delete everything, for all users | `sudo ./install.sh --purge` (on a Mac, first `pinentry-bio --forget`) |
 
@@ -68,7 +78,7 @@ Settings are optional: copy [config.toml](assets/config.toml) to `~/.config/pine
 Saved passphrases are encrypted, and other users and programs cannot read them. The key is kept in your computer's TPM chip if it has one. On a Mac, they are in your Keychain.
 
 - **Encrypt your disk.** Without a TPM or a desktop keyring, a thief with your disk could read what you saved.
-- **Cancel any approval you didn't expect.** The window names the program and the key, but malware can lie about both.
+- **Cancel any approval you didn't expect**, and then the passphrase window that opens next. The approval window names the program and the key, but malware can lie about both. On FreeBSD, the program is always "GnuPG".
 - **Never add anyone to the `pinentry-bio` group.** It would remove their protection.
 - **Use a security key**, such as a YubiKey, for keys that matter most. Malware on your account can still trick or watch you.
 

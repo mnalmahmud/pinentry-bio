@@ -166,7 +166,7 @@ pub async fn describe() -> Result<&'static str> {
     Ok(if running {
         "New passphrases go into your desktop keyring"
     } else {
-        "New passphrases go into a protected folder. Encrypt your disk to keep thieves out"
+        "New passphrases go into a protected folder. Encrypt your disk to keep thieves out."
     })
 }
 

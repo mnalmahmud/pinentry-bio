@@ -277,7 +277,7 @@ try:
     # Saving fails: the passphrase was still used, and nothing goes to the folder instead.
     for state in ("dismissed", "fake-success", "refuses", "forgets", "no-default", "hang"):
         mode.write_text(state)
-        save("typed")
+        assert "MESSAGE" in save("typed")
         assert not files() and not stored(), state
     mode.write_text("open")
     session = Agent(pins=["typed"], confirms="ok", DBUS_SESSION_BUS_ADDRESS="tcp:host=localhost,port=1")

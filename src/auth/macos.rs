@@ -30,7 +30,7 @@ pub async fn ask(request: &Request, _: Duration) -> Result<bool> {
     let (done, answer) = oneshot::channel();
     let _closer = Closer(sender.clone());
     // macOS puts "pinentry-bio is trying to" before it.
-    let reason = request.purpose.clone();
+    let reason = format!("{} for {}", request.purpose, request.program);
     // One thread owns the dialog, because Apple does not say that it may move.
     thread::spawn(move || {
         // SAFETY: nothing is required of us here.

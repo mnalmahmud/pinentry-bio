@@ -12,10 +12,10 @@ here=$(cd "$(dirname "$0")" && pwd)
 
 usage() {
     cat <<EOF
-Usage: install.sh [BINARY]        install, or upgrade and keep saved entries
-       install.sh --uninstall     remove the program, keep saved entries and configuration
-       install.sh --purge         remove everything, including every user's saved entries,
-                                  except on macOS, where those are in each user's Keychain
+Usage: install.sh [BINARY]        install, or upgrade and keep what is saved
+       install.sh --uninstall     remove the program, keep saved passphrases and settings
+       install.sh --purge         remove everything, including every user's saved passphrases,
+                                  except on macOS, where they are in each user's Keychain
 
 PREFIX sets where to install (now $prefix).
 EOF
@@ -191,7 +191,7 @@ if [ "$action" != install ]; then
         say "Your saved passphrases are still in $state. To delete them: install.sh --purge"
     fi
     [ "$system" != Darwin ] ||
-        say "Saved passphrases are still in each user's Keychain. To delete them, search for pinentry-bio in Keychain Access"
+        say "Saved passphrases are still in each user's Keychain. To delete them, search for pinentry-bio in Keychain Access."
     say "Now remove the pinentry-program line from your gpg-agent.conf, or GnuPG will stop working"
     exit 0
 fi

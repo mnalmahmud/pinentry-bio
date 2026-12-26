@@ -55,7 +55,7 @@ try:
 
     request = "GnuPG wants to use your key key"
     touch = f"Notify 0 Touch the fingerprint reader: {request}"
-    again = f"Notify 7 Not recognized. Try again: {request}"
+    again = f"Notify 7 Not recognized. Try again.: {request}"
     start, stop = "VerifyStart any", "VerifyStop"
 
     def accepted(steps):
@@ -110,7 +110,7 @@ try:
         freed()
 
     script.write_text("verify-match")
-    assert "✓ Fingerprint reader works, with 2 enrolled" in check()
+    assert "✓ Fingerprint reader found, with 2 fingers enrolled" in check()
     script.write_text("NoSuchDevice")
     assert "• No fingerprint reader" in check()
     assert not noted()

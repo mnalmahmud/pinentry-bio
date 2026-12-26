@@ -4,6 +4,7 @@
 Usage: tests/isolated/manage.py [path to pinentry-bio]
 """
 import os
+import subprocess
 import tempfile
 from pathlib import Path
 
@@ -23,7 +24,7 @@ def check(expected, healthy, settings=f"pinentry-program {program}\n", answer="y
     control.write_text(answer)
     result = run(program, "--check", uid=alice, **{"FAKE_DIR": fakes, "GNUPGHOME": str(home), "DISPLAY": ":7", **env})
     assert expected in result.stdout and (result.returncode == 0) == healthy, result.stdout
-    assert ("✗ " in result.stdout) != healthy and ("Everything works." in result.stdout) == healthy, result.stdout
+    assert ("✗ " in result.stdout) != healthy and ("Everything works\n" in result.stdout) == healthy, result.stdout
     return result.stdout
 
 
@@ -60,9 +61,16 @@ try:
     check("✓ GnuPG uses pinentry-bio", True, "")
     check("uses /bin/true instead", False, "pinentry-program /bin/true\n")
 
+    # Someone who just tries it out gets the help.
+    ours_end, theirs_end = os.openpty()
+    result = subprocess.run([program], stdin=theirs_end, capture_output=True, text=True, timeout=10)
+    assert result.returncode == 0 and "Usage: pinentry-bio" in result.stdout, result
+    os.close(ours_end)
+    os.close(theirs_end)
+
     # Nothing to forget.
     result = forget()
-    assert result.returncode == 0 and result.stdout == "Nothing is saved.\n", result.stdout
+    assert result.returncode == 0 and result.stdout == "Nothing is saved\n", result.stdout
 
     def never(key):
         agent = Agent(key=key, pins=["typed"], confirms="third")
@@ -98,14 +106,16 @@ try:
     assert "--homedir FOLDER" in result.stdout, result.stdout
     assert result.returncode == 0 and "2 saved passphrases and 1 \"Never" in result.stdout, result.stdout
     assert len(files()) == 1
-    assert forget("n/KEY").returncode == 0 and not files()
+    result = forget("n/KEY")
+    assert "This deletes 1 saved passphrase. Your GPG keys stay." in result.stdout, result.stdout
+    assert result.returncode == 0 and not files()
 
     # "Never" is undone: saving is offered again.
     never("n/KEY")
     agent = Agent(pins=["typed"])
     agent.getpin()
     asked_nothing(agent)
-    assert forget().returncode == 0
+    assert "This deletes 1 \"Never\" choice. Your" in forget().stdout and not files()
     save()
 
     # Everything, also what cannot be read, such as a former account's or unfinished files.
