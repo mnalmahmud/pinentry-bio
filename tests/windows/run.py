@@ -92,6 +92,11 @@ if len(sys.argv) > 1:
     run(*inside, f"mkdir -m 700 -p ~/.gnupg; echo '{line}' >~/.gnupg/gpg-agent.conf; echo test >~/message")
     # Here systemd starts the agent, without our environment.
     run(*inside, "systemctl --user import-environment WSLENV FAKE_DIR HELLO_DIR")
+    settings.write_text(settings.read_text() + "log_level = 'trace'\n")  # DEBUG
+    run(*inside, "printf 'debug ipc\\nlog-file /tmp/agent.log\\nverbose\\n' >>~/.gnupg/gpg-agent.conf")
+    try: flow("WSL", lambda command: run(*inside, "cd; " + command))
+    except AssertionError as error: print(error)
+    print(run(*inside, "tail -45 /tmp/agent.log; journalctl -b --no-pager | grep -i 'gpg\\|pinentry' | tail -30"))
     flow("WSL", lambda command: run(*inside, "cd; " + command))
     # Without systemd, the agent outlives the terminal it came from, and must still reach Windows.
     run(*inside, "systemctl --user mask --now gpg-agent.socket gpg-agent.service; gpgconf --kill gpg-agent; "
