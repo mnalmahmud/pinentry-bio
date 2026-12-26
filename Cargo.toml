@@ -9,7 +9,7 @@ repository = "https://github.com/mnalmahmud/pinentry-bio"
 
 [dependencies]
 anyhow = "1.0.102"
-nix = { version = "0.31.3", features = ["dir", "fs", "mman", "process", "resource", "signal", "user"] }
+nix = { version = "0.32.0", features = ["dir", "fs", "mman", "process", "resource", "signal", "user"] }
 serde = { version = "1.0.228", features = ["derive"] }
 sha2 = "0.10.9"
 tokio = { version = "1.42.0", features = ["io-util", "macros", "net", "process", "rt", "signal", "sync", "time"] }
