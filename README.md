@@ -14,15 +14,12 @@ Works on Linux, FreeBSD, OpenBSD and macOS. **Still new:** nobody has tried Touc
 
 | System | Command |
 | --- | --- |
-| Debian, Ubuntu | `sudo apt install libtss2-dev` |
-| Fedora | `sudo dnf install tpm2-tss` |
-| Arch | `sudo pacman -S tpm2-tss` |
-| Gentoo | `sudo emerge app-crypt/tpm2-tss` |
+| Linux | nothing else |
 | FreeBSD | `sudo pkg install tpm2-tss polkit dbus` |
 | OpenBSD | `doas pkg_add polkit dbus` |
 | macOS | `brew install pinentry-mac` |
 
-**2. Install pinentry-bio.** On Linux, the archive needs glibc 2.39 or newer, as in Debian 13 and Ubuntu 24.04; on an older system, [build it yourself](#build-it-yourself). Download the archive for your system from the [releases](https://github.com/mnalmahmud/pinentry-bio/releases), unpack it, and run this in its folder:
+**2. Install pinentry-bio.** Download the archive for your system from the [releases](https://github.com/mnalmahmud/pinentry-bio/releases), unpack it, and run this in its folder:
 
 ```sh
 sudo ./install.sh
@@ -94,7 +91,7 @@ Then run `gpgconf --kill gpg-agent`, open a new terminal, and add your key with 
 
 ### Build it yourself
 
-You need [Rust](https://rustup.rs) 1.98 or newer. Fedora also needs `tpm2-tss-devel`, and FreeBSD `llvm` and `pkgconf`.
+You need [Rust](https://rustup.rs) 1.98 or newer. On Linux, you also need a C compiler, `pkg-config` and the TPM library: `libtss2-dev` on Debian and Ubuntu, `tpm2-tss-devel` on Fedora, `tpm2-tss` on Arch, `app-crypt/tpm2-tss` on Gentoo. FreeBSD needs `llvm` and `pkgconf`.
 
 ```sh
 cargo build --locked --release

@@ -56,7 +56,8 @@ What limits the damage is the line in the system log before each returned passph
 - Without a Polkit agent, a notification asks for the fingerprint reader directly. That needs a notification service.
 - `--purge` on macOS leaves the Keychain alone, so run `--forget` first.
 - With System Integrity Protection off, a Mac saves nothing new, because any program could then read it.
-- The Linux archives need glibc 2.39 or newer, because they are built on Ubuntu 26.04. The release checks it. If that ever fails, change the version there and in the README.
+- The Linux program is static, so it brings its own TPM library, OpenSSL and musl. `.github/build-linux.sh` builds it. A security fix in one of them needs a new release: for the TPM library, change its version and checksum there; the others come from Alpine. Nothing watches for such fixes.
+- A static program only finds accounts in `/etc/passwd`, so it asks `getent` for all others.
 
 ## Entry file format
 

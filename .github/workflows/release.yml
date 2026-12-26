@@ -21,7 +21,9 @@ jobs:
         if: github.event_name == 'push'
         run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml || { echo "the tag is not the version in Cargo.toml"; exit 1; }
       - name: Generate third-party licenses
-        run: mise exec -- cargo metadata --format-version 1 --locked | python3 .github/licenses.py >THIRD-PARTY-LICENSES.txt
+        run: |
+          mise exec -- cargo metadata --format-version 1 --locked | python3 .github/licenses.py >THIRD-PARTY-LICENSES.txt
+          cat .github/licenses-linux.txt >>THIRD-PARTY-LICENSES.txt
       - name: Upload artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

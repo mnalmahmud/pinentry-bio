@@ -203,7 +203,7 @@ if [ -z "$binary" ]; then
 fi
 [ -f "$binary" ] || die "no program to install; run cargo build --release first"
 "$binary" --version >/dev/null || case $system in
-    Linux | FreeBSD) die "$binary cannot start; is the TPM library (tpm2-tss) installed?" ;;
+    FreeBSD) die "$binary cannot start; is the TPM library (tpm2-tss) installed?" ;;
     *) die "$binary cannot start" ;;
 esac
 

@@ -20,7 +20,15 @@ cd "tpm2-tss-$version"
     --disable-policy --disable-doxygen-doc --disable-tcti-mssim --disable-tcti-swtpm --disable-tcti-pcap \
     --disable-tcti-cmd --disable-tcti-libtpms --disable-tcti-spi-helper --disable-tcti-spi-ltt2go \
     --disable-tcti-spidev --disable-tcti-spi-ftdi --disable-tcti-i2c-helper --disable-tcti-i2c-ftdi
-make -s -j"$(nproc)" install
+make -s -j"$(nproc)" install >/tmp/make.log 2>&1 || { tail -50 /tmp/make.log; exit 1; }
+# Its parts need each other in an order that cargo does not keep, so join them.
+cd /opt/tss/lib
+{
+    echo "create all.a"
+    for part in esys sys mu tctildr tcti-device; do echo "addlib libtss2-$part.a"; done
+    echo save
+} | ar -M
+mv all.a libtss2-esys.a
 
 cd /src
 export CARGO_TARGET_DIR=/tmp/target PKG_CONFIG_PATH=/opt/tss/lib/pkgconfig PKG_CONFIG_ALL_STATIC=1
