@@ -14,7 +14,8 @@ import time
 import tty
 from pathlib import Path
 
-from desktop import (Agent, GnuPG, asked_nothing, control, files, saved, start_bus, start_polkit, typed)
+from desktop import (Agent, GnuPG, asked_nothing, check, control, delete_files, files, returns, save, start_bus,
+                     start_polkit, typed)
 from isolation import alice, bob, program, run
 
 device = Path("/dev/tpmrm0")
@@ -104,32 +105,9 @@ class Emulator:
         self.process.wait()
 
 
-def check(uid=alice):
-    return run(program, "--check", uid=uid, FAKE_DIR="/tmp").stdout
-
-
-def returns(pin="right", uid=alice):
-    agent = Agent(uid=uid)
-    assert agent.getpin() == saved(pin)
-    log = agent.bye()
-    assert "GETPIN" not in log and "CONFIRM" not in log
-
-
-def offered(pin="right", uid=alice):
-    """Normal pinentry opens and saving is offered."""
-    agent = Agent(uid=uid, pins=[pin], confirms="ok")
-    assert agent.getpin() == typed(pin)
-    assert "CONFIRM" in agent.bye()
-
-
 def storage(uid=alice):
     [entry] = files(uid)
     return entry.read_bytes()[5]
-
-
-def clear(uid=alice):
-    for file in files(uid):
-        file.unlink()
 
 
 group = os.stat(program).st_gid
@@ -150,7 +128,7 @@ try:
     tpm = chip()
     assert "ok       TPM: works" in check() and "keyring" not in check()
     tpm.used()
-    offered(" p%25 q ")
+    save(" p%25 q ")
     assert storage() == 1
     assert CREATE_PRIMARY in tpm.used()
     [entry] = files()
@@ -179,13 +157,13 @@ try:
     tpm.authorized(0x13A, LOCKOUT, struct.pack(">III", 0, 1000, 1000))
     assert tpm.permanent_attributes() & 0x200, "not locked out"
     returns(" p%25 q ")
-    clear()
-    offered()
+    delete_files()
+    save()
     returns()
 
     # Two users share the chip. Not at once: unlike the real device, a pseudo-terminal
     # has only one stream of answers.
-    offered("bobs", uid=bob)
+    save("bobs", uid=bob)
     returns("bobs", uid=bob)
     returns()
 
@@ -202,34 +180,34 @@ try:
     # No permission is like no TPM, but reported. Its entries cannot be read.
     tpm.allow(False)
     assert "problem  TPM: no permission" in check()
-    offered()
+    save()
     assert storage() == 3
     tpm.allow(True)
     returns()  # from the folder
-    clear()
-    offered()
+    delete_files()
+    save()
     assert storage() == 1
 
     # The chip was cleared: the old entry is useless and replaced.
     tpm.authorized(0x126, LOCKOUT)
-    offered("new")
+    save("new")
     returns("new")
 
     # An owner password stops us making a key. Nothing is saved, or saved elsewhere.
-    clear()
+    delete_files()
     tpm.authorized(0x129, OWNER, struct.pack(">H", 4) + b"word")
     assert "owner password" in check()
-    offered()
+    save()
     assert not files()
     tpm.close()
 
     # With the standard key, of either kind, an owner password does not matter.
     for kind in (["--ecc"], []):
-        clear()
+        delete_files()
         tpm = chip(standard_key=kind)
         tpm.authorized(0x129, OWNER, struct.pack(">H", 4) + b"word")
         tpm.used()
-        offered()
+        save()
         returns()
         used = tpm.used()
         assert UNSEAL in used and CREATE_PRIMARY not in used and storage() == 1
@@ -238,11 +216,11 @@ try:
         stolen = files()[0].read_bytes()
         tpm.close()
         tpm = chip(standard_key=kind)
-        offered("typed")
+        save("typed")
         assert files()[0].read_bytes() != stolen
         gnupg = GnuPG()
         try:
-            clear()
+            delete_files()
             assert gnupg.sign("wrong\nright", "ok") == (True, 2, 1) and storage() == 1
             assert gnupg.sign() == (True, 0, 0)
         finally:

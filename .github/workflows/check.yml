@@ -25,14 +25,7 @@ jobs:
       - run: mise run test
       - run: mise run build
       - if: runner.os == 'Linux'
-        run: |
-          python3 tests/gpg_agent.py
-          failed=
-          for suite in install saving keyring tpm fingerprint manage; do
-            echo "== $suite"
-            sudo python3 "tests/isolated/$suite.py" target/debug/pinentry-bio || failed="$failed $suite"
-          done
-          [ -z "$failed" ] || { echo "failed:$failed"; exit 1; }
+        run: sudo python3 tests/isolated/run.py
       - if: runner.os == 'macOS'
         run: python3 tests/machine/mac.py
   confined:

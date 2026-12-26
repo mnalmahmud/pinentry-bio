@@ -10,8 +10,7 @@ What the code alone does not tell you.
 mise run lint
 mise run test
 mise run build
-python3 tests/gpg_agent.py   # a real gpg-agent with a throwaway key
-for suite in tests/isolated/{install,saving,keyring,tpm,fingerprint,manage}.py; do python3 $suite; done
+python3 tests/isolated/run.py
 ```
 
 The last line needs Linux, `dbus-daemon`, `swtpm`, and Python with `dbus` and `gi`. It uses private mounts, so your system is not changed.

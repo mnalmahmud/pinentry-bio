@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A scripted normal pinentry for proxy.rs. It records what it receives in FAKE_DIR."""
+"""A scripted normal pinentry for all tests. It records what it receives in FAKE_DIR."""
 import os, signal, sys, time
 here = os.environ["FAKE_DIR"]
 def note(name, data):
@@ -18,13 +18,13 @@ while line := sys.stdin.buffer.readline():
     if word == b"" or word.startswith(b"#"): continue
     if word == b"GETPIN":
         pins = os.path.join(here, "pins")
-        if os.path.exists(pins):  # gpg_agent.py: one answer per line, used in order
+        if os.path.exists(pins):  # one answer per line, used in order
             first, *rest = open(pins).read().splitlines()
             with open(pins, "w") as f: f.write("\n".join(rest))
             send(b"D " + first.encode() + b"\nOK\n")
         else:
             send(b"S STATUS kept\nD a%25b\nOK\n")
-    elif word == b"CONFIRM":  # saving.py: one answer per line, used in order
+    elif word == b"CONFIRM":  # one answer per line, used in order
         with open(os.path.join(here, "confirms")) as f: first, *rest = f.read().split()
         with open(os.path.join(here, "confirms"), "w") as f: f.write(" ".join(rest))
         send({"ok": b"OK\n", "third": b"ERR 83886194 no\n", "cancel": b"ERR 83886179 no\n",
@@ -32,7 +32,9 @@ while line := sys.stdin.buffer.readline():
     elif line.strip() == b"GETINFO flavor":
         send(b"D " + os.environ.get("FAKE_FLAVOR", "qt").encode() + b"\nOK\n")
     elif word == b"HANG":
-        note("hanging", b"x"); time.sleep(60)
+        note("hanging", b"x")
+        # Python misses a signal that comes just before a sleep starts, until that sleep ends.
+        for _ in range(600): time.sleep(0.1)
     elif word == b"DIE": os._exit(3)
     elif word == b"ASK":
         send(b"INQUIRE QUALITY x\n")

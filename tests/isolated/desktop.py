@@ -98,10 +98,15 @@ def saved(pin):
     return ["S PASSWORD_FROM_CACHE\n", *typed(pin)]
 
 
+def drain(log):
+    """What was noted since the last call."""
+    text = log.read_text() if log.exists() else ""
+    log.write_text("")
+    return text
+
+
 def polkit_calls():
-    text = calls.read_text() if calls.exists() else ""
-    calls.write_text("")
-    return text.splitlines()
+    return drain(calls).splitlines()
 
 
 def wait_until(condition):
@@ -114,6 +119,23 @@ def wait_until(condition):
 def files(uid=alice):
     folder = state / str(uid)
     return sorted(folder.iterdir()) if folder.exists() else []
+
+
+def delete_files(uid=alice):
+    for file in files(uid):
+        file.unlink()
+
+
+def check(uid=alice):
+    return run(program, "--check", uid=uid, FAKE_DIR="/tmp").stdout
+
+
+def returns(pin="right", **options):
+    """The saved passphrase comes back, and normal pinentry asks nothing."""
+    agent = Agent(**options)
+    assert agent.getpin() == saved(pin)
+    log = agent.bye()
+    assert "GETPIN" not in log and "CONFIRM" not in log, log
 
 
 def save(pin="right", **options):
@@ -186,7 +208,9 @@ class GnuPG:
         self.write("confirms", confirms)
         self.write("log", "")
         ok = self.gpg("--output", self.root / "sig", "--detach-sign", self.root / "message").returncode == 0
+        assert not ok or self.gpg("--verify", self.root / "sig", self.root / "message").returncode == 0
         log = (self.root / "log").read_text()
+        assert "SETKEYINFO n/" not in log and "allow-external-password-cache" not in log, log
         return ok, log.count("GETPIN"), log.count("CONFIRM")
 
 

@@ -9,14 +9,9 @@ import socket
 import time
 from pathlib import Path
 
-from desktop import (Agent, GnuPG, asked_nothing, calls, control, files, polkit_calls, save, saved,
-                     start_bus, start_polkit, typed, wait_until)
-from isolation import alice, bob, fake, program, run
-
-
-def forget():
-    for file in files():
-        file.unlink()
+from desktop import (Agent, GnuPG, asked_nothing, calls, check, control, delete_files, files, polkit_calls,
+                     returns, save, saved, start_bus, start_polkit, typed, wait_until)
+from isolation import bob, fake, program
 
 
 bus = start_bus("/run/dbus/system_bus_socket")
@@ -98,7 +93,7 @@ try:
     agent = Agent(pins=["typed"])
     assert agent.getpin() == typed("typed")
     asked_nothing(agent)
-    assert "problem  approval" in run(program, "--check", uid=alice, FAKE_DIR="/tmp").stdout
+    assert "problem  approval" in check()
     polkit = start_polkit()
 
     # Another user has no such entry. Other forms of the key are other keys.
@@ -115,9 +110,7 @@ try:
     agent.ask("SETERROR Bad")
     agent.getpin()
     agent.bye()
-    agent = Agent()
-    assert agent.getpin() == saved("fresh")
-    agent.bye()
+    returns("fresh")
     polkit_calls()
 
     # "Never" for a damaged one also ends the approval prompts.
@@ -130,7 +123,7 @@ try:
     agent = Agent(pins=["typed"])
     assert agent.getpin() == typed("typed") and not polkit_calls()
     asked_nothing(agent)
-    forget()
+    delete_files()
     save("fresh")
 
     # Broken settings may have meant "off": nothing is returned or offered, and normal
@@ -200,9 +193,9 @@ try:
             agent.getpin()
             asked_nothing(agent)
             assert len(files()) == 1
-            forget()
+            delete_files()
     save(FAKE_FLAVOR="gnome3")
-    forget()
+    delete_files()
 
     # Two saves at once leave one whole entry.
     agents = [Agent(pins=[pin], confirms="ok") for pin in ("one", "two")]
@@ -217,12 +210,14 @@ try:
     agent = Agent()
     assert agent.getpin() in (saved("one"), saved("two"))
     agent.bye()
-    forget()
+    delete_files()
 
     # The real gpg-agent: save, restart, sign without typing, then a changed passphrase.
     gnupg = GnuPG()
     try:
         polkit_calls()
+        # A third wrong one ends like a right one, but may not be saved.
+        assert gnupg.sign("wrong\nwrong\nwrong", "ok") == (False, 3, 0) and not files()
         assert gnupg.sign("wrong\nright", "ok") == (True, 2, 1)
         assert len(files()) == 1 and not polkit_calls()
         assert gnupg.sign() == (True, 0, 0)

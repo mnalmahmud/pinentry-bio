@@ -91,63 +91,24 @@ def signs_with_gnupg():
     run("gpgconf", "--kill", "all", **as_alice)
 
 
-# GLib without Python's gi, which would be one more package to install.
-LOOP = """import ctypes, dbus, dbus.service, dbus.mainloop.glib, glob
-dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
-glib = ctypes.CDLL([*glob.glob("/usr/local/lib/libglib-2.0.so.*"), "libglib-2.0.so.0"][0])
-glib.g_main_loop_new.restype = ctypes.c_void_p
-def loop(): glib.g_main_loop_run(ctypes.c_void_p(glib.g_main_loop_new(None, 0)))
-kept = []
-def soon(action):
-    kept.append(ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p)(lambda _: action() or 0))
-    glib.g_timeout_add(50, kept[-1], None)
-"""
-
-# A fingerprint reader, asked directly when no program shows Polkit's dialog.
-READER = LOOP + """F = "net.reactivated.Fprint"
-bus = dbus.SystemBus()
-name = dbus.service.BusName(F, bus)
-class Manager(dbus.service.Object):
-    @dbus.service.method(F + ".Manager", "", "o")
-    def GetDefaultDevice(self): return dbus.ObjectPath("/net/reactivated/Fprint/Device/0")
-class Reader(dbus.service.Object):
-    @dbus.service.method(F + ".Device", "s", "as")
-    def ListEnrolledFingers(self, user): return ["right-thumb"]
-    @dbus.service.method(F + ".Device", "s")
-    def Claim(self, user): pass
-    @dbus.service.method(F + ".Device")
-    def Release(self): pass
-    @dbus.service.method(F + ".Device", "s")
-    def VerifyStart(self, finger): soon(lambda: self.VerifyStatus("verify-match", True))
-    @dbus.service.method(F + ".Device")
-    def VerifyStop(self): pass
-    @dbus.service.signal(F + ".Device", "sb")
-    def VerifyStatus(self, result, done): pass
-Manager(bus, "/net/reactivated/Fprint/Manager"); reader = Reader(bus, "/net/reactivated/Fprint/Device/0")
-print("ready", flush=True)
-loop()"""
-DESKTOP = LOOP + """N = "org.freedesktop.Notifications"
-bus = dbus.SessionBus()
-name = dbus.service.BusName(N, bus)
-class Desktop(dbus.service.Object):
-    @dbus.service.method(N, "susssasa{sv}i", "u")
-    def Notify(self, app, replaces, icon, title, text, actions, hints, expires): return 7
-    @dbus.service.method(N, "u")
-    def CloseNotification(self, id): print("closed", id, flush=True)
-desktop = Desktop(bus, "/org/freedesktop/Notifications")
-print("ready", flush=True)
-loop()"""
-
-
 def returns_after_a_finger(key):
-    reader = subprocess.Popen(["python3", "-c", READER], stdout=subprocess.PIPE, text=True)
-    desktop = subprocess.Popen(["python3", "-c", DESKTOP], stdout=subprocess.PIPE, text=True, **as_alice)
+    """The reader is asked directly when no program shows Polkit's dialog."""
+    folder = Path("/tmp/reader")
+    folder.mkdir()
+    (folder / "script").write_text("verify-match")
+    (folder / "log").touch()
+    (folder / "log").chmod(0o666)
+    command = ["python3", "-c", (tests / "fake_reader.py").read_text(), folder]  # alice may not reach the file
+    reader = subprocess.Popen([*command, "reader"], stdout=subprocess.PIPE, text=True)
+    desktop = subprocess.Popen([*command, "desktop"], stdout=subprocess.PIPE, text=True, **as_alice)
     assert reader.stdout.readline() == desktop.stdout.readline() == "ready\n"
     returns(key)
-    assert desktop.stdout.readline() == "closed 7\n"
+    time.sleep(1)  # the notification is closed last
+    noted = (folder / "log").read_text()
     for process in (reader, desktop):
         process.kill()
         process.wait()
+    assert "VerifyStart any\n" in noted and "Release\n" in noted and "Close 7\n" in noted, noted
 
 
 def approve_all(rule):

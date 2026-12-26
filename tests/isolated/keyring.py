@@ -14,14 +14,14 @@ import time
 
 from pathlib import Path
 
-from desktop import (Agent, GnuPG, asked_nothing, control, files, forget, saved, start_bus,
+from desktop import (Agent, GnuPG, asked_nothing, check, control, drain, files, forget, returns, save, start_bus,
                      start_polkit, typed, wait_until)
-from isolation import alice, program, run
+from isolation import alice
 
 mode = Path("/usr/local/share/keyring-mode")
 items = Path("/usr/local/share/keyring-items")
 log = Path("/usr/local/share/keyring-log")
-ADDRESS = "unix:path=/run/dbus/session"
+ADDRESS = os.environ["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=/run/dbus/session"
 
 FAKE_KEYRING = f'''
 import json, os, sys, dbus, dbus.lowlevel, dbus.service, dbus.mainloop.glib
@@ -109,8 +109,7 @@ GLib.MainLoop().run()
 
 
 def start_keyring():
-    process = subprocess.Popen([sys.executable, "-c", FAKE_KEYRING], stdout=subprocess.PIPE, text=True,
-                               env={**os.environ, "DBUS_SESSION_BUS_ADDRESS": ADDRESS})
+    process = subprocess.Popen([sys.executable, "-c", FAKE_KEYRING], stdout=subprocess.PIPE, text=True)
     assert process.stdout.readline() == "ready\n"
     return process
 
@@ -119,47 +118,20 @@ def stored():
     return json.loads(items.read_text())
 
 
-def noted():
-    text = log.read_text() if log.exists() else ""
-    log.write_text("")
-    return text
-
-
-def agent(**options):
-    return Agent(**{"DBUS_SESSION_BUS_ADDRESS": ADDRESS, **options})
-
-
-def returns(pin):
-    session = agent()
-    assert session.getpin() == saved(pin)
-    log = session.bye()
-    assert "GETPIN" not in log and "CONFIRM" not in log
-
-
 def falls_back(**options):
     """Normal pinentry opens, the entry stays and nothing is asked."""
     before = [file.read_bytes() for file in files()]
-    session = agent(pins=["typed"], **options)
+    session = Agent(pins=["typed"], **options)
     assert session.getpin() == typed("typed")
     asked_nothing(session)
     assert before and [file.read_bytes() for file in files()] == before
 
 
-def replace(pin):
-    session = agent(pins=[pin], confirms="ok")
-    assert session.getpin() == typed(pin)
-    assert "CONFIRM" in session.bye()
-
-
 def clear(**options):
-    session = agent(key=None, **options)
+    session = Agent(key=None, **options)
     session.ask("CLEARPASSPHRASE n/KEY")
     session.bye()
     assert not files()
-
-
-def check():
-    return run(program, "--check", uid=alice, FAKE_DIR="/tmp", DBUS_SESSION_BUS_ADDRESS=ADDRESS).stdout
 
 
 class RealKde:
@@ -203,50 +175,50 @@ processes = [start_bus("/run/dbus/system_bus_socket"), start_bus("/run/dbus/sess
 try:
     # No keyring is running: the folder is used, and still works once one is.
     assert "keyring: not running" in check()
-    replace("folder")
+    save("folder")
     [entry] = files()
     assert entry.read_bytes()[5] == 3
     keyring = start_keyring()
     processes.append(keyring)
     assert "keyring: running" in check()
     returns("folder")
-    assert not noted()
+    assert not drain(log)
 
     # A keyring that never answers may not keep GnuPG waiting for good. It is given a minute,
     # so look at the result further down.
     mode.write_text("silent")
-    silent, asked = agent(key="n/SILENT", pins=["typed"], confirms="ok"), time.monotonic()
+    silent, asked = Agent(key="n/SILENT", pins=["typed"], confirms="ok"), time.monotonic()
     silent.getpin()
     silent.process.stdin.write("BYE\n")
     silent.process.stdin.close()
     wait_until(lambda: "Prompt" in log.read_text())
     mode.write_text("open")
-    noted()
+    drain(log)
 
     # Clearing, then saving in the keyring. It learns neither the passphrase nor the key's name.
     clear()
-    replace(" se%25cret ")
+    save(" se%25cret ")
     [entry] = files()
     [item] = stored().values()
     assert entry.read_bytes()[5] == 2 and item["value"] not in entry.read_bytes().hex()
-    received = noted()
+    received = drain(log)
     assert "CreateItem" in received and "se%cret" not in received and "n/KEY" not in received
     assert "se%cret" not in bytes.fromhex(item["value"]).decode("latin1")
     returns(" se%25cret ")
     good = entry.read_bytes(), items.read_text()
 
     # Nothing is asked of the keyring before approval.
-    noted()
+    drain(log)
     control.write_text("no")
     falls_back()
-    assert not noted()
+    assert not drain(log)
     control.write_text("yes")
 
     # Locked, also when it hides its items until then.
     for state in ("locked", "hidden"):
         mode.write_text(state)
         returns(" se%25cret ")
-        assert noted().count("Prompt") == 1 and mode.read_text() == "open"
+        assert drain(log).count("Prompt") == 1 and mode.read_text() == "open"
 
     # Not unlocked, broken, or gone: the entry may still be fine, so nothing is offered.
     for state in ("dismissed", "fake-success", "hang"):
@@ -266,60 +238,59 @@ try:
     for damage in (lambda: alter(lambda value: f"{int(value[:2], 16) ^ 1:02x}" + value[2:]), lambda: alter(lambda _: old["value"]),
                    lambda: alter(lambda _: ""), lambda: items.write_text("{}")):
         damage()
-        replace("fresh")
+        save("fresh")
         assert len(stored()) == 1 and len(files()) == 1
         returns("fresh")
 
     # Clearing never shows a prompt, and the entry goes even if the keyring cannot help.
     for state in ("open", "locked"):
         mode.write_text(state)
-        noted()
+        drain(log)
         clear()
-        assert not stored() and not noted()
+        assert not stored() and not drain(log)
         mode.write_text("open")
-        replace("again")
+        save("again")
     clear(DBUS_SESSION_BUS_ADDRESS="")
     assert len(stored()) == 1
     items.write_text("{}")
 
     # --forget also deletes the keyring's copies: for one key, or all, even leftover ones.
     grip = "A1" * 20
-    bus = {"DBUS_SESSION_BUS_ADDRESS": ADDRESS}
     for key in (f"n/{grip}", "n/KEY"):
-        session = agent(key=key, pins=["typed"], confirms="ok")
+        session = Agent(key=key, pins=["typed"], confirms="ok")
         session.getpin()
         session.bye()
     before = len(stored())
-    result = forget(grip, **bus)
+    result = forget(grip)
     assert result.returncode == 0 and "kept" not in result.stdout, result.stdout
     assert len(files()) == 1 and len(stored()) == before - 1
-    noted()
-    assert forget(**bus).returncode == 0 and not files() and not stored() and "Prompt" not in noted()
-    replace("typed")
+    drain(log)
+    assert forget().returncode == 0 and not files() and not stored() and "Prompt" not in drain(log)
+    save("typed")
     mode.write_text("asks-to-delete")
-    result = forget(**bus)
+    result = forget()
     assert result.returncode == 0 and "kept its encrypted copies" in result.stdout, result.stdout
-    assert not files() and len(stored()) == 1 and "Prompt" not in noted()
+    assert not files() and len(stored()) == 1 and "Prompt" not in drain(log)
     mode.write_text("open")
     items.write_text("{}")
 
     # Saving fails: the passphrase was still used, and nothing goes to the folder instead.
     for state in ("dismissed", "fake-success", "refuses", "forgets", "no-default", "hang"):
         mode.write_text(state)
-        replace("typed")
+        save("typed")
         assert not files() and not stored(), state
     mode.write_text("open")
-    session = agent(pins=["typed"], confirms="ok", DBUS_SESSION_BUS_ADDRESS="tcp:host=localhost,port=1")
+    session = Agent(pins=["typed"], confirms="ok", DBUS_SESSION_BUS_ADDRESS="tcp:host=localhost,port=1")
     session.getpin()
     session.bye()
     assert not files()
     mode.write_text("locked")
-    replace("unlocked")
+    save("unlocked")
     returns("unlocked")
     clear()
 
     # The real gpg-agent hands the session bus on to us.
-    gnupg = GnuPG(DBUS_SESSION_BUS_ADDRESS=ADDRESS)
+    gnupg = GnuPG()
     try:
         assert gnupg.sign("wrong\nright", "ok") == (True, 2, 1) and len(stored()) == 1
         assert gnupg.sign() == (True, 0, 0)
@@ -336,7 +307,7 @@ try:
     if shutil.which("ksecretd"):
         kde = RealKde()
         processes.append(kde.process)
-        replace(" se%25cret ")
+        save(" se%25cret ")
         [entry] = files()
         assert entry.read_bytes()[5] == 2
         returns(" se%25cret ")
@@ -348,15 +319,15 @@ try:
         processes.append(kde.process)
         returns(" se%25cret ")
         clear()
-        replace("second")
+        save("second")
         returns("second")
-        assert "kept" not in forget(DBUS_SESSION_BUS_ADDRESS=ADDRESS).stdout and not files()
+        assert "kept" not in forget().stdout and not files()
         assert "pinentry-bio" not in Path(kde.home, ".local/share/kwalletd/kdewallet_attributes.json").read_text()
-        replace("lost")
+        save("lost")
         kde.stop()  # before it writes
         kde.start()
         processes.append(kde.process)
-        replace("saved again")
+        save("saved again")
         returns("saved again")
         clear()
         kde.stop()
