@@ -20,8 +20,10 @@ def denials():
     time.sleep(0.3)
     log = run("journalctl", "-b", "-o", "cat", "--cursor-file=/tmp/cursor")  # from the kernel and from D-Bus
     lines = {line for line in log.splitlines() if re.search("avc: +denied|DENIED|USER_AVC", line) and "pinentry" in line}
-    # Asked on every change of type, and refusing them is what cleans the environment.
-    return [line for line in lines if not re.search(r"\{ (noatsecure|rlimitinh|siginh| )+ \}", line)]
+    # Asked on every change of type, and refusing them is what cleans the environment. The last
+    # one is for the name of what started the program: login, which it does not need.
+    expected = r"\{ (noatsecure|rlimitinh|siginh| )+ \}|\{ search \} .* dev=\"proc\" .*:local_login_t:"
+    return [line for line in lines if not re.search(expected, line)]
 
 
 run("useradd", "-m", "-u", str(uid), "-s", "/bin/bash", "alice")
