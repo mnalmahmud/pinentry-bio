@@ -1,0 +1,89 @@
+name: Check
+on:
+  push:
+    branches: [main] # pull requests and release.yml run it too
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, ubuntu-26.04-arm, macos-26-intel, macos-26]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libtss2-dev pkg-config gnupg python3 python3-dbus python3-gi dbus acl swtpm swtpm-tools
+      - run: mise run lint
+      - run: mise run test
+      - run: mise run build
+      - if: runner.os == 'Linux'
+        run: |
+          python3 tests/gpg_agent.py
+          failed=
+          for suite in install saving keyring tpm fingerprint manage; do
+            echo "== $suite"
+            sudo python3 "tests/isolated/$suite.py" target/debug/pinentry-bio || failed="$failed $suite"
+          done
+          [ -z "$failed" ] || { echo "failed:$failed"; exit 1; }
+      - if: runner.os == 'macOS'
+        run: python3 tests/machine/mac.py
+  confined:
+    # SELinux and AppArmor enforcing, each in a virtual machine with its own kernel.
+    runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [fedora, ubuntu, debian]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
+      - run: sudo apt-get update && sudo apt-get install -y libtss2-dev pkg-config podman qemu-system-x86 swtpm
+      - run: sudo chmod 666 /dev/kvm
+      - run: mise run build
+      - run: tests/machine/vm.sh ${{ matrix.system }}
+  selinux:
+    # Who can reach saved entries in Fedora's policy, also for confined users.
+    runs-on: ubuntu-26.04
+    container: registry.fedoraproject.org/fedora:45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: dnf -y -q install selinux-policy-targeted policycoreutils setools-console libselinux-utils
+      - run: tests/machine/selinux.sh
+  # The BSDs run in virtual machines. There mise comes from their packages, not from an action.
+  freebsd:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: vmactions/freebsd-vm@ce0e1b31d546d0c27ad43c9ec18f10bca2487915 # v1.6.1
+        with:
+          release: '15.2'
+          prepare: pkg install -y mise curl llvm pkgconf tpm2-tss dbus polkit gnupg gnome-keyring python3 $(pkg rquery -x %n '^py31[0-9]-dbus$')
+          run: mise trust && mise run test && mise run build && python3 tests/machine/bsd.py
+  openbsd:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: vmactions/openbsd-vm@f1ca8bc8ecc5b6ef7218e5b914836e067e1546d3 # v1.4.9
+        with:
+          release: '8.0'
+          # No mise here: see "To tidy later" in DEVELOPMENT.md.
+          prepare: pkg_add -I rust dbus polkit gnupg gnome-keyring py3-dbus
+          run: |
+            ulimit -d unlimited
+            cargo test --locked && cargo build --locked && python3 tests/machine/bsd.py

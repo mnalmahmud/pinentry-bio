@@ -1,0 +1,78 @@
+//! Connections to D-Bus.
+use anyhow::{Context as _, Result};
+use std::time::Duration;
+use zbus::{Connection, DynamicType, Message, Proxy, connection::Builder};
+
+pub const CALL_LIMIT: Duration = Duration::from_secs(5);
+/// Fixed on purpose: an address from the environment could lead to a fake Polkit.
+const SYSTEM: &str = "unix:path=/var/run/dbus/system_bus_socket";
+
+pub async fn system() -> Result<Connection> {
+    connect(SYSTEM).await.context("cannot reach the system bus")
+}
+
+/// `None` if this user has no session bus.
+pub async fn session() -> Result<Option<Connection>> {
+    let Some(address) = std::env::var_os("DBUS_SESSION_BUS_ADDRESS").filter(|a| !a.is_empty())
+    else {
+        return Ok(None);
+    };
+    let address = address.to_str().filter(|address| is_plain(address));
+    let address = address.context("only plain socket addresses are allowed for the session bus")?;
+    let bus = connect(address).await;
+    Ok(Some(bus.context("cannot reach the session bus")?))
+}
+
+async fn connect(address: &str) -> Result<Connection> {
+    let connecting = tokio::time::timeout(CALL_LIMIT, Builder::address(address).build());
+    Ok(connecting.await.context("no answer")??)
+}
+
+pub async fn call<B>(object: &Proxy<'_>, method: &'static str, body: &B) -> Result<Message>
+where
+    B: serde::Serialize + DynamicType + Sync,
+{
+    tokio::time::timeout(CALL_LIMIT, object.call_method(method, body))
+        .await
+        .with_context(|| format!("no answer to {method}"))?
+        .with_context(|| format!("{method} failed"))
+}
+
+/// Where the two buses listen, for a sandbox that limits files by path.
+#[cfg(target_os = "openbsd")]
+pub fn sockets() -> Vec<std::path::PathBuf> {
+    let session = std::env::var("DBUS_SESSION_BUS_ADDRESS").unwrap_or_default();
+    [SYSTEM, &session]
+        .into_iter()
+        .filter_map(|address| address.strip_prefix("unix:path=")?.split(',').next())
+        .map(Into::into)
+        .collect()
+}
+
+/// Other kinds of address can run a command.
+fn is_plain(address: &str) -> bool {
+    (address.starts_with("unix:path=") || address.starts_with("unix:abstract="))
+        && !address.contains(';')
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_plain_addresses() {
+        for good in [
+            "unix:path=/run/user/1/bus",
+            "unix:abstract=/tmp/dbus-x,guid=1",
+        ] {
+            assert!(super::is_plain(good));
+        }
+        for bad in [
+            "unixexec:path=/bin/sh",
+            "autolaunch:",
+            "tcp:host=localhost,port=1",
+            "unix:path=/x;unixexec:path=/bin/sh",
+            "unix:runtime=yes",
+        ] {
+            assert!(!super::is_plain(bad));
+        }
+    }
+}

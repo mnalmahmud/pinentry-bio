@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+"""Tests install.sh and the protected folder.
+
+Usage: tests/isolated/install.py [path to pinentry-bio]
+"""
+import grp
+import os
+import subprocess
+import tempfile
+from pathlib import Path
+
+from isolation import Session, alice, binary, bob, fake, mode, policies, program, readable, repo, run, state
+
+
+def install(*args, ok=True, **env):
+    result = run(repo / "install.sh", *args, **env)
+    assert (result.returncode == 0) == ok, result.stdout
+    return result.stdout
+
+
+def check(uid, expected, ok, **options):
+    result = run(program, "--check", uid=uid, **options)
+    assert expected in result.stdout and (result.returncode == 0) == ok, result.stdout
+    return result.stdout
+
+
+# Install, then upgrade. A plain file stands in for the TPM, whose other users keep their access.
+tpm = Path("/dev/tpmrm0")
+rule = Path("/etc/udev/rules.d/70-pinentry-bio.rules")
+access = lambda: run("getfacl", "-cpE", tpm).stdout.split()
+tpm.touch()
+os.chown(tpm, 0, alice)
+tpm.chmod(0o660)
+output = install(binary, SUDO_USER="alice")
+assert "is protected" in output, output
+assert "SELinux module" not in output and not Path("/etc/apparmor.d/pinentry-bio").exists(), "changed the real system"
+group = grp.getgrnam("_pinentrybio").gr_gid
+assert mode(program) == (0o2755, 0, group)
+assert mode(state) == (0o1770, 0, group)
+policy = policies / "io.github.mnalmahmud.pinentry-bio.policy"
+assert mode(policy)[0] == 0o644
+assert access() == ["user::rw-", "group::rw-", "group:_pinentrybio:rw-", "mask::rw-", "other::---"], access()
+assert os.stat(tpm).st_gid == alice and "/setfacl -m g:_pinentrybio:rw /dev/%k" in rule.read_text()
+checked = run("udevadm", "verify", rule)
+assert checked.returncode == 0 or "Unknown command" in checked.stdout, checked.stdout
+tpm.unlink()
+config = Path("/etc/pinentry-bio/config.toml")
+config.write_text(f'pinentry = "{fake}"\nlog_level = "warn"\n')
+
+# A session makes the folder, keeps no rights, cannot be inspected and passes none on.
+session = Session(alice, DBUS_SYSTEM_BUS_ADDRESS="unix:path=/evil", TSS2_TCTI="evil", KEPT="1")
+for pid in (session.process.pid, session.child):
+    status = Path(f"/proc/{pid}/status").read_text()
+    assert f"Gid:\t{alice}\t{alice}\t{alice}\t{alice}\n" in status, status
+limits = Path(f"/proc/{session.process.pid}/limits").read_text()
+assert [l for l in limits.splitlines() if l.startswith("Max core")][0].split()[4:6] == ["0", "0"], limits
+status = Path(f"/proc/{session.process.pid}/status").read_text()
+if "landlock" in Path("/sys/kernel/security/lsm").read_text():  # sandboxed, with no thread left out
+    assert "NoNewPrivs:\t1" in status and "Threads:\t1\n" in status, status
+assert not readable(session.process.pid, alice)
+assert readable(session.child, alice)  # shows that the line above means something
+environment = Path(f"/proc/{session.child}/environ").read_text()
+assert "KEPT=1" in environment and "evil" not in environment
+assert not session.end()
+own = state / str(alice)
+assert mode(own)[:2] == (0o700, alice)
+
+# Only pinentry-bio gets in, even though alice owns the folder.
+entry = own / "entry"
+entry.write_text("PBIOsecret = 1\n")
+os.chown(entry, alice, alice)
+entry.chmod(0o600)
+for uid in (alice, bob):
+    for command in (("ls", state), ("ls", own), ("cat", entry), ("rm", "-rf", own)):
+        assert run(*command, uid=uid).returncode != 0, (uid, command)
+assert entry.exists()
+Session(bob).end()
+assert mode(state / str(bob))[:2] == (0o700, bob)
+
+# --config cannot be used to read an entry, directly or through a link.
+link = Path("/usr/local/share/link")
+link.symlink_to(entry)
+for path in (entry, link):
+    output = run(program, "--config", path, "--check", uid=alice).stdout
+    assert "Permission denied" in output and "secret" not in output, output
+
+# An upgrade keeps entries and configuration, and an extra name for the old program loses its rights.
+before = config.read_text()
+old = Path("/usr/local/old")
+os.link(program, old)
+install(binary)
+assert entry.exists() and config.read_text() == before
+assert mode(old)[0] == 0o755 and mode(program)[0] == 0o2755
+
+# Everything unsafe is refused, and normal pinentry still opens.
+fake_env = {"FAKE_DIR": tempfile.mkdtemp(prefix="pbio-")}
+os.chmod(fake_env["FAKE_DIR"], 0o777)
+
+
+PR_SET_NO_NEW_PRIVS = 38
+no_new_privs = ("python3", "-c", "import ctypes, os, sys; "
+                f"assert ctypes.CDLL(None).prctl({PR_SET_NO_NEW_PRIVS}, 1, 0, 0, 0) == 0; "
+                "os.execv(sys.argv[1], sys.argv[1:])")
+
+
+def refused(uid, expected, **options):
+    check(uid, expected, False, **options, **fake_env)
+    # Without real root, /root cannot be searched for a configuration.
+    args = ("--config", config) if uid == 0 else ()
+    assert expected in Session(uid, *args, **options).end()
+
+
+check(alice, "is protected", False, **fake_env)  # no Polkit in this test
+refused(0, "root is never served")
+assert not (state / "0").exists()
+refused(alice, "no group rights", prefix=no_new_privs)
+subprocess.run(["mount", "-o", "remount,nosuid", "/usr/local"], check=True)
+refused(alice, "no group rights")
+subprocess.run(["mount", "-o", "remount,suid", "/usr/local"], check=True)
+
+own.chmod(0o755)
+refused(alice, "unsafe owner or permissions")
+own.chmod(0o700)
+os.chown(own, bob, bob)
+refused(alice, "cannot open")
+os.chown(own, alice, alice)
+moved = state / "moved"
+own.rename(moved)
+own.symlink_to(moved)
+refused(alice, "cannot open")
+own.unlink()
+moved.rename(own)
+
+state.chmod(0o1777)
+refused(alice, "unsafe owner or permissions")
+assert "unexpected type, owner or permissions" in install(binary, ok=False)
+state.chmod(0o1770)
+state.rename("/var/lib/elsewhere")
+refused(alice, "cannot open")
+state.symlink_to("/var/lib/elsewhere")
+refused(alice, "cannot open")
+assert "is a symbolic link" in install(binary, ok=False)
+state.unlink()
+Path("/var/lib/elsewhere").rename(state)
+
+groups = Path("/etc/group").read_text()
+Path("/etc/group").write_text(groups.replace(f"_pinentrybio:x:{group}:", f"_pinentrybio:x:{group}:alice"))
+refused(alice, "is a member of our group")
+assert "Warning: alice" in install(binary)
+Path("/etc/group").write_text(groups)
+check(alice, "is protected", False, **fake_env)  # no Polkit in this test
+
+# A broken configuration is reported by the installer's own check.
+config.write_text("disabled = false\n")
+assert "invalid configuration at line 1" in install(binary, SUDO_USER="alice")
+
+# Uninstall keeps entries; purge does not.
+old.unlink()
+os.link(program, old)
+tpm.touch()
+run("setfacl", "-m", "g:_pinentrybio:rw", tpm)
+install("--uninstall")
+assert not rule.exists() and "group:_pinentrybio:rw-" not in access()
+assert not Path(program).exists() and not policy.exists() and entry.exists() and config.exists()
+assert mode(old)[0] == 0o755
+install(binary)
+assert entry.exists()
+install("--purge")
+assert not any(path.exists() for path in (Path(program), state, config.parent))
+assert "_pinentrybio" not in Path("/etc/group").read_text()
+state.mkdir()  # as after going back to a btrfs snapshot
+install(binary)
+assert mode(state)[0] == 0o1770
+install("--purge")
+
+
+# FreeBSD's part, with its name and tools simulated.
+tools = Path("/usr/local/bin")
+tools.mkdir(exist_ok=True)
+for name, text in (("pw", 'groupadd --system "$2"'), ("service", 'echo "$@" >>/tmp/services')):
+    (tools / name).write_text(f"#!/bin/sh\n{text}\n")
+    (tools / name).chmod(0o755)
+script = Path("/usr/local/share/install.sh")
+script.write_text((repo / "install.sh").read_text().replace("$(uname -s)", "FreeBSD")
+                  .replace("PATH=", f"PATH={tools}:", 1)  # before the real ones
+                  .replace('$(cd "$(dirname "$0")" && pwd)', str(repo)))
+os.makedirs("/var/db", exist_ok=True)
+subprocess.run(["mount", "-t", "tmpfs", "tmpfs", "/var/db"], check=True)
+devfs = Path("/etc/devfs.conf")
+devfs.write_text("link cd0 cdrom\n")
+ours = "own tpm0 root:_pinentrybio # pinentry-bio\nperm tpm0 0660 # pinentry-bio\n"
+for _ in range(2):
+    result = run("sh", script, binary)
+    assert result.returncode == 0 and devfs.read_text() == "link cd0 cdrom\n" + ours, result.stdout
+assert Path("/tmp/services").read_text() == "devfs restart\n"
+assert run("sh", script, "--uninstall").returncode == 0 and devfs.read_text() == "link cd0 cdrom\n"
+devfs.write_text("own tpm0 _tss:_tss\n")
+assert "gives tpm0 to something else" in run("sh", script, binary).stdout
+assert devfs.read_text() == "own tpm0 _tss:_tss\n"
+print("installer and protected folder: passed")

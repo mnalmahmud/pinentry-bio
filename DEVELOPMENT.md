@@ -1,0 +1,103 @@
+# Development notes
+
+What the code alone does not tell you.
+
+## Test
+
+[mise](https://mise.jdx.dev) installs the right Rust. CI runs all of this.
+
+```sh
+mise run lint
+mise run test
+mise run build
+python3 tests/gpg_agent.py   # a real gpg-agent with a throwaway key
+for suite in tests/isolated/{install,saving,keyring,tpm,fingerprint,manage}.py; do python3 $suite; done
+```
+
+The last line needs Linux, `dbus-daemon`, `swtpm`, and Python with `dbus` and `gi`. It uses private mounts, so your system is not changed.
+
+The tests in `tests/machine` use a whole system. `vm.sh fedora`, `ubuntu` or `debian` starts a virtual machine with SELinux or AppArmor, and needs podman, qemu, swtpm and `/dev/kvm`. `bsd.py` and `mac.py` change the computer they run on, so only use them in a throwaway one.
+
+## Rules that must not break
+
+- A failure of ours never costs a passphrase that was typed: normal pinentry opens instead.
+- A passphrase is never written unencrypted, and never saved before GnuPG accepted it.
+- If the TPM or keyring is there but fails, nothing is saved. Never fall back quietly to something weaker. Only a TPM we have no permission for counts as absent, and `--check` reports it.
+- Normal pinentry never gets the real key identifier or the caching option. Otherwise it could save a passphrase itself and later return it without approval.
+- Two rejected passphrases in a row: do not offer to save. GnuPG ends a third failure just like a success.
+- Before a saved passphrase is returned, the system log gets a line. Otherwise malware that got one could hide it by stopping us.
+- The sandbox starts after normal pinentry and the folder are open, and before anything else.
+
+## What it cannot stop
+
+- Root.
+- A program running as you that shows a fake pinentry or approval dialog, or watches you type. With your login password it can approve by itself. On X11 every program can watch you type; Wayland prevents that.
+- A program running as you that starts pinentry-bio itself. If you approve, it has your passphrase for good.
+- A program running as you that deletes entries or saves a wrong one. It cannot read any this way.
+- A program that uses `gpg-agent` while that still remembers a passphrase.
+- Passphrases that normal pinentry saved in the keyring before. They stay there until you delete them.
+- A stolen computer, not only its disk: the thief can start it and use its TPM. Disk encryption prevents that.
+- Old copies of deleted entries in backups and snapshots of `/var/lib/pinentry-bio`, or `/var/db/pinentry-bio` on the BSDs. Only on btrfs does the installer keep them out of system snapshots.
+
+What limits the damage is the line in the system log before each returned passphrase, which other programs of the user cannot prevent. Without systemd it is in `/var/log/auth.log`, `authlog` or `secure`.
+
+## Behaviour that surprises
+
+- Under SELinux or AppArmor, a configuration outside `~/.config/pinentry-bio` and `/etc/pinentry-bio` cannot be read, also through `XDG_CONFIG_HOME` or `--config`.
+- AppArmor only starts a normal pinentry from the usual `bin` folders. For another, add `/path/to/it Ux,` to `/etc/apparmor.d/local/pinentry-bio` and run `install.sh` again.
+- A mistake in the configuration turns saving and returning off until it is fixed.
+- Without a Polkit agent, a notification asks for the fingerprint reader directly. That needs a notification service.
+- `--purge` on macOS leaves the Keychain alone, so run `--forget` first.
+- With System Integrity Protection off, a Mac saves nothing new, because any program could then read it.
+- The Linux archives need glibc, and a system about as new as Debian 13.
+
+## Entry file format
+
+Changing it makes saved passphrases unreadable, so a change needs a new version number. Numbers are big-endian. Variable fields start with a 2-byte length, except the last.
+
+| Field | Size |
+| --- | --- |
+| `PBIO` | 4 bytes |
+| Version, `1` | 1 byte |
+| Storage: 1 TPM, 2 keyring, 3 folder | 1 byte |
+| User ID | 4 bytes |
+| Account name | variable |
+| Key identifier | variable |
+| Key: 32 bytes, or sealed by the TPM | variable |
+| Nonce (24 bytes), then the encrypted passphrase with its tag. With storage 2 this part is in the keyring | the rest |
+
+The file is named by the SHA-256 of the key identifier. Everything before the nonce is authenticated. An empty `<name>.never` file means "never ask for this key". macOS uses none of this, only the markers: entries are Keychain items.
+
+## Platform differences
+
+Code for one platform is in its own file or `cfg_select!` arm, so it is only compiled there.
+
+| | Approval | Storage | Sandbox |
+| --- | --- | --- | --- |
+| Linux | Polkit, else fprintd | TPM, else keyring, else folder | Landlock, plus SELinux or AppArmor |
+| FreeBSD | Polkit, else fprintd | TPM, else keyring, else folder | none |
+| OpenBSD | Polkit, else fprintd | keyring, else folder | `pledge` and `unveil` |
+| macOS | Touch ID or password | login Keychain | none; the Hardened Runtime keeps other code out |
+
+## Releasing
+
+1. Set the version in `Cargo.toml`, run `cargo check` to update `Cargo.lock`, commit and push.
+2. Rehearse: `gh workflow run release.yml` runs every check, builds and installs every archive, and publishes nothing.
+3. `git tag v1.2.3 && git push origin v1.2.3`. If everything passes, a draft release appears with all archives, checksums and licences.
+4. Write what changed in the draft, then publish it on GitHub.
+
+Without the secrets `MACOS_CERTIFICATE_BASE64`, `MACOS_CERTIFICATE_PASSWORD` and `MACOS_SIGNING_IDENTITY`, which need a paid Apple Developer account, the Mac programs come unsigned and `install.sh` signs them on each Mac.
+
+## To tidy later
+
+- **OpenBSD's CI job does not use mise.** Every other system runs `mise run test` and `mise run build`; OpenBSD runs the same `cargo` commands directly, with its own packaged Rust. On 2026-12-26 mise had no OpenBSD package or download, and Rust had no official OpenBSD build for mise to install. If both exist, switch the job in `.github/workflows/check.yml`. Until then, keep its commands the same as in `mise.toml`.
+
+- **Actions in CI are pinned to exact commits**, so that nobody can change what they do. Dependabot proposes new versions, and those of our Rust libraries, once a week. It does not know the Rust version in `mise.toml` or the BSD versions in the workflows.
+- **The approval dialog cannot name the key.** Polkit accepts such details only from root or from a user that the policy file names, so this would need a system service of its own. It would not stop malware, which can ask for the real key.
+
+## Not done yet
+
+- Try by hand on real hardware: save, `gpgconf --kill gpg-agent`, approve, sign. Then cancel, a wrong finger, and the login password. Nothing below has been tried with a person yet: Touch ID, a fingerprint reader, a real TPM, the Polkit dialog on a BSD desktop.
+- A Mac with System Integrity Protection on: `tests/machine/mac.py` must show that other programs' code is kept out. GitHub's Macs seem to have it off.
+- `pinentry-mac` should ignore its own Keychain once the key identifier is hidden. That comes from reading its source.
+- Releases: notarizing the macOS build, and a Homebrew tap.

@@ -1,0 +1,165 @@
+; SELinux module for pinentry-bio, for policies like Fedora's. Besides limiting
+; pinentry-bio itself, it keeps every other program out of the saved entries, also those
+; of an ordinary root shell. Root can still turn SELinux off or remove this module.
+
+; The program, its folder, and two kinds of process. A process type cannot depend on who
+; started normal pinentry, so there is one for each kind of session.
+(type pinentry_bio_exec_t)
+(type pinentry_bio_state_t)
+(type pinentry_bio_t)         ; in an unconfined session, Fedora's default
+(type pinentry_bio_confined_t) ; from gpg-agent of a confined user
+
+(roletype object_r pinentry_bio_exec_t)
+(roletype object_r pinentry_bio_state_t)
+(roletype unconfined_r pinentry_bio_t)
+(roletype staff_r pinentry_bio_confined_t)
+(roletype sysadm_r pinentry_bio_confined_t)
+(roletype user_r pinentry_bio_confined_t)
+
+(typeattributeset exec_type pinentry_bio_exec_t)
+(typeattributeset file_type pinentry_bio_exec_t)
+(typeattributeset non_auth_file_type pinentry_bio_exec_t)
+(typeattributeset non_security_file_type pinentry_bio_exec_t)
+
+(typeattribute pinentry_bio_domain)
+(typeattributeset pinentry_bio_domain (pinentry_bio_t pinentry_bio_confined_t))
+; Basic needs of every program.
+(typeattributeset domain (pinentry_bio_t pinentry_bio_confined_t))
+(typeattributeset application_domain_type (pinentry_bio_t pinentry_bio_confined_t))
+
+; Starting it, and starting normal pinentry from it.
+(macro pinentry_bio_run ((type caller) (type self_t) (type child))
+  (typetransition caller pinentry_bio_exec_t process self_t)
+  (allow caller pinentry_bio_exec_t (file (getattr open read map execute ioctl)))
+  (allow caller self_t (process (transition signal signull sigkill getattr)))
+  (allow self_t caller (process (sigchld)))
+  (allow self_t caller (fd (use)))
+  (allow self_t caller (fifo_file (getattr read write append ioctl lock)))
+  (allow self_t caller (unix_stream_socket (getattr read write getopt ioctl shutdown)))
+  (allow child self_t (process (sigchld)))
+  (allow child self_t (fd (use)))
+  (allow child self_t (fifo_file (getattr read write append ioctl lock)))
+  (allow self_t child (process (transition signal signull sigkill)))
+  (typetransition self_t pinentry_exec_t process child)
+  (typetransition self_t bin_t process child)
+  (allow child pinentry_exec_t (file (entrypoint getattr open read map execute ioctl)))
+  (allow child bin_t (file (entrypoint getattr open read map execute ioctl))))
+(call pinentry_bio_run (unconfined_t pinentry_bio_t unconfined_t))
+(call pinentry_bio_run (gpg_agent_t pinentry_bio_confined_t gpg_pinentry_t))
+; --check and --forget from a confined user's terminal.
+(call pinentry_bio_run (staff_t pinentry_bio_confined_t gpg_pinentry_t))
+(call pinentry_bio_run (sysadm_t pinentry_bio_confined_t gpg_pinentry_t))
+(call pinentry_bio_run (user_t pinentry_bio_confined_t gpg_pinentry_t))
+
+(allow pinentry_bio_domain pinentry_bio_exec_t (file (entrypoint getattr open read map execute ioctl)))
+(allow pinentry_bio_domain bin_t (dir (getattr open read search)))
+(allow pinentry_bio_domain bin_t (lnk_file (getattr read)))
+(allow pinentry_bio_domain bin_t (file (getattr open read map execute ioctl)))
+(allow pinentry_bio_domain pinentry_exec_t (file (getattr open read map execute ioctl)))
+; Fedora's pinentry is a shell script. This does not let us run a shell ourselves.
+(allow pinentry_bio_domain shell_exec_t (file (getattr open read map execute ioctl)))
+(allow pinentry_bio_domain self (process (fork getattr getsched setsched setrlimit sigchld signal signull)))
+(allow pinentry_bio_domain self (fifo_file (getattr read write append ioctl lock)))
+(allow pinentry_bio_domain self (unix_stream_socket (create connect getattr getopt setopt read write ioctl shutdown)))
+(allow pinentry_bio_domain self (dir (getattr open read search)))
+(allow pinentry_bio_domain self (file (getattr open read write ioctl)))
+(allow pinentry_bio_domain self (lnk_file (getattr read)))
+
+; Looking up the user, also through sssd and systemd. The attribute nsswitch_domain would
+; allow this too, but it brings network access with it.
+(allow pinentry_bio_domain passwd_file_t (file (getattr open read map ioctl lock)))
+(allow pinentry_bio_domain sssd_var_lib_t (dir (getattr search)))
+(allow pinentry_bio_domain sssd_var_lib_t (sock_file (getattr write)))
+(allow pinentry_bio_domain sssd_public_t (dir (getattr search)))
+(allow pinentry_bio_domain sssd_public_t (file (getattr open read map ioctl lock)))
+(allow pinentry_bio_domain sssd_t (unix_stream_socket (connectto)))
+(allow pinentry_bio_domain systemd_userdbd_runtime_t (dir (getattr open read search ioctl)))
+(allow pinentry_bio_domain systemd_userdbd_runtime_t (lnk_file (getattr read)))
+(allow pinentry_bio_domain systemd_userdbd_runtime_t (sock_file (getattr write)))
+(allow pinentry_bio_domain systemd_userdbd_t (unix_stream_socket (connectto)))
+
+; OpenSSL's settings, for the TPM library.
+(allow pinentry_bio_domain cert_t (dir (getattr open read search)))
+(allow pinentry_bio_domain cert_t (lnk_file (getattr read)))
+(allow pinentry_bio_domain cert_t (file (getattr open read ioctl)))
+
+; The system log, whose socket is in a folder of systemd's.
+(typeattributeset syslog_client_type (pinentry_bio_t pinentry_bio_confined_t))
+(allow pinentry_bio_domain init_var_run_t (dir (getattr search)))
+
+; Terminals.
+(allow pinentry_bio_domain devpts_t (dir (getattr search)))
+(allow pinentry_bio_domain user_devpts_t (chr_file (getattr read write append ioctl)))
+(allow pinentry_bio_domain user_tty_device_t (chr_file (getattr read write append ioctl)))
+
+; Saved entries, and the TPM that seals their keys. New files take the folder's type.
+(allow pinentry_bio_domain var_t (dir (getattr search)))
+(allow pinentry_bio_domain var_lib_t (dir (getattr search)))
+(allow pinentry_bio_domain pinentry_bio_state_t
+  (dir (create getattr setattr open read write search add_name remove_name ioctl lock)))
+(allow pinentry_bio_domain pinentry_bio_state_t
+  (file (create getattr setattr open read write rename unlink ioctl lock)))
+(allow pinentry_bio_domain device_t (dir (getattr search)))
+(allow pinentry_bio_domain tpm_device_t (chr_file (getattr open read write ioctl)))
+
+; Settings in the user's home. SELinux cannot tell gpg-agent.conf, which --check reads,
+; from other files of GnuPG; Landlock closes them again before anything else happens.
+(allow pinentry_bio_domain home_root_t (dir (getattr search)))
+(allow pinentry_bio_domain user_home_dir_t (dir (getattr search)))
+(allow pinentry_bio_domain config_home_t (dir (getattr search)))
+(allow pinentry_bio_domain config_home_t (file (getattr open read ioctl)))
+(allow pinentry_bio_domain gpg_secret_t (dir (getattr search)))
+(allow pinentry_bio_domain gpg_secret_t (file (getattr open read ioctl)))
+
+; The system bus. systemd can hold its socket, and the user's bus socket below.
+(allow pinentry_bio_domain init_t (unix_stream_socket (connectto)))
+(allow pinentry_bio_domain system_dbusd_t (unix_stream_socket (connectto)))
+(allow pinentry_bio_domain system_dbusd_t (dbus (send_msg)))
+(allow system_dbusd_t pinentry_bio_domain (dbus (send_msg)))
+(allow pinentry_bio_domain system_dbusd_var_run_t (dir (getattr search)))
+(allow pinentry_bio_domain system_dbusd_var_run_t (sock_file (getattr write)))
+
+; Polkit identifies us, and fprintd reads a finger.
+(allow policykit_t pinentry_bio_domain (dir (getattr open read search)))
+(allow policykit_t pinentry_bio_domain (file (getattr open read)))
+(allow policykit_t pinentry_bio_domain (lnk_file (getattr read)))
+(allow policykit_t pinentry_bio_domain (process (getattr)))
+(allow policykit_t pinentry_bio_domain (dbus (send_msg)))
+(allow pinentry_bio_domain policykit_t (dbus (send_msg)))
+(allow fprintd_t pinentry_bio_domain (dbus (send_msg)))
+(allow pinentry_bio_domain fprintd_t (dbus (send_msg)))
+
+; The session bus, with the keyring and notifications.
+(allow pinentry_bio_domain user_tmp_t (dir (getattr search)))
+(allow pinentry_bio_domain user_tmp_t (sock_file (getattr write)))
+(allow pinentry_bio_domain session_dbusd_tmp_t (sock_file (getattr write)))
+(allow pinentry_bio_domain session_bus_type (unix_stream_socket (connectto)))
+(allow pinentry_bio_domain userdomain (unix_stream_socket (connectto)))
+(allow pinentry_bio_domain session_bus_type (dbus (send_msg)))
+(allow session_bus_type pinentry_bio_domain (dbus (send_msg)))
+(allow pinentry_bio_domain userdomain (dbus (send_msg)))
+(allow userdomain pinentry_bio_domain (dbus (send_msg)))
+(allow pinentry_bio_domain gkeyringd_domain (dbus (send_msg)))
+(allow gkeyringd_domain pinentry_bio_domain (dbus (send_msg)))
+
+; The folder's type is deliberately not a file_type, so nothing else applies to it.
+; Giving it that label is allowed, and seeing that it exists, which install.sh needs.
+; Only the system's own relabelling can take the label away again.
+(allow pinentry_bio_state_t fs_t (filesystem (associate)))
+(allow setfiles_t pinentry_bio_state_t (dir (getattr open read search relabelfrom relabelto)))
+(allow setfiles_t pinentry_bio_state_t (file (getattr relabelfrom relabelto)))
+(allow unconfined_t pinentry_bio_state_t (dir (getattr relabelto)))
+(allow unconfined_t pinentry_bio_state_t (file (relabelto)))
+
+; Even if another module allows more. Without the last rule, unconfined programs could
+; debug pinentry-bio or turn themselves into it.
+(typeattribute pinentry_bio_other_domain)
+(typeattributeset pinentry_bio_other_domain (and (domain) (not (pinentry_bio_domain))))
+(typeattribute pinentry_bio_stranger)
+(typeattributeset pinentry_bio_stranger (and (pinentry_bio_other_domain) (not (setfiles_t))))
+(deny pinentry_bio_stranger pinentry_bio_state_t (file (not (relabelto))))
+(deny pinentry_bio_stranger pinentry_bio_state_t (dir (not (getattr relabelto))))
+(deny pinentry_bio_other_domain pinentry_bio_domain (process (ptrace dyntransition)))
+
+(filecon "/usr/local/bin/pinentry-bio" file (system_u object_r pinentry_bio_exec_t ((s0) (s0))))
+(filecon "/var/lib/pinentry-bio(/.*)?" any (system_u object_r pinentry_bio_state_t ((s0) (s0))))
