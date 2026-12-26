@@ -28,9 +28,17 @@ jobs:
       - name: Audit
         run: mise run audit
 
-  lint:
-    runs-on: ubuntu-26.04
-    timeout-minutes: 10
+  # Each system lints once, because the linter only sees the code for the system it runs on.
+  test-linux:
+    name: test-linux (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, os: ubuntu-26.04, lint: true }
+          - { arch: aarch64, os: ubuntu-26.04-arm }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     steps:
       - *checkout
       - &rust
@@ -38,29 +46,14 @@ jobs:
         timeout-minutes: 5 # usually one; a GitHub machine once hung here
         uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
       - name: Install dependencies
-        run: sudo apt-get update && sudo apt-get install -y libtss2-dev pkg-config
+        run: sudo apt-get update && sudo apt-get install -y libtss2-dev pkg-config gnupg python3 python3-dbus python3-gi dbus polkitd swtpm swtpm-tools
       - &lint
         name: Lint
+        if: matrix.lint
         run: mise run lint
       - name: Check shell scripts
+        if: matrix.lint
         run: mise run shellcheck
-
-  test-linux:
-    needs: lint
-    name: test-linux (${{ matrix.arch }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { arch: x86_64, os: ubuntu-26.04 }
-          - { arch: aarch64, os: ubuntu-26.04-arm }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    steps:
-      - *checkout
-      - *rust
-      - name: Install dependencies
-        run: sudo apt-get update && sudo apt-get install -y libtss2-dev pkg-config gnupg python3 python3-dbus python3-gi dbus polkitd swtpm swtpm-tools
       - &test
         name: Run unit tests
         run: mise run test
@@ -108,13 +101,12 @@ jobs:
           tests/machine/vm.sh ${{ matrix.system }}
 
   test-macos:
-    needs: lint
     name: test-macos (${{ matrix.arch }})
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { arch: aarch64, os: macos-26 }
+          - { arch: aarch64, os: macos-26, lint: true }
           - { arch: x86_64, os: macos-26-intel }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
@@ -132,7 +124,6 @@ jobs:
         run: python3 tests/machine/mac.py
 
   test-windows:
-    needs: lint
     # Nobody can approve here, so a fake library takes the place of Windows Hello.
     name: test-windows (${{ matrix.arch }})
     strategy:
@@ -140,7 +131,7 @@ jobs:
       matrix:
         include:
           - { arch: x86_64, os: windows-2025, wsl: Ubuntu-24.04 }
-          - { arch: aarch64, os: windows-11-arm } # has no WSL
+          - { arch: aarch64, os: windows-11-arm, lint: true } # has no WSL
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -164,7 +155,6 @@ jobs:
 
   # The BSDs run in virtual machines. There mise comes from their packages, not from an action.
   test-freebsd:
-    needs: lint
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
@@ -174,10 +164,9 @@ jobs:
         with:
           release: '15.2'
           prepare: pkg install -y mise curl gmake llvm pkgconf tpm2-tss dbus polkit gnupg gnome-keyring python3 $(pkg rquery -x %n '^py31[0-9]-dbus$')
-          run: mise trust && mise run test && .github/build-static.sh && python3 tests/machine/bsd.py
+          run: mise trust && mise run lint && mise run test && .github/build-static.sh && python3 tests/machine/bsd.py
 
   test-openbsd:
-    needs: lint
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
@@ -187,7 +176,8 @@ jobs:
         with:
           release: '8.0'
           # No mise here: see "To tidy later" in DEVELOPMENT.md.
-          prepare: pkg_add -I rust dbus polkit gnupg gnome-keyring py3-dbus
+          prepare: pkg_add -I rust rust-clippy dbus polkit gnupg gnome-keyring py3-dbus
           run: |
             ulimit -d unlimited
+            cargo clippy --locked --all-targets -- -D warnings &&
             cargo test --locked && cargo build --locked && python3 tests/machine/bsd.py
