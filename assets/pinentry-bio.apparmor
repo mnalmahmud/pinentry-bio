@@ -32,8 +32,11 @@ profile pinentry-bio /usr/local/bin/pinentry-bio {
   # What this profile is called, for --check. Root owns it, because we cannot be debugged.
   @{PROC}/@{pid}/attr/current r,
 
-  # The name of the program that asks.
+  # The name of the program that asks, and its folder. AppArmor has no smaller right for the
+  # folder: this one also covers what else a program shows to others of the same user.
+  @{PROC}/ r,
   @{PROC}/@{pid}/status r,
+  ptrace read,
 
   # Terminals: gpg-agent's, or for --check and --forget.
   /dev/tty rw,

@@ -77,9 +77,14 @@ saves_and_returns("n/FOLDER")
 agent = Agent(key="n/OTHER", pins=["typed"], confirms="cancel")
 assert agent.getpin() == typed("typed")
 agent.bye()
-assert ("asked by python" in agent.noted()) == (system == "OpenBSD"), agent.noted()
-logs = b"".join(log.read_bytes() for log in Path("/var/log").iterdir() if log.is_file())
-assert b"returning the saved passphrase of key n/FOLDER to " in logs, "not logged"
+assert "asked by python" in agent.noted(), agent.noted()
+
+
+def system_log():
+    return b"".join(log.read_bytes() for log in Path("/var/log").iterdir() if log.is_file())
+
+
+assert b"returning the saved passphrase of key n/FOLDER to python" in system_log(), "not logged"
 print("folder: works", flush=True)
 if shutil.which("gnome-keyring-daemon"):
     def keyring():
@@ -88,6 +93,7 @@ if shutil.which("gnome-keyring-daemon"):
     with_gnome_keyring(keyring)
     print("GNOME Keyring: works", flush=True)
 signs_with_gnupg()
+assert b" in /usr/share" in system_log(), "GnuPG did not say who asks"
 print("GnuPG: works", flush=True)
 rule.unlink()
 restart_polkit()

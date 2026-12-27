@@ -113,7 +113,7 @@ class DesktopTest(unittest.TestCase):
 
 @contextlib.contextmanager
 def git(uid=alice):
-    """A process named git that a shell in claude started, as the agent's option for it."""
+    """The gpg of a git that a shell in claude started, as the agent's option for it."""
     claude = subprocess.Popen([sys.executable, "-c", (tests / "fakes/git.py").read_text()],
                               stdout=subprocess.PIPE, text=True, **as_user(uid))
     pid = int(claude.stdout.readline())

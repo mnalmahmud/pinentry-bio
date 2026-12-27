@@ -6,6 +6,7 @@ use std::{
     env,
     fmt::{self, Display, Formatter},
     fs, iter,
+    path::{Path, PathBuf},
     process::Command,
 };
 
@@ -14,7 +15,7 @@ const SHELLS: [&str; 7] = ["sh", "bash", "dash", "zsh", "fish", "ksh", "login"];
 /// They start everything on a desktop, so naming them says nothing.
 const DESKTOPS: [&str; 3] = ["systemd", "gnome-shell", "plasmashell"];
 
-/// Shown as "git, started by claude, wants to use your key Alice".
+/// Shown as "git in ~/work, started by claude, wants to use your key Alice".
 pub struct Request<'a> {
     pub asker: &'a Asker,
     /// What it wants, such as "use your key Alice".
@@ -42,10 +43,11 @@ impl Display for Request<'_> {
     }
 }
 
-/// The program that asks, and the app or terminal it was started from.
+/// The program that asks, its folder, and the app or terminal it was started from.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Asker {
     program: String,
+    folder: Option<String>,
     starter: Option<String>,
 }
 
@@ -53,6 +55,7 @@ impl Default for Asker {
     fn default() -> Self {
         Self {
             program: "GnuPG".into(),
+            folder: None,
             starter: None,
         }
     }
@@ -61,9 +64,13 @@ impl Default for Asker {
 impl Display for Asker {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         f.write_str(&self.program)?;
-        self.starter
-            .iter()
-            .try_for_each(|starter| write!(f, ", started by {starter}"))
+        if let Some(folder) = &self.folder {
+            write!(f, " in {folder}")?;
+        }
+        if let Some(starter) = &self.starter {
+            write!(f, ", started by {starter}")?;
+        }
+        Ok(())
     }
 }
 
@@ -75,15 +82,22 @@ impl Asker {
         };
         let is_shell = |name: &String| SHELLS.contains(&&**name);
         let mut names = names.peekable();
-        // Programs such as git use these to reach the key.
-        let is_helper = first.starts_with("gpg") || first.starts_with("ssh");
-        let user = names.next_if(|name| is_helper && !name.is_empty() && !is_shell(name));
+        let user = names.next_if(|name| is_helper(&first) && !name.is_empty() && !is_shell(name));
         let program = user.unwrap_or(first);
         let starter = names
             .find(|name| !name.is_empty() && !is_shell(name) && *name != program)
             .filter(|name| !DESKTOPS.contains(&&**name));
-        Self { program, starter }
+        Self {
+            program,
+            folder: None,
+            starter,
+        }
     }
+}
+
+/// Programs such as git use these to reach the key, and start them in their own folder.
+fn is_helper(name: &str) -> bool {
+    name.starts_with("gpg") || name.starts_with("ssh")
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -94,34 +108,49 @@ struct Program {
     terminal: String,
 }
 
-/// Knows the running programs. On FreeBSD it is not needed, because `GnuPG` cannot
+/// Knows the running programs. On Windows it is not needed, because `GnuPG` cannot
 /// tell there which one asks.
 #[derive(Default)]
-pub struct Programs(HashMap<u32, Program>);
+pub struct Programs {
+    list: HashMap<u32, Program>,
+    /// Where the helpers were started, as shown to the person.
+    folders: HashMap<u32, String>,
+}
 
 impl Programs {
-    /// Call it before opening the store. The program that asks waits for us, so it is
-    /// included. Linux needs no list: see `find`.
+    /// Call it before opening the store and before the sandbox, which lets us see neither
+    /// list nor folders. The program that asks waits for us, so it is included.
     pub fn running() -> Self {
-        if !cfg!(any(target_os = "macos", target_os = "openbsd")) {
-            return Self::default();
+        let mut programs = Self {
+            list: list(),
+            ..Self::default()
+        };
+        let home = env::home_dir().unwrap_or_default();
+        let shown = |id| {
+            let helper = programs.find(id).filter(|it| is_helper(&it.name));
+            helper.and_then(|_| shorten(&folder_of(id)?, &home))
+        };
+        let folders = programs.ids().into_iter();
+        programs.folders = folders.filter_map(|id| Some((id, shown(id)?))).collect();
+        programs
+    }
+
+    fn ids(&self) -> Vec<u32> {
+        if cfg!(target_os = "linux") {
+            let files = fs::read_dir("/proc").into_iter().flatten().flatten();
+            return files
+                .filter_map(|file| file.file_name().to_str()?.parse().ok())
+                .collect();
         }
-        let list = Command::new("/bin/ps")
-            .args(["-ax", "-o", "pid=", "-o", "ppid="])
-            .args(["-o", "tty=", "-o", "comm="])
-            .output();
-        let list = list.map_or_default(|list| list.stdout);
-        let list = String::from_utf8_lossy(&list);
-        Self(list.lines().filter_map(parse_ps).collect())
+        self.list.keys().copied().collect()
     }
 
     fn find(&self, id: u32) -> Option<Program> {
-        if cfg!(target_os = "linux") && self.0.is_empty() {
-            // Not `stat`, for which AppArmor would have to let us look into the program.
+        if cfg!(target_os = "linux") && self.list.is_empty() {
             let status = fs::read(format!("/proc/{id}/status")).ok()?;
             return parse_status(&String::from_utf8_lossy(&status));
         }
-        self.0.get(&id).cloned()
+        self.list.get(&id).cloned()
     }
 
     /// The names of a program and of everything it was started from, without the system's
@@ -136,8 +165,11 @@ impl Programs {
     /// `owner` is `GnuPG`'s option: a process number, `/`, and more.
     pub fn asker(&self, owner: &[u8]) -> Asker {
         let id = owner.split(|byte| *byte == b'/').next();
-        let id = id.and_then(|id| std::str::from_utf8(id).ok()?.parse().ok());
-        Asker::new(id.into_iter().flat_map(|id| self.names(id)))
+        let id: Option<u32> = id.and_then(|id| std::str::from_utf8(id).ok()?.parse().ok());
+        Asker {
+            folder: id.and_then(|id| self.folders.get(&id).cloned()),
+            ..Asker::new(id.into_iter().flat_map(|id| self.names(id)))
+        }
     }
 
     /// Whether to ask in the terminal, because the person is not at this Mac. Elsewhere a
@@ -152,9 +184,102 @@ impl Programs {
     }
 
     fn is_ssh(&self, terminal: &str) -> bool {
-        let mut there = self.0.iter().filter(|(_, it)| it.terminal == terminal);
+        let mut there = self.list.iter().filter(|(_, it)| it.terminal == terminal);
         there.any(|(id, _)| self.names(*id).any(|name| name.starts_with("sshd")))
     }
+}
+
+/// Linux needs no list: see `find`.
+fn list() -> HashMap<u32, Program> {
+    if cfg!(any(target_os = "linux", windows)) {
+        return HashMap::new();
+    }
+    let list = Command::new("/bin/ps")
+        .args(["-ax", "-o", "pid=", "-o", "ppid="])
+        .args(["-o", "tty=", "-o", "comm="])
+        .output();
+    let list = list.map_or_default(|list| list.stdout);
+    let list = String::from_utf8_lossy(&list);
+    list.lines().filter_map(parse_ps).collect()
+}
+
+/// The folder a program was started in, or moved to.
+fn folder_of(id: u32) -> Option<PathBuf> {
+    cfg_select! {
+        target_os = "macos" => {
+            use nix::libc;
+            use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _};
+            let id = id.try_into().ok()?;
+            let size = size_of::<libc::proc_vnodepathinfo>().try_into().ok()?;
+            // SAFETY: it is plain numbers, for which zero is fine.
+            let mut info: libc::proc_vnodepathinfo = unsafe { std::mem::zeroed() };
+            let place = (&raw mut info).cast();
+            // SAFETY: the call writes at most `size` bytes to `info`.
+            let written = unsafe {
+                libc::proc_pidinfo(id, libc::PROC_PIDVNODEPATHINFO, 0, place, size)
+            };
+            let path = info.pvi_cdir.vip_path.as_flattened().iter();
+            let path: Vec<_> = path.map(|byte| byte.cast_unsigned()).take_while(|byte| *byte != 0).collect();
+            (written == size && !path.is_empty()).then(|| OsStr::from_bytes(&path).into())
+        }
+        target_os = "freebsd" => {
+            use nix::libc;
+            use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _, ptr};
+            let which = [libc::CTL_KERN, libc::KERN_PROC, libc::KERN_PROC_CWD, id.try_into().ok()?];
+            // SAFETY: it is plain numbers, for which zero is fine.
+            let mut info: libc::kinfo_file = unsafe { std::mem::zeroed() };
+            let mut size = size_of::<libc::kinfo_file>();
+            let place = (&raw mut info).cast();
+            // SAFETY: the call reads four numbers and writes at most `size` bytes to `info`.
+            let result = unsafe {
+                libc::sysctl(which.as_ptr(), 4, place, &raw mut size, ptr::null_mut(), 0)
+            };
+            let path = info.kf_path.iter().map(|byte| byte.cast_unsigned());
+            let path: Vec<_> = path.take_while(|byte| *byte != 0).collect();
+            (result == 0 && !path.is_empty()).then(|| OsStr::from_bytes(&path).into())
+        }
+        target_os = "openbsd" => {
+            use nix::libc;
+            use std::{ffi::{CStr, OsStr}, os::unix::ffi::OsStrExt as _, ptr};
+            let which = [libc::CTL_KERN, libc::KERN_PROC_CWD, id.try_into().ok()?];
+            // The system's longest path.
+            let mut path = [0_u8; 1024];
+            let mut size = path.len();
+            let place = path.as_mut_ptr().cast();
+            // SAFETY: the call reads three numbers and writes at most `size` bytes to `path`.
+            let result = unsafe {
+                libc::sysctl(which.as_ptr(), 3, place, &raw mut size, ptr::null_mut(), 0)
+            };
+            let path = CStr::from_bytes_until_nul(&path).ok()?.to_bytes();
+            (result == 0 && !path.is_empty()).then(|| OsStr::from_bytes(path).into())
+        }
+        // Linux. Windows has no program to ask about.
+        _ => fs::read_link(format!("/proc/{id}/cwd")).ok(),
+    }
+}
+
+/// The most letters of a folder to show.
+const FOLDER: usize = 40;
+
+/// As people write it, and only its end if it is long. The home folder and the system's first
+/// one say nothing.
+fn shorten(folder: &Path, home: &Path) -> Option<String> {
+    if folder == home || folder.parent().is_none() {
+        return None;
+    }
+    let inside = folder.strip_prefix(home).ok();
+    let inside = inside.filter(|_| home.parent().is_some());
+    let path = inside.map_or_else(
+        || folder.display().to_string(),
+        |inside| format!("~/{}", inside.display()),
+    );
+    let extra = path.chars().count().saturating_sub(FOLDER);
+    if extra == 0 {
+        return Some(clean(&path));
+    }
+    let end: String = path.chars().skip(extra).collect();
+    let end = end.find('/').map_or(&*end, |at| &end[at..]);
+    Some(format!("\u{2026}{}", clean(end)))
 }
 
 /// A line of `ps`: number, parent, terminal, and a name, on macOS with its folder. Login
@@ -240,7 +365,7 @@ mod tests {
     }
 
     /// With real programs, as `ps` or Linux itself reports them.
-    #[cfg(all(unix, not(target_os = "freebsd")))]
+    #[cfg(unix)]
     #[test]
     fn names_what_started_gpg() -> anyhow::Result<()> {
         let folder = tempfile::tempdir()?;
@@ -248,18 +373,46 @@ mod tests {
         // Not our own copy: a program that another test starts meanwhile would hold it open.
         let copied = Command::new("cp").arg("/bin/sleep").arg(&gpg).status()?;
         assert!(copied.success());
-        let mut child = Command::new(&gpg).arg("60").spawn()?;
+        let work = folder.path().canonicalize()?.join("work");
+        fs::create_dir(&work)?;
+        let mut child = Command::new(&gpg).arg("60").current_dir(&work).spawn()?;
         let programs = Programs::running();
         let name = |id: u32| programs.asker(format!("{id}/1000 host").as_bytes());
         let (ours, theirs) = (name(std::process::id()), name(child.id()));
         child.kill()?;
         child.wait()?;
         assert_ne!(ours, Asker::default());
-        assert_eq!(theirs, ours);
+        assert_eq!(theirs.folder, shorten(&work, Path::new("/none")));
+        assert!(theirs.folder.is_some() && ours.folder.is_none());
+        assert_eq!(
+            (theirs.program, theirs.starter),
+            (ours.program, ours.starter)
+        );
         for unclear in ["", "x", "4294967295/0 host"] {
             assert_eq!(programs.asker(unclear.as_bytes()), Asker::default());
         }
         Ok(())
+    }
+
+    #[test]
+    fn shortens_folders() {
+        let long = "/srv/projects/customers/example/website/shop";
+        for (folder, shown) in [
+            ("/home/al/work/shop", Some("~/work/shop")),
+            ("/home/alice/work", Some("/home/alice/work")),
+            ("/home/al", None),
+            ("/", None),
+            ("/a<b>\n", Some("/a(b)")),
+            (
+                long,
+                Some("\u{2026}/projects/customers/example/website/shop"),
+            ),
+        ] {
+            let found = shorten(Path::new(folder), Path::new("/home/al"));
+            assert_eq!(found.as_deref(), shown);
+        }
+        let one = shorten(Path::new(&format!("/{}", "x".repeat(200))), Path::new(""));
+        assert_eq!(one.map(|name| name.chars().count()), Some(FOLDER + 1));
     }
 
     #[test]
@@ -291,7 +444,10 @@ mod tests {
         let list = "1 0 ?? /sbin/launchd\n5 1 ?? sshd-session: al [priv]\n6 5 ?? sshd-session: al@ttys001\n\
                     7 6 ttys001 -zsh\n8 1 ?? /Apps/Terminal\n9 8 ttys002 login\n10 9 ttys002 -zsh\n\
                     11 10 ttys002 ssh\n20 21 ttys003 a\n21 20 ttys003 b\n";
-        let programs = Programs(list.lines().filter_map(parse_ps).collect());
+        let programs = Programs {
+            list: list.lines().filter_map(parse_ps).collect(),
+            ..Programs::default()
+        };
         assert!(programs.is_ssh("ttys001"));
         for here in ["ttys002", "ttys003", "ttys009", ""] {
             assert!(!programs.is_ssh(here), "{here}");
@@ -321,11 +477,12 @@ mod tests {
         assert_eq!(long.map(|name| name.chars().count()), Some(100));
         let claude = Asker {
             program: "git".into(),
+            folder: Some("~/work".into()),
             starter: Some("claude".into()),
         };
         assert_eq!(
             Request::new(&claude, Some("Alice")).to_string(),
-            "git, started by claude, wants to use your key Alice"
+            "git in ~/work, started by claude, wants to use your key Alice"
         );
         assert_eq!(
             Request::new(&Asker::default(), None).to_string(),

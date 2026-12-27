@@ -4,7 +4,7 @@ Unlock your GPG and SSH keys with a fingerprint or your login password, instead 
 
 You type a passphrase once and choose **Save**. The next time GnuPG needs it, you see who is asking and approve it:
 
-> git, started by code, wants to use your key Alice
+> git in ~/work/shop, started by code, wants to use your key Alice
 
 If you refuse, or anything goes wrong, you type the passphrase as usual.
 
@@ -119,9 +119,9 @@ You can turn pinentry-bio off, choose another passphrase window or get more logs
 
 ## Security
 
-Saved passphrases are always encrypted. Other users cannot read them, and neither can your other programs. Every time one is used, the system log says for which key and which program.
+Saved passphrases are always encrypted. Other users cannot read them, and neither can your other programs. Every time one is used, the system log says for which key, which program, and in which folder.
 
-- **Cancel any approval you didn't expect**, and the passphrase window that opens after it. The program's name helps you notice one, but malware can lie about it. On FreeBSD and Windows, it is always "GnuPG".
+- **Cancel any approval you didn't expect**, and the passphrase window that opens after it. The program's name and folder help you notice one, but malware can lie about them. On Windows, and for SSH keys on FreeBSD, it says just "GnuPG".
 - **Encrypt your disk.** Without a TPM or a keyring, a thief with your disk could read what you saved. A thief with the whole computer could also use its TPM.
 - **Never add anyone to the `pinentry-bio` group.** Their saved passphrases would lose their protection.
 - **Use a security key**, such as a YubiKey, for the keys that matter most. Malware running as you can still watch or trick you.

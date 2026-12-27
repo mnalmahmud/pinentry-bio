@@ -69,7 +69,7 @@ def signs_with_gnupg():
     run("gpg", "--batch", "--pinentry-mode", "loopback", "--passphrase", "right", "--quick-gen-key", "alice", "ed25519", "sign", **as_alice)
     for pins, confirms in (("right", "ok"), ("", "")):
         fake_answers(fake, pins, confirms, uid)
-        run("gpg", "--batch", "--yes", "-o", "/dev/null", "--clear-sign", home / "elsewhere.toml", **as_alice)
+        run("gpg", "--batch", "--yes", "-o", "/dev/null", "--clear-sign", home / "elsewhere.toml", **{**as_alice, "cwd": "/usr/share"})
         assert ("GETPIN" in (fake / "log").read_text()) == bool(pins)
     run("gpgconf", "--kill", "all", **as_alice)
 

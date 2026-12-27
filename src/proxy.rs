@@ -36,7 +36,7 @@ pub async fn serve(config: &Config, args: &[OsString], privilege: Privilege) -> 
     let (mut output, input) = system::pipes()?;
     let stopped = system::stopped()?;
 
-    // OpenBSD starts no more programs once the folder is open.
+    // The sandbox hides the other programs, and OpenBSD starts none once the folder is open.
     let programs = Programs::running();
     let mut native = match start(config, args, programs.over_ssh()) {
         Ok(native) => native,

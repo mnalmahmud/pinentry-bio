@@ -65,15 +65,18 @@
 (allow pinentry_bio_domain self (file (getattr open read write ioctl)))
 (allow pinentry_bio_domain self (lnk_file (getattr read)))
 
-; The name of the program that asks.
-(allow pinentry_bio_domain proc_t (dir (getattr search)))
+; The name of the program that asks, and its folder.
+(allow pinentry_bio_domain proc_t (dir (getattr open read search)))
 (allow pinentry_bio_domain userdomain (dir (getattr search)))
 (allow pinentry_bio_domain userdomain (file (getattr open read)))
+(allow pinentry_bio_domain userdomain (lnk_file (getattr read)))
 (allow pinentry_bio_domain gpg_t (dir (getattr search)))
 (allow pinentry_bio_domain gpg_t (file (getattr open read)))
+(allow pinentry_bio_domain gpg_t (lnk_file (getattr read)))
 ; What started it can be the system's, such as sshd. Then it stays unnamed, without a note.
 (dontaudit pinentry_bio_domain domain (dir (getattr search)))
 (dontaudit pinentry_bio_domain domain (file (getattr open read)))
+(dontaudit pinentry_bio_domain domain (lnk_file (getattr read)))
 
 ; Looking up the user. getent, which knows more accounts, runs outside of this.
 (allow pinentry_bio_domain passwd_file_t (file (getattr open read map ioctl lock)))

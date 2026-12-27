@@ -135,8 +135,8 @@ class Returning(DesktopTest):
         log = SystemLog(self)
         with git() as owner:
             returns(options=(CACHE, owner))
-        assert Polkit.said() == "git, started by claude, wants to use your key key"
-        assert log.next().endswith(b" key n/KEY to git, started by claude")
+        assert Polkit.said() == "git in /usr/share, started by claude, wants to use your key key"
+        assert log.next().endswith(b" key n/KEY to git in /usr/share, started by claude")
 
     def test_users_that_the_policy_does_not_list_get_its_own_text(self):
         Polkit.answers("stranger")

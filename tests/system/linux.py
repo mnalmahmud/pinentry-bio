@@ -93,6 +93,7 @@ saves_and_returns("n/FOLDER")
 quiet("folder")
 
 signs_with_gnupg()
+assert " in /usr/share" in run("journalctl", "-b", "-t", "pinentry-bio"), "our policy hides the folder"
 quiet("GnuPG")
 
 rule.unlink()
