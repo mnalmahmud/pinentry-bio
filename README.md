@@ -4,7 +4,7 @@ Unlock your GPG and SSH keys with a fingerprint or your login password, instead 
 
 You type a passphrase once and choose **Save**. The next time GnuPG needs it, you see who is asking and approve it:
 
-> git in ~/work/shop, started by code, wants to use your key Alice
+> git commit in ~/work/shop, started by code, wants to use your key Alice
 
 If you refuse, or anything goes wrong, you type the passphrase as usual.
 
@@ -14,7 +14,7 @@ If you refuse, or anything goes wrong, you type the passphrase as usual.
 | FreeBSD 15.2 or newer | Fingerprint or login password | TPM chip, else desktop keyring, else a protected folder |
 | OpenBSD | Fingerprint or login password | Desktop keyring, else a protected folder |
 | DragonFly BSD | Fingerprint or login password | Desktop keyring, else a protected folder |
-| macOS on Apple silicon | Touch ID, Apple Watch or login password | Login Keychain |
+| macOS on Apple silicon | Touch ID, Apple Watch or login password | The Mac's security chip |
 | Windows 11 and WSL | Windows Hello: fingerprint, face or PIN | Windows Hello |
 
 ## Install

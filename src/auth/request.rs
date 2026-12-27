@@ -14,7 +14,7 @@ const SHELLS: [&str; 7] = ["sh", "bash", "dash", "zsh", "fish", "ksh", "login"];
 /// They start everything on a desktop, so naming them says nothing.
 const DESKTOPS: [&str; 3] = ["systemd", "gnome-shell", "plasmashell"];
 
-/// Shown as "git in ~/work, started by claude, wants to use your key Alice".
+/// Shown as "git commit in ~/work, started by claude, wants to use your key Alice".
 pub struct Request<'a> {
     pub asker: &'a Asker,
     /// What it wants, such as "use your key Alice".

@@ -43,7 +43,7 @@ class RealPolkit(DesktopTest):
         assert f"unix-user:{alice} unix-user:{bob}<" in text and "unix-user:65534" not in text
         self.start()
         save()
-        assert self.shown() == "git in /usr/share, started by claude, wants to use your key $(user) (a@b.c)"
+        assert self.shown() == "git commit in /usr/share, started by claude, wants to use your key $(user) (a@b.c)"
 
     def test_someone_who_came_after_the_installation_gets_the_policys_text(self):
         text = policy.read_text()

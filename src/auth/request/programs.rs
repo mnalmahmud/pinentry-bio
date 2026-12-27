@@ -17,7 +17,27 @@ pub struct Programs {
     list: HashMap<u32, Program>,
     /// Where the helpers were started, as shown to the person.
     folders: HashMap<u32, String>,
+    /// What each git was told to do. Unknown on Linux, as above.
+    commands: HashMap<u32, &'static str>,
 }
+
+/// The commands of git that can need a key. No other word of its command line is ever shown,
+/// because it could be a secret.
+const GIT: [&str; 13] = [
+    "am",
+    "cherry-pick",
+    "clone",
+    "commit",
+    "fetch",
+    "merge",
+    "pull",
+    "push",
+    "rebase",
+    "remote",
+    "revert",
+    "submodule",
+    "tag",
+];
 
 impl Programs {
     /// Call it before opening the store and before the sandbox, which lets us see neither
@@ -32,6 +52,7 @@ impl Programs {
         let folders = helpers.filter_map(|id| Some((id, shorten(&folder_of(id)?, &home)?)));
         Self {
             folders: folders.collect(),
+            commands: git_commands(&list),
             list,
         }
     }
@@ -44,23 +65,43 @@ impl Programs {
         self.list.get(&id).cloned()
     }
 
-    /// The names of a program and of everything it was started from, without the system's
-    /// first one. The limit is for a list that is out of date and leads in a circle.
+    /// The number and name of a program and of everything it was started from, without the
+    /// system's first one. The limit is for a list that is out of date and leads in a circle.
+    fn chain(&self, id: u32) -> impl Iterator<Item = (u32, String)> {
+        let find = |number| Some((number, self.find(number)?));
+        iter::successors(find(id), move |(_, it)| {
+            find(it.parent).filter(|_| it.parent > 1)
+        })
+        .take(30)
+        .map(|(id, program)| (id, clean(&program.name)))
+    }
+
     fn names(&self, id: u32) -> impl Iterator<Item = String> {
-        let parent = |program: &Program| self.find(program.parent).filter(|_| program.parent > 1);
-        iter::successors(self.find(id), parent)
-            .take(30)
-            .map(|program| clean(&program.name))
+        self.chain(id).map(|(_, name)| name)
+    }
+
+    /// What the nearest git was told to do, such as "commit".
+    fn git_command(&self, id: u32) -> Option<&'static str> {
+        let (git, _) = self.chain(id).find(|(_, name)| name == "git")?;
+        if cfg!(target_os = "linux") {
+            let line = fs::read(format!("/proc/{git}/cmdline")).ok()?;
+            return git_command(String::from_utf8_lossy(&line).split('\0'));
+        }
+        self.commands.get(&git).copied()
     }
 
     /// `owner` is `GnuPG`'s option: a process number, `/`, and more.
     pub fn asker(&self, owner: &[u8]) -> Asker {
         let id = owner.split(|byte| *byte == b'/').next();
         let id: Option<u32> = id.and_then(|id| std::str::from_utf8(id).ok()?.parse().ok());
-        Asker {
-            folder: id.and_then(|id| self.folders.get(&id).cloned()),
-            ..Asker::new(id.into_iter().flat_map(|id| self.names(id)))
+        let mut asker = Asker::new(id.into_iter().flat_map(|id| self.names(id)));
+        asker.folder = id.and_then(|id| self.folders.get(&id).cloned());
+        if asker.program == "git"
+            && let Some(command) = id.and_then(|id| self.git_command(id))
+        {
+            asker.program = format!("git {command}");
         }
+        asker
     }
 
     /// Whether to ask in the terminal, because the person is not at this Mac. Elsewhere a
@@ -92,6 +133,40 @@ fn list() -> HashMap<u32, Program> {
     let list = list.map_or_default(|list| list.stdout);
     let list = String::from_utf8_lossy(&list);
     list.lines().filter_map(parse_ps).collect()
+}
+
+/// Asks the system once more, and only if a git runs. Not in `list`, because on macOS a name
+/// can have spaces, so nothing can come after it.
+fn git_commands(list: &HashMap<u32, Program>) -> HashMap<u32, &'static str> {
+    let gits = list.iter().filter(|(_, program)| program.name == "git");
+    let gits: Vec<_> = gits.map(|(id, _)| id.to_string()).collect();
+    if gits.is_empty() {
+        return HashMap::new();
+    }
+    let lines = Command::new("/bin/ps")
+        .args(["-ww", "-o", "pid=", "-o", "args=", "-p", &gits.join(",")])
+        .output();
+    let lines = lines.map_or_default(|lines| lines.stdout);
+    let lines = String::from_utf8_lossy(&lines);
+    let commands = lines.lines().filter_map(|line| {
+        let mut words = line.split_whitespace();
+        Some((words.next()?.parse().ok()?, git_command(words)?))
+    });
+    commands.collect()
+}
+
+/// From git's command line: its own name, options, then what to do.
+fn git_command<'a>(mut words: impl Iterator<Item = &'a str>) -> Option<&'static str> {
+    words.next();
+    loop {
+        match words.next()? {
+            "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace" | "--config-env" => {
+                words.next();
+            }
+            option if option.starts_with('-') => {}
+            word => return GIT.into_iter().find(|command| *command == word),
+        }
+    }
 }
 
 /// Only this user's, because the system hides the folders of all others.
@@ -216,12 +291,31 @@ mod tests {
         assert_eq!(parse_ps("x"), None);
     }
 
+    #[test]
+    fn shows_only_known_git_commands() {
+        for (line, command) in [
+            ("git commit -m secret", Some("commit")),
+            (
+                "/usr/bin/git -C tag -c a.b=c --no-pager rebase -i",
+                Some("rebase"),
+            ),
+            ("git --git-dir=/x tag -s v1", Some("tag")),
+            ("git secret commit", None),
+            ("git -c a.b=secret word commit", None),
+            ("git -c", None),
+            ("git", None),
+            ("", None),
+        ] {
+            assert_eq!(git_command(line.split(' ')), command, "{line}");
+        }
+    }
+
     /// With real programs, as `ps` or Linux itself reports them.
     #[cfg(unix)]
     #[test]
     fn names_what_started_gpg() -> anyhow::Result<()> {
         let folder = tempfile::tempdir()?;
-        let gpg = folder.path().join("gpg-test");
+        let (gpg, git) = (folder.path().join("gpg-test"), folder.path().join("git"));
         // Not our own copy: a program that another test starts meanwhile would hold it open.
         // A shell, because `sleep` can be a part of a program that knows itself by name. The
         // Mac's `sh` starts another one.
@@ -230,20 +324,28 @@ mod tests {
         } else {
             "/bin/sh"
         };
-        let copied = Command::new("cp").arg(shell).arg(&gpg).status()?;
-        assert!(copied.success());
+        for copy in [&gpg, &git] {
+            assert!(Command::new("cp").arg(shell).arg(copy).status()?.success());
+        }
         let work = folder.path().canonicalize()?.join("work");
         fs::create_dir(&work)?;
-        let mut child = Command::new(&gpg)
-            .args(["-c", "read x"])
-            .current_dir(&work)
-            .stdin(std::process::Stdio::piped())
-            .spawn()?;
+        fs::write(work.join("commit"), "read x")?; // a script, which `git` runs here
+        let start = |program, words: &[&str]| {
+            let mut command = Command::new(program);
+            command.args(words).current_dir(&work);
+            command.stdin(std::process::Stdio::piped()).spawn()
+        };
+        let mut child = start(&gpg, &["-c", "read x"])?;
+        let mut committing = start(&git, &["commit", "secret"])?;
         let programs = Programs::running();
         let name = |id: u32| programs.asker(format!("{id}/1000 host").as_bytes());
         let (ours, theirs) = (name(std::process::id()), name(child.id()));
-        child.kill()?;
-        child.wait()?;
+        let commit = name(committing.id());
+        for started in [&mut child, &mut committing] {
+            started.kill()?;
+            started.wait()?;
+        }
+        assert_eq!(commit.program, "git commit");
         assert_ne!(ours, Asker::default());
         assert_eq!(theirs.folder, shorten(&work, std::path::Path::new("/none")));
         assert!(theirs.folder.is_some() && ours.folder.is_none());
