@@ -64,7 +64,7 @@ jobs:
         name: Lint
         if: matrix.lint
         run: mise run lint
-      - name: Check shell scripts
+      - name: Lint shell scripts
         if: matrix.lint
         run: mise run shellcheck
       - &test
@@ -74,7 +74,7 @@ jobs:
         run: .github/build-static.sh
       - name: Run integration tests
         run: sudo python3 tests/linux/run.py
-      - name: Run tests in VMs # with SELinux on Fedora and AppArmor on Ubuntu, both at once
+      - name: Run integration tests in VMs # with SELinux on Fedora and AppArmor on Ubuntu, both at once
         if: matrix.arch == 'x86_64'
         run: |
           sudo apt-get install -y podman qemu-system-x86
@@ -168,9 +168,7 @@ jobs:
     steps:
       - *checkout
       - *rust
-      - *lint
-      - *test
-      - name: Install GnuPG # unpacked, because its installer hangs on these runners
+      - name: Install dependencies # GnuPG is unpacked, because its installer hangs on these runners
         run: |
           curl.exe -sfLo gnupg.exe https://gnupg.org/ftp/gcrypt/binary/gnupg-w32-2.5.25_20261209.exe
           7z x -bso0 gnupg.exe "-oC:\Program Files\GnuPG"
@@ -180,6 +178,8 @@ jobs:
         run: |
           wsl --install -d ${{ matrix.wsl }} --no-launch
           wsl -d ${{ matrix.wsl }} -u root -- sh -c "command -v gpg || (apt-get update -q && apt-get install -yq gnupg)"
+      - *lint
+      - *test
       - name: Run integration tests
         run: python -X utf8 tests/system/windows.py ${{ matrix.wsl }}
       - name: Build for release
@@ -207,7 +207,9 @@ jobs:
             name: freebsd15-x86_64
             version: '15.2'
             install: pkg install -gy mise curl gmake llvm pkgconf tpm2-tss swtpm dbus polkit gnupg gnome-keyring python3 'py31?-dbus'
-            test: mise trust && mise run lint && mise run test && sudo -E .github/build-static.sh
+            lint: mise trust && mise run lint
+            test: mise run test
+            static: sudo -E .github/build-static.sh
             release: sudo -E .github/build-static.sh --release
           # No mise on the others: see "To tidy later" in DEVELOPMENT.md.
           - bsd: openbsd
@@ -215,13 +217,15 @@ jobs:
             version: '8.0' # the only one its program runs on; the others also run on later ones
             # The image's own server is one in Germany, and four times slower from here.
             install: env PKG_PATH=https://cdn.openbsd.org/pub/OpenBSD/%v/packages/%a/ pkg_add -I rust rust-clippy dbus polkit gnupg gnome-keyring py3-dbus
-            test: &cargo-test ulimit -d "$(ulimit -Hd)" && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked
+            lint: &cargo-lint ulimit -d "$(ulimit -Hd)" && cargo clippy --locked --all-targets -- -D warnings
+            test: &cargo-test ulimit -d "$(ulimit -Hd)" && cargo test --locked
             release: &cargo-release ulimit -d "$(ulimit -Hd)" && cargo build --locked --release
           - bsd: dragonflybsd
             name: dragonflybsd6.4-x86_64
             version: '6.4.2'
             # Without the upgrade, the image's old OpenSSL stays, and cargo needs a newer one.
             install: pkg upgrade -y && sudo pkg install -gy rust dbus polkit gnupg gnome-keyring python3 'py31?-dbus'
+            lint: *cargo-lint
             test: *cargo-test
             release: *cargo-release
     runs-on: ubuntu-26.04
@@ -236,13 +240,20 @@ jobs:
           operating_system: ${{ matrix.bsd }}
           version: ${{ matrix.version }}
           cpu_count: 4
-      - name: Install packages
+      - name: Install dependencies
         shell: &vm cpa.sh {0} --sync-files none
         run: sudo ${{ matrix.install }}
-      - name: Lint and run unit tests # on FreeBSD also builds the static debug program
+      - name: Lint
+        shell: *vm
+        run: ${{ matrix.lint }}
+      - name: Run unit tests
         shell: *vm
         run: ${{ matrix.test }}
-      - name: Run system tests
+      - name: Build the static debug program
+        if: matrix.static
+        shell: *vm
+        run: ${{ matrix.static }}
+      - name: Run integration tests
         shell: *vm
         run: sudo python3 tests/system/bsd.py
       - name: Build for release
@@ -264,14 +275,14 @@ jobs:
     steps:
       - *checkout
       - *rust
-      - name: Verify that the tag matches the version
+      - name: Check the tag
         if: github.ref_type == 'tag'
         run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml || { echo "the tag is not the version in Cargo.toml"; exit 1; }
-      - name: Generate third-party licenses
+      - name: Collect licenses
         run: |
           mise exec -- cargo metadata --format-version 1 --locked | python3 .github/licenses.py >THIRD-PARTY-LICENSES.txt
           cat .github/licenses-static.txt >>THIRD-PARTY-LICENSES.txt
-      - name: Upload artifact
+      - name: Upload licenses
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: licenses
