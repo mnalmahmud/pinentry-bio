@@ -10,7 +10,7 @@ common="systemd fprintd sudo python3 gnome-keyring e2fsprogs"
 case $name in
     fedora)
         from=registry.fedoraproject.org/fedora:45 lsm=selinux
-        get="dnf -y -q install $common selinux-policy-targeted policycoreutils libselinux-utils systemd-udev systemd-pam polkit dbus-broker gnupg2 pinentry util-linux util-linux-script passwd shadow-utils python3-dbus procps-ng kernel-core dracut"
+        get="dnf -y -q install $common selinux-policy-targeted policycoreutils setools-console libselinux-utils systemd-udev systemd-pam polkit dbus-broker gnupg2 pinentry util-linux util-linux-script passwd shadow-utils python3-dbus procps-ng kernel-core dracut"
         # shellcheck disable=SC2016 # the image's shell expands it
         kernel='dracut -q --no-hostonly --kver "$(ls /lib/modules)" /boot/start-initrd && cp /lib/modules/*/vmlinuz /boot/start-kernel' ;;
     ubuntu)
@@ -64,6 +64,8 @@ boot() {
         -kernel "$work/start-kernel" -initrd "$work/start-initrd" -append "root=/dev/vda rw console=ttyS0 quiet lsm=landlock,yama,$lsm $*" </dev/null
 }
 if [ "$lsm" = selinux ]; then
+    # Also checks the policy for confined users, whom the machine does not have.
+    podman run --rm "pbio-vm-$name" /src/tests/system/selinux.sh
     boot selinux=1 enforcing=0 init=/src/label | grep labelled
 fi
 boot selinux=1 enforcing=1 apparmor=1 systemd.unit=multi-user.target | tee "$work/log"

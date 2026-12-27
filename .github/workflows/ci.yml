@@ -70,18 +70,20 @@ jobs:
       - &test
         name: Run unit tests
         run: mise run test
-      - name: Build # as for a release, but with the parts that only the tests use
+      - name: Build # a debug program for the tests, static like the released one
         run: .github/build-static.sh
       - name: Run integration tests
         run: sudo python3 tests/linux/run.py
-      - name: Upload binary
+      - name: Run tests in VMs # with SELinux on Fedora and AppArmor on Ubuntu, both at once
         if: matrix.arch == 'x86_64'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ci-linux-debug
-          path: target/debug/pinentry-bio
-          if-no-files-found: error
-          retention-days: 1
+        run: |
+          sudo apt-get install -y podman qemu-system-x86
+          sudo chmod 666 /dev/kvm
+          tests/system/vm.sh fedora >/tmp/fedora.log 2>&1 &
+          tests/system/vm.sh ubuntu || failed=ubuntu
+          wait $! || failed="$failed fedora"
+          cat /tmp/fedora.log
+          [ -z "$failed" ] || { echo "failed: $failed"; exit 1; }
       - name: Build for release
         if: env.RELEASE == 'true'
         run: .github/build-static.sh --release && cp target/release/pinentry-bio .
@@ -104,36 +106,6 @@ jobs:
           name: ${{ env.ARCHIVE }}
           path: ${{ env.ARCHIVE }}.*
           if-no-files-found: error
-
-  linux-confined:
-    needs: linux
-    # SELinux on Fedora, AppArmor on Ubuntu, each in a virtual machine with its own kernel.
-    strategy:
-      fail-fast: false
-      matrix:
-        system: [fedora, ubuntu]
-    runs-on: ubuntu-26.04
-    timeout-minutes: 30
-    steps:
-      - *checkout
-      - name: Download binary
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: ci-linux-debug
-          path: target/debug
-      - name: Install dependencies
-        run: sudo apt-get update && sudo apt-get install -y podman qemu-system-x86 swtpm
-      - name: Check the SELinux policy # also for confined users, whom the VM does not have
-        if: matrix.system == 'fedora'
-        run: |
-          podman run --rm -v "$PWD:/src" registry.fedoraproject.org/fedora:45 sh -ec '
-              dnf -y -q install selinux-policy-targeted policycoreutils setools-console libselinux-utils
-              /src/tests/system/selinux.sh'
-      - name: Run tests in VM
-        run: |
-          chmod +x target/debug/pinentry-bio
-          sudo chmod 666 /dev/kvm
-          tests/system/vm.sh ${{ matrix.system }}
 
   macos:
     runs-on: macos-26
@@ -314,7 +286,7 @@ jobs:
     # The only job that may change the repository. A person reviews and publishes the draft.
     if: github.event_name == 'push' && github.ref_type == 'tag'
     # Name every job here: a release waits only for these.
-    needs: [audit, linux, linux-confined, macos, windows, bsd, prepare]
+    needs: [audit, linux, macos, windows, bsd, prepare]
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
