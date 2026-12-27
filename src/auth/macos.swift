@@ -76,6 +76,17 @@ public func seal(
     }
 }
 
+/// The parts of macOS below `LAError` have their own errors for the same thing.
+func isCancelled(_ error: Error) -> Bool {
+    let error = error as NSError
+    switch error.domain {
+    case NSOSStatusErrorDomain: return error.code == Int(errSecUserCanceled)
+    // `canceledByUser` and `authenticationFailed` of `TKError`.
+    case "CryptoTokenKit": return error.code == -4 || error.code == -5
+    default: return false
+    }
+}
+
 /// Asks the person, and waits up to `seconds` for them.
 @_cdecl("pinentry_bio_open")
 public func open(
@@ -109,7 +120,8 @@ public func open(
                 .authenticationFailed, .userCancel, .userFallback, .systemCancel, .appCancel,
             ]
             let code = (error as? LAError)?.code
-            isRefused = Date() >= end || code.map(refusals.contains) ?? false
+            isRefused =
+                Date() >= end || code.map(refusals.contains) ?? false || isCancelled(error)
             throw error
         }
     }
