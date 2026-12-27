@@ -40,7 +40,7 @@ case $prefix in *[!A-Za-z0-9/._+-]*) die "PREFIX has an unusual character" ;; es
 system=$(uname -s)
 case $system in
     Linux) state=/var/lib/pinentry-bio policies=/usr/share ;;
-    FreeBSD | OpenBSD) state=/var/db/pinentry-bio policies=/usr/local/share ;;
+    FreeBSD | OpenBSD | DragonFly) state=/var/db/pinentry-bio policies=/usr/local/share ;;
     Darwin) state='' policies='' ;;
     *) die "$system is not supported" ;;
 esac
@@ -61,7 +61,7 @@ group_line() {
 }
 
 add_group() {
-    if [ "$system" = FreeBSD ]; then pw groupadd "$group"
+    if [ "$system" = FreeBSD ] || [ "$system" = DragonFly ]; then pw groupadd "$group"
     elif [ "$system" != Linux ]; then groupadd "$group"
     elif command -v groupadd >/dev/null 2>&1; then groupadd --system "$group"
     else addgroup -S "$group"
@@ -69,7 +69,7 @@ add_group() {
 }
 
 remove_group() {
-    if [ "$system" = FreeBSD ]; then pw groupdel "$group"
+    if [ "$system" = FreeBSD ] || [ "$system" = DragonFly ]; then pw groupdel "$group"
     elif command -v groupdel >/dev/null 2>&1; then groupdel "$group"
     else delgroup "$group"
     fi

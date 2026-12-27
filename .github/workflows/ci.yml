@@ -160,6 +160,21 @@ jobs:
           prepare: pkg install -y mise curl gmake llvm pkgconf tpm2-tss dbus polkit gnupg gnome-keyring swtpm python3 $(pkg rquery -x %n '^py31[0-9]-dbus$')
           run: mise trust && mise run lint && mise run test && .github/build-static.sh && python3 tests/system/bsd.py
 
+  test-dragonflybsd:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - name: Run tests in VM
+        uses: vmactions/dragonflybsd-vm@84881684c8771163f1dd37820a358aa3cd8bc2f2 # v1.3.5
+        with:
+          release: '6.4.2'
+          # No mise here: see "To tidy later" in DEVELOPMENT.md.
+          prepare: pkg install -y rust dbus polkit gnupg gnome-keyring python3 $(pkg rquery -x %n '^py31[0-9]-dbus$')
+          run: |
+            cargo clippy --locked --all-targets -- -D warnings &&
+            cargo test --locked && cargo build --locked && python3 tests/system/bsd.py
+
   test-openbsd:
     runs-on: ubuntu-26.04
     timeout-minutes: 20

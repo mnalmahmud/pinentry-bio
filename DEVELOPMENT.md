@@ -99,6 +99,7 @@ Code for one platform is in its own file or `cfg_select!` arm, so it is only com
 | Linux | Polkit, else fprintd | TPM, else keyring, else folder | Landlock, plus SELinux or AppArmor |
 | FreeBSD | Polkit, else fprintd | TPM, else keyring, else folder | Capsicum |
 | OpenBSD | Polkit, else fprintd | keyring, else folder | `pledge` and `unveil` |
+| DragonFly BSD | Polkit, else fprintd | keyring, else folder | none |
 | macOS | Touch ID or password | login Keychain | none; the Hardened Runtime keeps other code out |
 | Windows | Windows Hello | folder, with keys from Windows Hello | none |
 
@@ -113,9 +114,9 @@ Without the secrets `MACOS_CERTIFICATE_BASE64`, `MACOS_CERTIFICATE_PASSWORD` and
 
 ## To tidy later
 
-- **OpenBSD's CI job does not use mise.** Every other system runs `mise run lint`, `test` and `build`; OpenBSD runs the same `cargo` commands directly, with its own packaged Rust, but does not check the formatting. On 2026-12-26 mise had no OpenBSD package or download, and Rust had no official OpenBSD build for mise to install. If both exist, switch the job in `.github/workflows/ci.yml`. Until then, keep its commands the same as in `mise.toml`.
+- **The CI jobs of OpenBSD and DragonFly do not use mise.** Every other system runs `mise run lint`, `test` and `build`; these run the same `cargo` commands directly, with the system's own Rust, but do not check the formatting. On 2026-12-26 mise had no OpenBSD package or download, and Rust had no official OpenBSD build for mise to install. For DragonFly, look for the same. If both exist, switch the job in `.github/workflows/ci.yml`. Until then, keep its commands the same as in `mise.toml`.
 - **Actions in CI are pinned to exact commits**, so that nobody can change what they do. Dependabot proposes new versions, and those of our Rust libraries, once a week. It does not know the versions of Rust, cargo-audit and shellcheck in `mise.toml` or the BSD versions in the workflows.
-- **What the approval dialog says is a hint, not proof.** Malware can take any program name and folder, or have another program start it, and can start pinentry-bio with any description. Polkit accepts our text only from users that `install.sh` listed in the policy file; accounts made later get a general text until it runs again. A listed user's programs can also show this dialog with a text of their own, but approving that gives them nothing. On Windows it always says GnuPG, which cannot tell there which program asks. On FreeBSD it can since libassuan 3.0.2, but not for SSH keys. Inside WSL it can, but only by a number that Windows does not know.
+- **What the approval dialog says is a hint, not proof.** Malware can take any program name and folder, or have another program start it, and can start pinentry-bio with any description. Polkit accepts our text only from users that `install.sh` listed in the policy file; accounts made later get a general text until it runs again. A listed user's programs can also show this dialog with a text of their own, but approving that gives them nothing. On Windows it always says GnuPG, which cannot tell there which program asks. On FreeBSD and DragonFly it can since libassuan 3.0.2, but not for SSH keys. Inside WSL it can, but only by a number that Windows does not know.
 
 ## Not done yet
 

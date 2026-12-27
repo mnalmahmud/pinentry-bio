@@ -30,7 +30,7 @@ pub fn check(folder: Option<&Folder>, report: &Report) {
     linux::report_policy(report);
     match start(folder, None) {
         Ok(on) => report.works(&format!("Extra protection is on ({on})")),
-        Err(_) if cfg!(any(windows, target_os = "macos")) => (),
+        Err(_) if cfg!(any(windows, target_os = "macos", target_os = "dragonfly")) => (),
         Err(error) => report.note(&format!("Extra protection is off, because {error:#}")),
     }
 }

@@ -116,7 +116,7 @@ pub const CANNOT_SAVE: &str = "Can't save passphrases";
 /// As `gpgconf --list-dirs sysconfdir` says for each system's own package, or Homebrew's.
 const SYSTEM_GNUPG: &str = if cfg!(windows) {
     r"C:\ProgramData\GNU\etc\gnupg"
-} else if cfg!(target_os = "freebsd") {
+} else if cfg!(any(target_os = "freebsd", target_os = "dragonfly")) {
     "/usr/local/etc/gnupg"
 } else if cfg!(target_os = "macos") {
     "/opt/homebrew/etc/gnupg"

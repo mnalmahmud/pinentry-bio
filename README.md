@@ -13,6 +13,7 @@ If you refuse, or anything goes wrong, you type the passphrase as usual.
 | Linux | Fingerprint or login password | TPM chip, else desktop keyring, else a protected folder |
 | FreeBSD 15.2 or newer | Fingerprint or login password | TPM chip, else desktop keyring, else a protected folder |
 | OpenBSD | Fingerprint or login password | Desktop keyring, else a protected folder |
+| DragonFly BSD | Fingerprint or login password | Desktop keyring, else a protected folder |
 | macOS on Apple silicon | Touch ID, Apple Watch or login password | Login Keychain |
 | Windows 11 and WSL | Windows Hello: fingerprint, face or PIN | Windows Hello |
 
@@ -28,7 +29,7 @@ You need a working GnuPG. Download the archive for your system from the [release
    | --- | --- |
    | Linux | Nothing |
    | macOS | `brew install pinentry-mac` |
-   | FreeBSD | `sudo pkg install polkit dbus` |
+   | FreeBSD, DragonFly BSD | `sudo pkg install polkit dbus` |
    | OpenBSD | `doas pkg_add polkit dbus` |
 
 2. In the unpacked folder, run the installer (with `doas` on OpenBSD):
@@ -121,7 +122,7 @@ You can turn pinentry-bio off, choose another passphrase window or get more logs
 
 Saved passphrases are always encrypted. Other users cannot read them, and neither can your other programs. Every time one is used, the system log says for which key, which program, and in which folder.
 
-- **Cancel any approval you didn't expect**, and the passphrase window that opens after it. The program's name and folder help you notice one, but malware can lie about them. On Windows, and for SSH keys on FreeBSD, it says just "GnuPG".
+- **Cancel any approval you didn't expect**, and the passphrase window that opens after it. The program's name and folder help you notice one, but malware can lie about them. On Windows, and for SSH keys on FreeBSD and DragonFly BSD, it says just "GnuPG".
 - **Encrypt your disk.** Without a TPM or a keyring, a thief with your disk could read what you saved. A thief with the whole computer could also use its TPM.
 - **Never add anyone to the `pinentry-bio` group.** Their saved passphrases would lose their protection.
 - **Use a security key**, such as a YubiKey, for the keys that matter most. Malware running as you can still watch or trick you.

@@ -46,9 +46,10 @@ jobs:
           - { name: macos-aarch64, os: macos-26 }
           - { name: windows-x86_64, os: windows-2025 }
           - { name: windows-aarch64, os: windows-11-arm }
-          # The OpenBSD program only runs on this version, the FreeBSD one on all later 15.x.
+          # The FreeBSD program runs on all later 15.x, the other two only on this version.
           - { name: freebsd15-x86_64, os: ubuntu-26.04, bsd: freebsd }
           - { name: openbsd8.0-x86_64, os: ubuntu-26.04, bsd: openbsd }
+          - { name: dragonflybsd6.4-x86_64, os: ubuntu-26.04, bsd: dragonflybsd }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -85,6 +86,15 @@ jobs:
             ulimit -d unlimited
             export CARGO_TARGET_DIR=/tmp/target
             cargo build --locked --release && cp /tmp/target/release/pinentry-bio .
+            sh install.sh && /usr/local/bin/pinentry-bio --version
+      - name: Build and install (DragonFly BSD)
+        if: matrix.bsd == 'dragonflybsd'
+        uses: vmactions/dragonflybsd-vm@84881684c8771163f1dd37820a358aa3cd8bc2f2 # v1.3.5
+        with:
+          release: '6.4.2'
+          prepare: pkg install -y rust
+          run: |
+            cargo build --locked --release && cp target/release/pinentry-bio .
             sh install.sh && /usr/local/bin/pinentry-bio --version
       - name: Sign (macOS)
         if: runner.os == 'macOS'

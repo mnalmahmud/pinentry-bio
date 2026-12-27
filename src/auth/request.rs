@@ -236,17 +236,22 @@ fn folder_of(id: u32) -> Option<PathBuf> {
             };
             (result == 0).then(|| path_from(&info.kf_path))?
         }
-        target_os = "openbsd" => {
+        any(target_os = "openbsd", target_os = "dragonfly") => {
             use nix::libc;
             use std::ptr;
-            let which = [libc::CTL_KERN, libc::KERN_PROC_CWD, id.try_into().ok()?];
+            let id = id.try_into().ok()?;
+            #[cfg(target_os = "openbsd")]
+            let which = [libc::CTL_KERN, libc::KERN_PROC_CWD, id];
+            #[cfg(target_os = "dragonfly")]
+            let which = [libc::CTL_KERN, libc::KERN_PROC, libc::KERN_PROC_CWD, id];
+            let count = which.len().try_into().ok()?;
             // The system's longest path.
             let mut path: [libc::c_char; 1024] = [0; 1024];
             let mut size = path.len();
             let place = path.as_mut_ptr().cast();
-            // SAFETY: the call reads three numbers and writes at most `size` bytes to `path`.
+            // SAFETY: the call reads `count` numbers and writes at most `size` bytes to `path`.
             let result = unsafe {
-                libc::sysctl(which.as_ptr(), 3, place, &raw mut size, ptr::null_mut(), 0)
+                libc::sysctl(which.as_ptr(), count, place, &raw mut size, ptr::null_mut(), 0)
             };
             (result == 0).then(|| path_from(&path))?
         }
@@ -256,7 +261,7 @@ fn folder_of(id: u32) -> Option<PathBuf> {
 }
 
 /// From a system's text, which ends with a zero.
-#[cfg(any(target_os = "macos", target_os = "freebsd", target_os = "openbsd"))]
+#[cfg(all(unix, not(target_os = "linux")))]
 fn path_from(text: &[nix::libc::c_char]) -> Option<PathBuf> {
     use std::os::unix::ffi::OsStringExt as _;
     let text = text.iter().map(|letter| letter.cast_unsigned());

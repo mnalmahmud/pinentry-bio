@@ -20,12 +20,13 @@ from helpers.tpm import Emulator
 
 system = os.uname().sysname
 installer, binary = repo / "install.sh", repo / "target/debug/pinentry-bio"
-rules = Path({"FreeBSD": "/usr/local/etc", "OpenBSD": "/etc"}[system], "polkit-1/rules.d")
+openbsd = system == "OpenBSD"
+rules = Path("/etc" if openbsd else "/usr/local/etc", "polkit-1/rules.d")
 os.environ["PATH"] = env["PATH"]
 
 for user, number in (("alice", uid), ("bob", uid + 1)):
-    add = ["pw", "useradd", user] if system == "FreeBSD" else ["useradd"]
-    run(*add, "-m", "-u", str(number), "-s", "/bin/sh", *([] if system == "FreeBSD" else [user]))
+    add = ["useradd"] if openbsd else ["pw", "useradd", user]
+    run(*add, "-m", "-u", str(number), "-s", "/bin/sh", *([user] if openbsd else []))
 prepare_alice()
 as_bob = {**as_alice, "user": uid + 1}
 
@@ -67,7 +68,7 @@ def check():
     assert "can't read your saved passphrases" in output and "a Polkit rule on this computer approves" in output
     assert "✓ GnuPG uses pinentry-bio" in output
     assert "✓ GnuPG uses pinentry-bio" in run("sh", "-c", "pinentry-bio --check", ok=None, **as_alice)  # found through PATH
-    assert "✓ Extra protection is on" in output
+    assert ("✓ Extra protection is on" in output) == (system != "DragonFly")
     assert ("✓ Your passphrases are locked" in output) == tpm
     return output
 
@@ -136,7 +137,7 @@ pid = str(process.pid)
 for line in run("ps", "-axo", "pid,ppid,rgid,svgid,command").splitlines():  # both it and normal pinentry
     if pid in line.split()[:2]:
         assert str(group) not in line.split()[2:4], line
-attach = f"import ctypes, sys; c = ctypes.CDLL(None, use_errno=True); c.ptrace.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_int]; sys.exit(c.ptrace({ {'FreeBSD': 10}.get(system, 9)}, int(sys.argv[1]), None, 0) == 0)"
+attach = f"import ctypes, sys; c = ctypes.CDLL(None, use_errno=True); c.ptrace.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_int]; sys.exit(c.ptrace({9 if openbsd else 10}, int(sys.argv[1]), None, 0) == 0)"
 debug = lambda number: subprocess.run([sys.executable, "-c", attach, str(number)], **as_alice).returncode == 1
 assert not debug(process.pid), "alice could debug it"
 other = subprocess.Popen(["sleep", "60"], **as_alice)
