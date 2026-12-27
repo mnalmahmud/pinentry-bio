@@ -1,4 +1,6 @@
 name: CI
+# Otherwise the last commit's message, which says nothing about a release.
+run-name: ${{ github.ref_type == 'tag' && format('Release {0}', github.ref_name) || '' }}
 on:
   push:
     branches: [main]
