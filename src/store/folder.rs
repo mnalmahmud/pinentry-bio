@@ -185,16 +185,13 @@ impl Store {
         self.write(name, &file)
     }
 
-    /// Deletes the entry and unfinished copies of it. Keeps a "never" marker.
+    /// Keeps a "never" marker.
     pub async fn delete(&self, id: &[u8]) -> Result<()> {
         let in_keyring = self.keyring_version(id).is_some();
-        let name = hash(id);
-        let mut files = self.names()?;
-        files.retain(|file| *file == name || file.starts_with(&name) && file.contains(".new"));
-        self.remove(&files)?;
+        self.remove_entry(id)?;
         // Without the file, a leftover item is useless, so failing here is no error.
         if in_keyring && let Ok(Some(keyring)) = Keyring::connect(false).await {
-            let _ = keyring.delete(Some(&name), None).await;
+            let _ = keyring.delete(Some(&hash(id)), None).await;
         }
         Ok(())
     }

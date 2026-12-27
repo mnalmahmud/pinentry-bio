@@ -1,10 +1,7 @@
 //! Asking the fingerprint reader directly, for desktops without a Polkit dialog
 //! program. It can only be used from this user's active session: fprintd checks that.
-use crate::{
-    bus::{self, call},
-    commands::counted,
-};
-use anyhow::{Context as _, Result, bail, ensure};
+use crate::bus::{self, call};
+use anyhow::{Context as _, Error, Result, bail, ensure};
 use futures_util::StreamExt as _;
 use std::{collections::HashMap, time::Duration};
 use zbus::{Connection, OwnedObjectPath, Proxy, Variant, proxy::SignalStream};
@@ -18,7 +15,8 @@ const ME: &str = "";
 /// and fprintd then frees the reader.
 pub async fn verify(request: &str, limit: Duration) -> Result<bool> {
     let bus = bus::system().await?;
-    let (reader, _) = find(&bus).await?;
+    let reader = find(&bus).await?;
+    ensure!(count_fingers(&reader).await? > 0, "no finger is enrolled");
     call(&reader, "Claim", &(ME,)).await?;
     let result = scan(&reader, request, limit).await;
     let _ = call(&reader, "Release", &()).await;
@@ -58,8 +56,7 @@ async fn wait(results: &mut SignalStream<'_>, notice: &mut Notice<'_>) -> Result
     }
 }
 
-/// The reader, and how many of this user's fingers it knows.
-async fn find(bus: &Connection) -> Result<(Proxy<'static>, usize)> {
+async fn find(bus: &Connection) -> Result<Proxy<'static>> {
     let manager = Proxy::new(
         bus,
         SERVICE,
@@ -69,18 +66,28 @@ async fn find(bus: &Connection) -> Result<(Proxy<'static>, usize)> {
     .await?;
     let device = call(&manager, "GetDefaultDevice", &()).await?;
     let path: OwnedObjectPath = device.body().deserialize()?;
-    let reader = Proxy::new(bus, SERVICE, path, "net.reactivated.Fprint.Device").await?;
-    let enrolled = call(&reader, "ListEnrolledFingers", &(ME,)).await?;
-    let fingers: Vec<String> = enrolled.body().deserialize()?;
-    ensure!(!fingers.is_empty(), "no finger is enrolled");
-    Ok((reader, fingers.len()))
+    Ok(Proxy::new(bus, SERVICE, path, "net.reactivated.Fprint.Device").await?)
 }
 
-/// For `--check`.
-pub async fn describe() -> Result<String> {
-    let (_, count) = find(&bus::system().await?).await?;
-    let fingers = counted(count, "finger");
-    Ok(format!("Fingerprint reader found, with {fingers} added"))
+/// How many of this user's fingers the reader knows.
+async fn count_fingers(reader: &Proxy<'_>) -> Result<usize> {
+    let enrolled = match call(reader, "ListEnrolledFingers", &(ME,)).await {
+        Err(error) if is_none_enrolled(&error) => return Ok(0),
+        enrolled => enrolled?,
+    };
+    let fingers: Vec<String> = enrolled.body().deserialize()?;
+    Ok(fingers.len())
+}
+
+/// fprintd reports this as an error, not as an empty list.
+fn is_none_enrolled(error: &Error) -> bool {
+    matches!(error.downcast_ref(), Some(zbus::Error::MethodError(name, ..))
+        if name.as_str() == "net.reactivated.Fprint.Error.NoEnrolledPrints")
+}
+
+/// For `--check`: how many fingers it knows, or an error if there is no reader.
+pub async fn check() -> Result<usize> {
+    count_fingers(&find(&bus::system().await?).await?).await
 }
 
 const TOUCH: &str = "Touch the fingerprint reader";

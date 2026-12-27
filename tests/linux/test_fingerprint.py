@@ -105,6 +105,8 @@ class Fingerprint(DesktopTest):
 
     def test_check(self):
         assert "✓ Fingerprint reader found, with 2 fingers added" in check()
+        script.write_text("NoEnrolledPrints")
+        assert "• Fingerprint reader found, but you haven't added a finger yet" in check()
         script.write_text("NoSuchDevice")
         assert "• No fingerprint reader" in check()
         assert not noted()

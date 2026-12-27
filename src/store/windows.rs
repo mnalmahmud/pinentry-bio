@@ -142,12 +142,9 @@ impl Store {
         }
     }
 
-    /// Deletes the entry and unfinished copies of it. Keeps a "never" marker.
+    /// Keeps a "never" marker.
     pub async fn delete(&self, id: &[u8]) -> Result<()> {
-        let name = hash(id);
-        let mut files = self.names()?;
-        files.retain(|file| *file == name || file.starts_with(&name) && file.contains(".new"));
-        self.remove(&files)
+        self.remove_entry(id)
     }
 
     pub fn names(&self) -> Result<Vec<String>> {
@@ -203,7 +200,7 @@ impl Store {
         written.with_context(|| format!("cannot write to {}", self.folder.display()))
     }
 
-    fn remove(&self, files: &[String]) -> Result<()> {
+    pub(super) fn remove(&self, files: &[String]) -> Result<()> {
         for file in files {
             match fs::remove_file(self.folder.join(file)) {
                 Err(error) if error.kind() != ErrorKind::NotFound => {

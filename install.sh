@@ -226,9 +226,7 @@ Look inside, then move it away and install again:
         chown "root:$group" "$state"
         chmod 1770 "$state"
     fi
-fi
 
-if [ -n "$state" ]; then
     mkdir -p "$policies"
     # Only people, by number: not the system's accounts, which nobody can log in to.
     owners=$({ getent passwd 2>/dev/null || cat /etc/passwd; } |

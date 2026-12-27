@@ -1,5 +1,5 @@
 use super::{fprintd, request::Request};
-use crate::commands::Report;
+use crate::commands::{Report, counted};
 use anyhow::{Context as _, Result, anyhow, ensure};
 use std::{collections::HashMap, time::Duration};
 use zbus::Variant;
@@ -40,8 +40,12 @@ pub async fn check(report: &mut Report) {
     if !has_display() {
         report.note("No screen here, so you'll type passphrases as usual");
     }
-    match fprintd::describe().await {
-        Ok(text) => report.works(&text),
+    match fprintd::check().await {
+        Ok(0) => report.note("Fingerprint reader found, but you haven't added a finger yet"),
+        Ok(count) => {
+            let fingers = counted(count, "finger");
+            report.works(&format!("Fingerprint reader found, with {fingers} added"));
+        }
         Err(error) => {
             tracing::debug!("fingerprint reader: {error:#}");
             if can_ask {

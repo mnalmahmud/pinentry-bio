@@ -60,6 +60,15 @@ impl Store {
         self.delete(id).await
     }
 
+    /// Deletes the entry's file and unfinished copies of it.
+    #[cfg(not(target_os = "macos"))]
+    fn remove_entry(&self, id: &[u8]) -> Result<()> {
+        let name = hash(id);
+        let mut files = self.names()?;
+        files.retain(|file| *file == name || file.starts_with(&name) && file.contains(".new"));
+        self.remove(&files)
+    }
+
     /// Every entry, or those of some keys, including "never" markers.
     pub fn files_of(&self, ids: Option<&[String]>) -> Result<Vec<String>> {
         let mut files = self.names()?;
