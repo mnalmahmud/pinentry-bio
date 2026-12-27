@@ -216,20 +216,35 @@ fn disconnect_while_idle_is_clean() {
     assert!(proxy.exit().0.success());
 }
 
-/// Runs `script`, where `"$0" --config "$1"` is our program.
+/// Runs `script`, where `"$0" --config "$1"` is our program. Kills it all if it hangs.
 #[cfg(unix)]
 fn in_shell(script: &str) -> (std::process::Output, tempfile::TempDir) {
+    use std::{os::unix::process::CommandExt as _, sync::mpsc::RecvTimeoutError};
+
     let dir = tempfile::tempdir().unwrap();
     let config = dir.path().join("config.toml");
     fs::write(&config, format!("pinentry = \"{}\"", fake())).unwrap();
-    let result = Command::new("sh")
+    let child = Command::new("sh")
         .args(["-c", script])
         .arg(env!("CARGO_BIN_EXE_pinentry-bio"))
         .arg(config)
         .env("FAKE_DIR", dir.path())
         .current_dir(dir.path())
-        .output()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .spawn()
         .unwrap();
+    let group = format!("-{}", child.id());
+    let (done, waiting) = channel::<()>();
+    let limit = thread::spawn(move || {
+        if waiting.recv_timeout(LIMIT) == Err(RecvTimeoutError::Timeout) {
+            let _ = Command::new("kill").args(["-KILL", "--", &group]).status();
+        }
+    });
+    let result = child.wait_with_output().unwrap();
+    drop(done);
+    limit.join().unwrap();
     (result, dir)
 }
 

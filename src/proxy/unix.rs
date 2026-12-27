@@ -1,6 +1,6 @@
 //! Our input and output, and how we are told to stop.
 use super::session::Unread;
-use anyhow::{Result, anyhow};
+use anyhow::{Context as _, Result, anyhow};
 use nix::{
     fcntl::{FcntlArg, OFlag, fcntl},
     sys::signal::{Signal, kill},
@@ -8,8 +8,8 @@ use nix::{
 };
 use std::{
     fs::File,
-    io::{self, Read as _, Write as _},
-    os::fd::AsFd,
+    io::{self, IsTerminal as _, Read as _, Write as _},
+    os::{fd::AsFd, unix::fs::FileTypeExt as _},
     pin::Pin,
     task::{self, Poll, ready},
 };
@@ -74,7 +74,8 @@ pub struct Pipe {
 
 enum Stream {
     Watched(AsyncFd<File>),
-    /// Files and `/dev/null`. They never make us wait, and Linux refuses to watch them.
+    /// Files and `/dev/null`. They never make us wait. Linux refuses to watch them, and the
+    /// BSDs never tell us that there is nothing more to read.
     Direct(File),
 }
 
@@ -91,15 +92,15 @@ impl Stream {
 /// one once the agent has closed its end, even if there is still something to read.
 fn watch(stream: &impl AsFd, interest: Interest) -> Result<Stream> {
     let file = File::from(stream.as_fd().try_clone_to_owned()?);
-    if file.metadata()?.is_file() {
-        return Ok(Stream::Direct(file)); // the BSDs would watch it, but never see its end
+    let kind = file.metadata()?.file_type();
+    if !(kind.is_fifo() || kind.is_socket() || file.is_terminal()) {
+        return Ok(Stream::Direct(file));
     }
     // SAFETY: the file is owned here, and never closed or replaced while registered.
-    let result = unsafe { AsyncFd::register_with_interest(file, interest) };
-    Ok(match result {
-        Ok(watched) => Stream::Watched(watched),
-        Err(error) => Stream::Direct(error.into_parts().0),
-    })
+    let watched = unsafe { AsyncFd::register_with_interest(file, interest) };
+    Ok(Stream::Watched(
+        watched.context("cannot watch stdin or stdout")?,
+    ))
 }
 
 impl Pipe {
