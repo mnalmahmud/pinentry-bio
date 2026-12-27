@@ -68,7 +68,7 @@ What limits the damage is the line in the system log before each returned passph
 - Windows Hello says little about who asks, so we show a line of text above its window.
 - A mistake in the configuration turns saving and returning off until it is fixed.
 - Without a Polkit agent, a notification asks for the fingerprint reader directly. That needs a notification service.
-- `--purge` on macOS leaves the Keychain alone, so run `--forget` first.
+- `--purge` on macOS runs `--forget` for the user who started it with `sudo`. Other users' Keychains are out of its reach.
 - The Linux and FreeBSD programs are static, so they bring their own TPM library, OpenSSL and C library. `.github/build-static.sh` builds them. A security fix in one of them needs a new release: for the TPM library, change its version and checksum there; the others come from Alpine or FreeBSD. A weekly workflow, `.github/workflows/tpm2-tss.yml`, fails when a newer TPM library is out. GitHub stops it after 60 days without a commit. Nothing watches OpenSSL and the C libraries.
 - On FreeBSD the sandbox stays off if unprivileged debugging is forbidden (`security.bsd.unprivileged_proc_debug=0`), because we could not stop normal pinentry from inside it. `--check` says so.
 - A static program only finds accounts in `/etc/passwd`, so it asks `getent` for all others.

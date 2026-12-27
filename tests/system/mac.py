@@ -36,10 +36,6 @@ def in_keychain(key):
     return account in run("security", "find-generic-password", "-s", "pinentry-bio", "-a", account, ok=None)
 
 
-def forget():
-    return in_terminal(installed, "--forget")
-
-
 # As built it lacks the Hardened Runtime, so it saves nothing.
 Agent.types(built, key="n/MAC")
 assert not in_keychain("n/MAC")
@@ -120,10 +116,10 @@ except subprocess.TimeoutExpired:
 assert "right" not in output, output
 print("other programs cannot read entries")
 
-output = forget()
-assert 'deletes 1 saved passphrase and 1 "Never' in output and "Deleted\n" in output, output
+run("sudo", installer, "--purge", ok=False)  # without a terminal it cannot ask, so it removes nothing
+assert installed.exists() and in_keychain("n/MAC")
+output = in_terminal("sudo", installer, "--purge")
+assert 'deletes 1 saved passphrase and 1 "Never' in output and "Deleted" in output and "every other user's Keychain" in output, output
 assert not in_keychain("n/MAC") and not list(folder.iterdir())
-assert "Nothing is saved" in forget()
-run("sudo", installer, "--purge")
 assert not installed.exists() and not Path("/etc/pinentry-bio").exists()
 print("macOS: passed")

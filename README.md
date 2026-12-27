@@ -152,7 +152,7 @@ Still stuck? [Open an issue](https://github.com/mnalmahmud/pinentry-bio/issues) 
 | Remove the program, keep what is saved | `sudo ./install.sh --uninstall` | `powershell -ExecutionPolicy Bypass -File install.ps1 -Uninstall` |
 | Remove everything | `sudo ./install.sh --purge` | First run `--forget`, then uninstall |
 
-On a Mac, run `pinentry-bio --forget` before `--purge`. On the other systems, `--purge` deletes the saved passphrases of **all users**.
+`--purge` deletes the saved passphrases of **all users**, but on a Mac only yours.
 
 Then remove the `pinentry-program` line from `gpg-agent.conf`, or GnuPG will stop working.
 

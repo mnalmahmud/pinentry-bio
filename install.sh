@@ -15,7 +15,7 @@ usage() {
 Usage: install.sh [BINARY]        install, or upgrade and keep what is saved
        install.sh --uninstall     remove the program, keep saved passphrases and settings
        install.sh --purge         remove everything, including every user's saved passphrases,
-                                  except on macOS, where they are in each user's Keychain
+                                  or on macOS only yours
 
 PREFIX sets where to install (now $prefix).
 EOF
@@ -171,6 +171,13 @@ remove_policy() {
 }
 
 if [ "$action" != install ]; then
+    whose="each user's"
+    # Only the user's own program can reach their Keychain.
+    if [ "$action$system" = purgeDarwin ] && [ "${SUDO_USER:-root}" != root ] && [ -x "$target" ]; then
+        sudo -H -u "$SUDO_USER" "$target" --forget ||
+            die "nothing was removed. To remove only the program: install.sh --uninstall"
+        whose="every other user's"
+    fi
     disarm_old
     rm -f "$target"
     if [ -n "$state" ]; then
@@ -192,7 +199,7 @@ if [ "$action" != install ]; then
         say "Your saved passphrases are still in $state. To delete them: install.sh --purge"
     fi
     [ "$system" != Darwin ] ||
-        say "Saved passphrases are still in each user's Keychain. To delete them, search for pinentry-bio in Keychain Access."
+        say "Saved passphrases are still in $whose Keychain. To delete them, search for pinentry-bio in Keychain Access."
     say "Now remove the pinentry-program line from your gpg-agent.conf, or GnuPG will stop working"
     exit 0
 fi
