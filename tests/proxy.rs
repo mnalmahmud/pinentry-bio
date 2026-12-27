@@ -299,7 +299,8 @@ fn broken_configuration_falls_back_without_quoting_it() {
     let search = std::iter::once(bin.path().into()).chain(std::env::split_paths(&search));
     let search = std::env::join_paths(search).unwrap().into_string().unwrap();
     let mut proxy = Proxy::start_with("PBIOsecret = 1", &[], &[("PATH", &search)]);
-    proxy.expect(&["OK ready"]);
+    let greeting = proxy.line(); // on Windows from the real one, if GnuPG is installed
+    assert!(greeting.starts_with("OK"), "{greeting}");
     proxy.send(b"BYE\n");
     let (status, errors) = proxy.exit();
     assert!(status.success());
