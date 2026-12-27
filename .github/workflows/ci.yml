@@ -147,46 +147,43 @@ jobs:
       - name: Run integration tests
         run: python -X utf8 tests/system/windows.py ${{ matrix.wsl }}
 
-  # The BSDs run in virtual machines. There mise comes from their packages, not from an action.
-  test-freebsd:
+  test-bsd:
+    name: test-bsd (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: freebsd
+            version: '15.2'
+            install: pkg install -gy mise curl gmake llvm pkgconf tpm2-tss swtpm dbus polkit gnupg gnome-keyring python3 'py31?-dbus'
+            test: mise trust && mise run lint && mise run test && sudo -E .github/build-static.sh
+          # No mise on the others: see "To tidy later" in DEVELOPMENT.md.
+          - os: openbsd
+            version: '8.0'
+            # The image's own server is one in Germany, and four times slower from here.
+            install: env PKG_PATH=https://cdn.openbsd.org/pub/OpenBSD/%v/packages/%a/ pkg_add -I rust rust-clippy dbus polkit gnupg gnome-keyring py3-dbus
+            test: &cargo ulimit -d "$(ulimit -Hd)" && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked && cargo build --locked
+          - os: dragonflybsd
+            version: '6.4.2'
+            # Without the upgrade, the image's old OpenSSL stays, and cargo needs a newer one.
+            install: pkg upgrade -y && sudo pkg install -gy rust dbus polkit gnupg gnome-keyring python3 'py31?-dbus'
+            test: *cargo
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - *checkout
-      - name: Run tests in VM
-        uses: vmactions/freebsd-vm@ce0e1b31d546d0c27ad43c9ec18f10bca2487915 # v1.6.1
+      - name: Start VM
+        uses: cross-platform-actions/action@db61eca8a6cb4d8310b1822dc596b86eac820d4e # v1.9.0
         with:
-          release: '15.2'
-          prepare: pkg install -y mise curl gmake llvm pkgconf tpm2-tss dbus polkit gnupg gnome-keyring swtpm python3 $(pkg rquery -x %n '^py31[0-9]-dbus$')
-          run: mise trust && mise run lint && mise run test && .github/build-static.sh && python3 tests/system/bsd.py
-
-  test-dragonflybsd:
-    runs-on: ubuntu-26.04
-    timeout-minutes: 20
-    steps:
-      - *checkout
-      - name: Run tests in VM
-        uses: vmactions/dragonflybsd-vm@84881684c8771163f1dd37820a358aa3cd8bc2f2 # v1.3.5
-        with:
-          release: '6.4.2'
-          # No mise here: see "To tidy later" in DEVELOPMENT.md.
-          prepare: pkg install -y rust dbus polkit gnupg gnome-keyring python3 $(pkg rquery -x %n '^py31[0-9]-dbus$')
-          run: |
-            cargo clippy --locked --all-targets -- -D warnings &&
-            cargo test --locked && cargo build --locked && python3 tests/system/bsd.py
-
-  test-openbsd:
-    runs-on: ubuntu-26.04
-    timeout-minutes: 20
-    steps:
-      - *checkout
-      - name: Run tests in VM
-        uses: vmactions/openbsd-vm@f1ca8bc8ecc5b6ef7218e5b914836e067e1546d3 # v1.4.9
-        with:
-          release: '8.0'
-          # No mise here: see "To tidy later" in DEVELOPMENT.md.
-          prepare: pkg_add -I rust rust-clippy dbus polkit gnupg gnome-keyring py3-dbus
-          run: |
-            ulimit -d unlimited
-            cargo clippy --locked --all-targets -- -D warnings &&
-            cargo test --locked && cargo build --locked && python3 tests/system/bsd.py
+          operating_system: ${{ matrix.os }}
+          version: ${{ matrix.version }}
+          cpu_count: 4
+      - name: Install packages
+        shell: &vm cpa.sh {0} --sync-files none
+        run: sudo ${{ matrix.install }}
+      - name: Lint, test and build
+        shell: *vm
+        run: ${{ matrix.test }}
+      - name: Run system tests
+        shell: *vm
+        run: sudo python3 tests/system/bsd.py
