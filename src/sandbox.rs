@@ -22,7 +22,7 @@ cfg_select! {
     }
 }
 
-use crate::{commands::Report, store::Folder};
+use crate::{report::Report, store::Folder};
 
 /// For `--check`. Also starts it.
 pub fn check(folder: Option<&Folder>, report: &Report) {

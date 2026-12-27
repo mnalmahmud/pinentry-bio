@@ -1,12 +1,12 @@
 //! The entry file format: see DEVELOPMENT.md.
 use crate::{
-    secret::{Secret, keep_out_of_swap},
+    secret::{Secret, fill_with_random, keep_out_of_swap},
     store::{MAX_FILE, is_storable},
 };
-use anyhow::{Context as _, Result, anyhow, bail, ensure};
+use anyhow::{Context as _, Result, bail, ensure};
 use chacha20poly1305::{
     KeyInit as _, XChaCha20Poly1305, XNonce,
-    aead::{Aead as _, Payload, common::getrandom},
+    aead::{Aead as _, Payload},
 };
 use zeroize::Zeroizing;
 
@@ -43,7 +43,7 @@ pub struct Sealed {
 pub fn new_key() -> Result<Zeroizing<[u8; KEY]>> {
     let mut key = Zeroizing::new([0; KEY]);
     keep_out_of_swap(&*key);
-    getrandom::fill(&mut *key).map_err(|e| anyhow!("no random numbers: {e}"))?;
+    fill_with_random(&mut *key)?;
     Ok(key)
 }
 
@@ -57,7 +57,7 @@ pub fn seal(
     stored: &[u8],
 ) -> Result<Sealed> {
     let mut nonce = [0; NONCE];
-    getrandom::fill(&mut nonce).map_err(|e| anyhow!("no random numbers: {e}"))?;
+    fill_with_random(&mut nonce)?;
     encode(owner, id, passphrase, key, &nonce, storage, stored)
 }
 

@@ -58,7 +58,7 @@ unsafe fn note(window: HWND) {
 
 #[unsafe(no_mangle)]
 pub extern "system" fn WebAuthNGetApiVersionNumber() -> u32 {
-    if mode() == "old" { 3 } else { 9 }
+    if mode() == "old" { 7 } else { 9 }
 }
 
 #[unsafe(no_mangle)]

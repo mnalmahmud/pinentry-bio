@@ -225,25 +225,22 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
         });
         let name = self.prompt.key_name();
         let request = Request::new(&self.prompt.asker, name.as_deref());
-        let approve_and_load = async {
-            if !auth::approve(&request, limit).await? {
-                return Ok(None);
-            }
+        let load = async {
             let loaded = store.load(key, &request, limit).await?;
             if matches!(loaded, Loaded::Passphrase(_)) {
                 auth::record(key, &self.prompt.asker)?;
             }
-            Ok(Some(loaded))
+            Ok(loaded)
         };
-        let loaded: Result<Option<Loaded>> = tokio::select! {
-            loaded = approve_and_load => loaded,
+        let loaded: Result<Loaded> = tokio::select! {
+            loaded = load => loaded,
             result = disconnected(&mut self.agent, &mut self.early) => {
                 result?;
                 bail!("agent disconnected during approval")
             }
         };
         match loaded {
-            Ok(Some(Loaded::Passphrase(passphrase))) => {
+            Ok(Loaded::Passphrase(passphrase)) => {
                 let mut reply = Zeroizing::new(Vec::with_capacity(assuan::MAX_LINE * 2));
                 reply.extend_from_slice(b"S PASSWORD_FROM_CACHE\nD ");
                 assuan::escape_into(&passphrase, &mut reply);
@@ -251,13 +248,11 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
                 self.reply.write_all(&reply).await?;
                 return Ok(true);
             }
-            Ok(Some(Loaded::Unreadable(error))) => {
+            Ok(Loaded::Unreadable(error)) => {
                 tracing::warn!("cannot read the saved passphrase: {error:#}");
                 self.progress.may_offer = store.may_save(key);
             }
-            #[cfg(any(windows, target_os = "macos"))]
-            Ok(Some(Loaded::Refused)) => {}
-            Ok(None) => {}
+            Ok(Loaded::Refused) => {}
             Err(error) => tracing::warn!("cannot use the saved passphrase: {error:#}"),
         }
         Ok(false)

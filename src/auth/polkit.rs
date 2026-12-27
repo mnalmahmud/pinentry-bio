@@ -1,5 +1,5 @@
 use super::{fprintd, request::Request};
-use crate::commands::{Report, counted};
+use crate::report::{Report, counted};
 use anyhow::{Context as _, Result, anyhow, ensure};
 use std::{collections::HashMap, time::Duration};
 use zbus::Variant;
@@ -16,8 +16,14 @@ struct Answer {
     needs_dialog: bool,
 }
 
+/// `Ok(false)` means denied, cancelled or timed out.
+pub async fn approve(request: &Request<'_>, limit: Duration) -> Result<bool> {
+    let answer = tokio::time::timeout(limit, ask(request, limit)).await;
+    answer.unwrap_or(Ok(false))
+}
+
 /// Polkit, or the fingerprint reader if Polkit has no dialog program. `limit` is only shown.
-pub async fn ask(request: &Request<'_>, limit: Duration) -> Result<bool> {
+async fn ask(request: &Request<'_>, limit: Duration) -> Result<bool> {
     ensure!(has_display(), "no display to ask on");
     let answer = authorize(&request.to_string(), true).await?;
     if !answer.needs_dialog {

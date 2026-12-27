@@ -8,6 +8,7 @@ mod commands;
 mod config;
 mod privilege;
 mod proxy;
+mod report;
 mod sandbox;
 mod secret;
 mod store;

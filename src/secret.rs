@@ -1,3 +1,5 @@
+#[cfg(not(target_os = "macos"))]
+use anyhow::{Result, anyhow};
 use zeroize::Zeroizing;
 
 /// Bytes wiped on drop. Deliberately neither `Clone` nor `Debug`.
@@ -16,6 +18,12 @@ impl std::ops::Deref for Secret {
     fn deref(&self) -> &[u8] {
         &self.0
     }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn fill_with_random(bytes: &mut [u8]) -> Result<()> {
+    chacha20poly1305::aead::common::getrandom::fill(bytes)
+        .map_err(|error| anyhow!("no random numbers: {error}"))
 }
 
 /// Best effort: systems limit how much may be locked. Never unlocked, because that

@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from helpers.agent import repo, run
-from helpers.machine import (Agent, approve_all, as_alice, env, forget, home, prepare_alice, program,
+from helpers.machine import (Agent, approve_all, as_alice, env, home, lists_and_forgets, prepare_alice, program,
                              returns_after_a_finger, saves_and_returns, signs_with_gnupg, state, uid, with_gnome_keyring)
 
 label = Path("/proc/self/attr/current").read_text().strip("\0\n")
@@ -102,9 +102,7 @@ quiet("fingerprint reader")
 approve_all(rule)
 run("systemctl", "restart", "polkit")
 
-listed = run(program, "--list", **as_alice)
-assert ["key", "GPG", "yes", "n/FOLDER"] in [line.split() for line in listed.splitlines()], listed
-forget("n/FOLDER")
+lists_and_forgets("n/FOLDER")
 quiet("--list and --forget")
 agent = Agent.declines(key="n/FOLDER")
 denials()

@@ -1,13 +1,12 @@
 //! Windows Hello: a fingerprint, a face or a PIN. It does more than say yes. After approval,
 //! and only then, it gives a key made from a random `salt`, always the same one. Whatever is
 //! encrypted with that key stays closed without approval.
-use super::request::Request;
 use crate::{
-    commands::Report,
-    secret::Secret,
+    report::Report,
+    secret::{Secret, fill_with_random},
     windows::{user_id, wide},
 };
-use anyhow::{Context as _, Result, anyhow, ensure};
+use anyhow::{Context as _, Result, ensure};
 use std::{ptr, slice, sync::mpsc, thread, time::Duration};
 use windows_sys::{
     Win32::{
@@ -30,11 +29,12 @@ use windows_sys::{
             WebAuthNIsUserVerifyingPlatformAuthenticatorAvailable,
         },
         System::Threading::GetCurrentThreadId,
+        UI::Input::KeyboardAndMouse::{INPUT, INPUT_MOUSE, SendInput},
         UI::WindowsAndMessaging::{
-            CreateWindowExW, DestroyWindow, DispatchMessageW, GetMessageW, GetSystemMetrics,
-            HWND_TOPMOST, MSG, PostThreadMessageW, SM_CXSCREEN, SM_CYSCREEN, SWP_NOMOVE,
-            SWP_NOSIZE, SWP_SHOWWINDOW, SendMessageW, SetForegroundWindow, SetWindowPos, WM_QUIT,
-            WM_SETFONT, WS_BORDER, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+            ASFW_ANY, AllowSetForegroundWindow, CreateWindowExW, DestroyWindow, DispatchMessageW,
+            GetMessageW, GetSystemMetrics, HWND_TOPMOST, MSG, PostThreadMessageW, SM_CXSCREEN,
+            SM_CYSCREEN, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SendMessageW, SetForegroundWindow,
+            SetWindowPos, WM_QUIT, WM_SETFONT, WS_BORDER, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
         },
     },
     core::HRESULT,
@@ -43,8 +43,10 @@ use zeroize::Zeroize as _;
 
 /// Of a key, and of the `salt` it is made from.
 const KEY: usize = 32;
-/// The first version that gives keys, in Windows 11.
+/// Of what we pass to Windows.
 const VERSION: u32 = 6;
+/// Of Windows' side. Hello gives keys since the update of February 2026.
+const GIVES_KEYS: u32 = 8;
 /// Hello keeps its keys apart by the website they are for. This one is only a name.
 const SITE: &str = "pinentry-bio.mnalmahmud.github.io";
 /// The bit that says that the person was really asked.
@@ -55,12 +57,6 @@ pub enum Answer {
     Refused,
     /// Hello no longer has our key, for example because the person deleted it.
     Gone,
-}
-
-/// Nothing to do yet. Opening an entry is what asks, see `Store::load`.
-#[allow(clippy::unused_async, reason = "as on other systems")]
-pub async fn ask(_: &Request<'_>, _: Duration) -> Result<bool> {
-    Ok(true)
 }
 
 /// For `--check`. Asks nobody.
@@ -78,8 +74,8 @@ pub fn available() -> Result<()> {
         (WebAuthNGetApiVersionNumber(), result)
     };
     ensure!(
-        version >= VERSION,
-        "this Windows is too old. Install the latest updates for Windows 11."
+        version >= GIVES_KEYS,
+        "this Windows is too old. It needs Windows 11 24H2 with the update of February 2026."
     );
     ensure!(
         !result.is_negative() && ready != 0_i32,
@@ -315,8 +311,7 @@ fn approved(result: HRESULT) -> Result<bool> {
 /// What a website would send. Nobody checks it here, but Hello wants it.
 fn client_data(kind: &str) -> Result<Vec<u8>> {
     let mut random = [0; 8];
-    chacha20poly1305::aead::common::getrandom::fill(&mut random)
-        .map_err(|e| anyhow!("no random numbers: {e}"))?;
+    fill_with_random(&mut random)?;
     // Letters and digits are valid here as they are.
     let challenge = format!("{:032x}", u64::from_ne_bytes(random));
     Ok(format!(
@@ -386,6 +381,13 @@ fn in_window<T: Send + 'static>(
         // The agent wants its helpers hidden, and Windows applies that to our first window.
         let how = SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW;
         SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0, how);
+        // Windows lets only the program with the latest input come to the front. Without it, Hello
+        // opens behind the others. So this is a mouse move by nothing, as in Microsoft's PowerToys.
+        let nothing = INPUT {
+            r#type: INPUT_MOUSE,
+            ..std::mem::zeroed()
+        };
+        SendInput(1, &raw const nothing, size(&nothing).cast_signed());
         SetForegroundWindow(window);
         let (sender, answer) = mpsc::channel();
         let (this, window_number) = (GetCurrentThreadId(), window as usize);
@@ -397,6 +399,8 @@ fn in_window<T: Send + 'static>(
         while GetMessageW(&raw mut message, ptr::null_mut(), 0, 0) > 0 {
             DispatchMessageW(&raw const message);
         }
+        // Normal pinentry may be next.
+        AllowSetForegroundWindow(ASFW_ANY);
         DestroyWindow(window);
         answer
             .recv()

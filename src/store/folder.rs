@@ -8,9 +8,9 @@ use super::{
     unix::{check_private, permissions, served_user},
 };
 use crate::{
-    auth::request::Request,
-    commands::{CANNOT_SAVE, Report},
+    auth::{self, request::Request},
     privilege::Privilege,
+    report::Report,
     secret::Secret,
 };
 use anyhow::{Context as _, Result, ensure};
@@ -66,10 +66,7 @@ impl Store {
 
     /// For `--check`.
     pub async fn report(&self, report: &mut Report) {
-        report.add(
-            CANNOT_SAVE,
-            Ok("Other programs can't read your saved passphrases"),
-        );
+        report.works("Other programs can't read your saved passphrases");
         let tpm = &self.tpm;
         if let Some(result) = tpm.check().await {
             if matches!(tpm, Tpm::Denied) {
@@ -90,9 +87,12 @@ impl Store {
         self.exists(&hash(id))
     }
 
-    /// May show the keyring's unlock dialog. An error means "not now": the entry may
-    /// still be fine.
-    pub async fn load(&self, id: &[u8], _: &Request<'_>, _: Duration) -> Result<Loaded> {
+    /// Asks the person first, and may then show the keyring's unlock dialog. An error means
+    /// "not now": the entry may still be fine.
+    pub async fn load(&self, id: &[u8], request: &Request<'_>, limit: Duration) -> Result<Loaded> {
+        if !auth::approve(request, limit).await? {
+            return Ok(Loaded::Refused);
+        }
         let unreadable = |error| Ok(Loaded::Unreadable(error));
         let file = match self.read(&hash(id)) {
             Ok(file) => file,

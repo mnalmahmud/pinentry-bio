@@ -1,5 +1,5 @@
 //! Landlock, and what `--check` says about `SELinux` and `AppArmor`.
-use crate::commands::Report;
+use crate::report::Report;
 use anyhow::{Result, bail};
 use std::os::fd::OwnedFd;
 

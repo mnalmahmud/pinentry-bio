@@ -101,5 +101,7 @@ def approve_all(rule):
 });""")
 
 
-def forget(*keys):
-    return in_terminal(program, "--forget", *keys, **as_alice)
+def lists_and_forgets(key):
+    listed = run(program, "--list", **as_alice)
+    assert ["key", "GPG", "yes", key] in [line.split() for line in listed.splitlines()], listed
+    in_terminal(program, "--forget", key, **as_alice)

@@ -1,8 +1,8 @@
 //! macOS's own dialog: Touch ID or the account password. The Mac's security chip shows it, and
 //! only then opens an entry. So as with Windows Hello, whatever is saved stays closed without
 //! approval, whoever has it. `macos.swift` talks to the chip.
-use super::request::Request;
-use crate::{commands::Report, secret::Secret};
+use super::request::Programs;
+use crate::{report::Report, secret::Secret};
 use anyhow::{Result, anyhow, bail};
 use std::{
     ffi::{CStr, CString, c_char, c_void},
@@ -44,12 +44,6 @@ pub enum Answer {
     Refused,
     /// Damaged, or made by the chip of another Mac.
     Unreadable(anyhow::Error),
-}
-
-/// Nothing to do yet. Opening an entry is what asks, see `Store::load`.
-#[allow(clippy::unused_async, reason = "as on other systems")]
-pub async fn ask(_: &Request<'_>, _: Duration) -> Result<bool> {
-    Ok(true)
 }
 
 /// Encrypts it so that only this Mac's chip can open it. Asks nobody.
@@ -99,7 +93,7 @@ pub fn open(name: &str, entry: &[u8], reason: &str, limit: Duration) -> Result<A
 #[allow(clippy::unused_async, reason = "as on other systems")]
 pub async fn check(report: &mut Report) {
     report.add("macOS can't ask you", describe());
-    if std::env::var_os("SSH_CONNECTION").is_some() {
+    if Programs::running().over_ssh() {
         report.note("You're connected over SSH, so you'll type passphrases as usual");
     }
 }

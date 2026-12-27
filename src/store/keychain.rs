@@ -10,8 +10,8 @@ use crate::{
         macos::{self, Answer},
         request::Request,
     },
-    commands::{CANNOT_SAVE, Report, counted},
     privilege::Privilege,
+    report::{CANNOT_SAVE, Report, counted},
 };
 use anyhow::{Context as _, Result, anyhow, ensure};
 use core_foundation::data::CFData;

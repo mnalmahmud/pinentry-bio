@@ -3,78 +3,23 @@ use crate::{
     auth::{self, request::clean},
     config::Config,
     privilege::Privilege,
-    proxy, sandbox,
+    proxy,
+    report::{CANNOT_SAVE, Report, counted, explain},
+    sandbox,
     store::{Key, Store},
 };
 use anyhow::{Context as _, Result, bail, ensure};
 use std::{
     collections::HashMap,
     ffi::OsString,
-    fmt::Display,
     io::{ErrorKind, IsTerminal as _, Write as _},
     iter,
     path::{Path, PathBuf},
     process::ExitCode,
 };
 
-/// What `--check` tells. Problems come last, so that nobody overlooks them.
-pub struct Report {
-    problems: Vec<String>,
-}
-
-impl Report {
-    /// `broken` is what to say before the reason if it does not work, as in "`broken`,
-    /// because `result`".
-    pub fn add(&mut self, broken: &str, result: Result<impl Display>) {
-        match result {
-            Ok(text) => self.works(&text.to_string()),
-            Err(error) => self.problem(&format!("{broken}, because {}", explain(&error))),
-        }
-    }
-
-    pub fn problem(&mut self, text: &str) {
-        self.problems.push(text.into());
-    }
-
-    #[expect(clippy::unused_self, reason = "used like `add`")]
-    pub fn works(&self, text: &str) {
-        println!("✓ {text}");
-    }
-
-    /// Worth knowing, but nothing is broken.
-    #[expect(clippy::unused_self, reason = "used like `add`")]
-    pub fn note(&self, text: &str) {
-        println!("• {text}");
-    }
-
-    fn finish(self) -> ExitCode {
-        if self.problems.is_empty() {
-            println!("\nEverything works");
-            return ExitCode::SUCCESS;
-        }
-        println!("\nTo fix:");
-        for problem in self.problems {
-            println!("✗ {problem}");
-        }
-        ExitCode::FAILURE
-    }
-}
-
-/// The error and its causes, without those that an earlier one already quotes.
-fn explain(error: &anyhow::Error) -> String {
-    let mut text = String::new();
-    for cause in error.chain().map(ToString::to_string) {
-        if text.is_empty() {
-            text = cause;
-        } else if !text.contains(&cause) {
-            text = format!("{text}: {cause}");
-        }
-    }
-    text
-}
-
 pub async fn check(config: Result<Config>, privilege: Privilege) -> ExitCode {
-    let mut report = Report { problems: vec![] };
+    let mut report = Report::default();
     let config = config.unwrap_or_else(|error| {
         report.problem(&explain(&error));
         Config::default()
@@ -118,7 +63,6 @@ pub async fn check(config: Result<Config>, privilege: Privilege) -> ExitCode {
 }
 
 const IN_WSL: &str = "If you use GnuPG in WSL, add this to ~/.gnupg/gpg-agent.conf there:\n        pinentry-program /mnt/c/Program Files/pinentry-bio/pinentry-bio.exe";
-pub const CANNOT_SAVE: &str = "Can't save passphrases";
 
 /// As `gpgconf --list-dirs sysconfdir` says for each system's own package, or Homebrew's.
 const SYSTEM_GNUPG: &str = if cfg!(windows) {
@@ -249,10 +193,6 @@ fn duration(seconds: u64) -> String {
         _ => (seconds / 86400, "days"),
     };
     format!("{count} {unit}")
-}
-
-pub fn counted(count: usize, what: &str) -> String {
-    format!("{count} {what}{}", if count == 1 { "" } else { "s" })
 }
 
 pub fn list(privilege: Privilege) -> Result<()> {

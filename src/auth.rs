@@ -14,19 +14,13 @@ cfg_select! {
         mod fprintd;
         mod polkit;
         use polkit as backend;
+        pub use polkit::approve;
     }
 }
 
 use anyhow::Result;
 pub use backend::check;
-use request::{Asker, Request};
-use std::time::Duration;
-
-/// `Ok(false)` means denied, cancelled or timed out.
-pub async fn approve(request: &Request<'_>, limit: Duration) -> Result<bool> {
-    let answer = tokio::time::timeout(limit, backend::ask(request, limit)).await;
-    answer.unwrap_or(Ok(false))
-}
+use request::Asker;
 
 /// Notes in the system log that a passphrase is about to be returned. Call it before that,
 /// so that a program which got one by trickery cannot stop the note by killing us.
@@ -85,5 +79,29 @@ fn write_to_log(text: &str) -> Result<()> {
         };
         DeregisterEventSource(log);
         result
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    /// With the command from the README. The log can take a moment.
+    #[test]
+    fn the_note_can_be_read() -> Result<()> {
+        let key = format!("test/{}", std::process::id());
+        record(key.as_bytes(), &Asker::default())?;
+        let expected = format!("returning the saved passphrase of key {key} to GnuPG");
+        let what = "eventMessage CONTAINS \"returning the saved passphrase\"";
+        for _ in 0..10_u8 {
+            let mut command = std::process::Command::new("/usr/bin/log");
+            let command = command.args(["show", "--last", "1m", "--predicate", what]);
+            if String::from_utf8_lossy(&command.output()?.stdout).contains(&expected) {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+        anyhow::bail!("it is not in the log")
     }
 }

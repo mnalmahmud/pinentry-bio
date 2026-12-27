@@ -15,7 +15,7 @@ If you refuse, or anything goes wrong, you type the passphrase as usual.
 | OpenBSD | Fingerprint or login password | Desktop keyring, else a protected folder |
 | DragonFly BSD | Fingerprint or login password | Desktop keyring, else a protected folder |
 | macOS on Apple silicon | Touch ID, Apple Watch or login password | The Mac's security chip |
-| Windows 11 and WSL | Windows Hello: fingerprint, face or PIN | Windows Hello |
+| Windows 11 24H2 or newer, and WSL | Windows Hello: fingerprint, face or PIN | Windows Hello |
 
 ## Install
 
@@ -53,7 +53,7 @@ You need a working GnuPG. Download the archive for your system from the [release
 
 ### Windows and WSL
 
-1. Set up a PIN, fingerprint or face in Settings > Accounts > Sign-in options.
+1. Install the latest Windows updates. pinentry-bio needs the one from February 2026 or a newer one. Then set up a PIN, fingerprint or face in Settings > Accounts > Sign-in options.
 
 2. Install [Gpg4win](https://www.gpg4win.org), even if you only use GnuPG in WSL. The window you type passphrases in comes from it.
 
@@ -129,7 +129,7 @@ Saved passphrases are always encrypted. Other users cannot read them, and neithe
 - **Never add anyone to the `pinentry-bio` group.** Their saved passphrases would lose their protection.
 - **Use a security key**, such as a YubiKey, for the keys that matter most. Malware running as you can still watch or trick you.
 
-To read the log, run `sudo journalctl -t pinentry-bio`. Without systemd, look in `/var/log/auth.log`, `authlog` or `secure`. On Windows, open Event Viewer > Windows Logs > Application.
+To read the log, run `sudo journalctl -t pinentry-bio`. Without systemd, look in `/var/log/auth.log`, `authlog` or `secure`. On a Mac, run `/usr/bin/log show --last 1d --predicate 'eventMessage CONTAINS "returning the saved passphrase"'`. On Windows, open Event Viewer > Windows Logs > Application.
 
 [DEVELOPMENT.md](DEVELOPMENT.md#what-it-cannot-stop) lists everything it cannot stop.
 
@@ -138,7 +138,7 @@ To read the log, run `sudo journalctl -t pinentry-bio`. Without systemd, look in
 Run `pinentry-bio --check` first. It tells you how to fix most things.
 
 - **No approval window on Linux or a BSD:** your desktop needs a Polkit agent. Most have one. On Sway, Hyprland and similar, start one yourself. On a BSD, start the desktop with `ck-launch-session`.
-- **A Mac over SSH only asks for the passphrase:** this is on purpose, because you may not be at its screen. In tmux, first run `export PINENTRY_USER_DATA=USE_CURSES=1`.
+- **A Mac over SSH only asks for the passphrase:** this is on purpose, because you may not be at its screen. It notices tmux and mosh too. In `screen` and similar programs, first run `export PINENTRY_USER_DATA=USE_CURSES=1`.
 - **macOS refuses to open it:** run `xattr -dr com.apple.quarantine .` in the unpacked folder.
 - **macOS asks about the Keychain after an upgrade:** choose Always Allow.
 - **Everything is gone after going back to a btrfs snapshot:** snapshots leave saved passphrases out on purpose. Run the installer and save them again.

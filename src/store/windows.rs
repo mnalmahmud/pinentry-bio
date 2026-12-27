@@ -15,8 +15,8 @@ use crate::{
         hello::{self, Answer},
         request::Request,
     },
-    commands::Report,
     privilege::Privilege,
+    report::Report,
     secret::Secret,
     windows::{FOLDERID_LocalAppData, folder, user_id},
 };

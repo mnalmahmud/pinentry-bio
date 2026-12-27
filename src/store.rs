@@ -38,8 +38,7 @@ const MAX_FILE: usize = 16 * 1024;
 
 pub enum Loaded {
     Passphrase(Secret),
-    /// Denied, cancelled or timed out, where opening an entry is what asks.
-    #[cfg(any(windows, target_os = "macos"))]
+    /// Denied, cancelled or timed out.
     Refused,
     /// Beyond repair, so saving again makes sense.
     Unreadable(Error),

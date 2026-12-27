@@ -43,6 +43,7 @@ In `tests/system`, `vm.sh fedora` or `ubuntu` runs `linux.py` in a virtual machi
 - Normal pinentry never gets the real key identifier or the caching option. Otherwise it could save a passphrase itself and later return it without approval.
 - Two rejected passphrases in a row: do not offer to save. GnuPG ends a third failure just like a success.
 - Before a saved passphrase is returned, the system log gets a line with the key and the program. Otherwise malware that got one could hide it by stopping us.
+- `Store::load` asks for approval itself, on every system, before it opens an entry. So no other code can forget to.
 - The sandbox starts after normal pinentry and the folder are open, and before anything else.
 - On Windows only Hello's key opens an entry, and on macOS only the security chip's. Never add a way around it, such as a stored key with a separate yes or no question: every program of the user could read that key.
 
@@ -122,7 +123,7 @@ Without the secrets `MACOS_CERTIFICATE_BASE64`, `MACOS_CERTIFICATE_PASSWORD` and
 ## Not done yet
 
 - Try by hand on real hardware: save, `gpgconf --kill gpg-agent`, approve, sign. Then cancel, a wrong finger, and the login password. Nothing below has been tried with a person yet: Touch ID, a fingerprint reader, a real TPM, the Polkit dialog on a BSD desktop.
-- **Windows Hello with a person.** Its answers in the tests are made up from Microsoft's documentation. Try: save, `gpgconf --kill gpg-agent`, approve, sign; then cancel, a restart of the computer, and all of it in WSL. Also look whether Hello's window comes to the front.
+- **Windows Hello with a person.** Its answers in the tests are made up from Microsoft's documentation. Try: save, `gpgconf --kill gpg-agent`, approve, sign; then cancel, a restart of the computer, and all of it in WSL. Also look whether Hello's window comes to the front, from a terminal, an editor, over WSL and while saving, and normal pinentry after a cancel. `in_window` in `src/auth/hello.rs` asks for that.
 - WSL on an ARM computer: GitHub's ARM machines have no WSL, so CI only tests Windows itself there.
 - A Mac with System Integrity Protection on: `tests/system/mac.py` must show that other programs' code is kept out. GitHub's Macs seem to have it off.
 - `pinentry-mac` should ignore its own Keychain once the key identifier is hidden. That comes from reading its source.

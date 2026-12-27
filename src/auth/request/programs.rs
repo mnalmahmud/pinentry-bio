@@ -106,18 +106,38 @@ impl Programs {
 
     /// Whether to ask in the terminal, because the person is not at this Mac. Elsewhere a
     /// missing display already says so. `gpg-agent` tells us only which terminal it is.
-    /// shortcut: misses a tmux started over SSH, so `PINENTRY_USER_DATA` can say it too,
-    /// as for pinentry-mac.
+    /// `gpg` takes its own terminal if `GPG_TTY` is not set, and so does `--check`.
+    /// shortcut: knows tmux, but not screen and others like it, so `PINENTRY_USER_DATA` can say
+    /// it too, as for pinentry-mac.
     pub fn over_ssh(&self) -> bool {
         let get = |name| env::var(name).unwrap_or_default();
         cfg!(target_os = "macos")
             && (get("PINENTRY_USER_DATA").contains("USE_CURSES=1")
-                || self.is_ssh(get("GPG_TTY").trim_start_matches("/dev/")))
+                || self.is_ssh(match get("GPG_TTY").trim_start_matches("/dev/") {
+                    "" => self.own_terminal(),
+                    terminal => terminal,
+                }))
+    }
+
+    /// Empty if there is none, which `ps` shows as `??`.
+    fn own_terminal(&self) -> &str {
+        let own = self.list.get(&std::process::id());
+        own.map_or("", |it| it.terminal.trim_matches('?'))
     }
 
     fn is_ssh(&self, terminal: &str) -> bool {
+        // SSH starts mosh's server, which then goes on without it.
+        let is_server = |name: String| name.starts_with("sshd") || name == "mosh-server";
+        let from_ssh = |id: u32| self.names(id).any(is_server);
         let mut there = self.list.iter().filter(|(_, it)| it.terminal == terminal);
-        there.any(|(id, _)| self.names(*id).any(|name| name.starts_with("sshd")))
+        there.any(|(id, _)| {
+            // What runs in tmux comes from its server, which belongs to no terminal. Who looks
+            // at it is another tmux. With several, one over SSH is enough to ask there.
+            let mut viewers = self.list.iter().filter(|(_, it)| it.name == "tmux");
+            from_ssh(*id)
+                || self.names(*id).any(|name| name == "tmux")
+                    && viewers.any(|(viewer, _)| from_ssh(*viewer))
+        })
     }
 }
 
@@ -360,17 +380,39 @@ mod tests {
     }
 
     #[test]
+    fn knows_our_own_terminal() {
+        for (shown, terminal) in [("??", ""), ("ttys001", "ttys001")] {
+            let line = format!("{} 1 {shown} x", std::process::id());
+            let programs = Programs {
+                list: parse_ps(&line).into_iter().collect(),
+                ..Programs::default()
+            };
+            assert_eq!(programs.own_terminal(), terminal);
+        }
+        assert_eq!(Programs::default().own_terminal(), "");
+    }
+
+    #[test]
     fn knows_who_came_over_ssh() {
         let list = "1 0 ?? /sbin/launchd\n5 1 ?? sshd-session: al [priv]\n6 5 ?? sshd-session: al@ttys001\n\
                     7 6 ttys001 -zsh\n8 1 ?? /Apps/Terminal\n9 8 ttys002 login\n10 9 ttys002 -zsh\n\
-                    11 10 ttys002 ssh\n20 21 ttys003 a\n21 20 ttys003 b\n";
-        let programs = Programs {
-            list: list.lines().filter_map(parse_ps).collect(),
+                    11 10 ttys002 ssh\n20 21 ttys003 a\n21 20 ttys003 b\n\
+                    30 1 ?? tmux\n31 30 ttys004 -zsh\n32 10 ttys002 tmux\n";
+        let with = |more: &str| Programs {
+            list: (list.to_owned() + more)
+                .lines()
+                .filter_map(parse_ps)
+                .collect(),
             ..Programs::default()
         };
+        let programs = with("");
         assert!(programs.is_ssh("ttys001"));
-        for here in ["ttys002", "ttys003", "ttys009", ""] {
+        for here in ["ttys002", "ttys003", "ttys004", "ttys009", ""] {
             assert!(!programs.is_ssh(here), "{here}");
         }
+        assert!(with("40 1 ?? mosh-server\n41 40 ttys005 -zsh\n").is_ssh("ttys005"));
+        // The same tmux, now also looked at over SSH. Other terminals stay as they are.
+        let watched = with("33 7 ttys001 /opt/homebrew/bin/tmux\n");
+        assert!(watched.is_ssh("ttys004") && !watched.is_ssh("ttys003"));
     }
 }

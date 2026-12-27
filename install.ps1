@@ -7,7 +7,7 @@ $user = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity
 if (-not $user.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     throw 'Run this in a terminal that you opened with "Run as administrator".'
 }
-if ([Environment]::OSVersion.Version.Build -lt 22000) { throw 'This needs Windows 11.' }
+if ([Environment]::OSVersion.Version.Build -lt 26100) { throw 'This needs Windows 11 24H2 or newer.' }
 
 # Only administrators can change files here, so no other program can replace ours.
 $folder = "$env:ProgramFiles\pinentry-bio"
