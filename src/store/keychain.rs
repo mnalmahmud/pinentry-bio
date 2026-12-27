@@ -73,7 +73,7 @@ impl Store {
     #[allow(clippy::unused_async, reason = "as on other systems")]
     pub async fn report(&self, report: &mut Report) {
         report.add(CANNOT_SAVE, self.describe());
-        report.add("Nothing new will be saved", check_protection());
+        report.works("Only this Mac's security chip can open your saved passphrases");
     }
 
     fn describe(&self) -> Result<String> {
@@ -204,22 +204,9 @@ fn present<T>(result: Result<T, Error>) -> Result<Option<T>, Error> {
     }
 }
 
-/// Whether other programs' code is kept out of ours. Anything running inside us could take
-/// a passphrase as soon as the person approves.
-pub fn is_protected() -> bool {
-    // GitHub's Macs are not protected, and the tests must save something there.
-    let is_test =
-        cfg!(debug_assertions) && std::env::var_os("PINENTRY_BIO_TEST_SAVES_UNPROTECTED").is_some();
-    is_test || !is_sip_off()
-}
-
-fn check_protection() -> Result<&'static str> {
-    ensure!(
-        !is_sip_off(),
-        "System Integrity Protection is off, so any program could read it whenever you approve. \
-         Turn it on, or run pinentry-bio --forget."
-    );
-    Ok("Other programs can't read your saved passphrases")
+/// By the chip, whoever reads the Keychain.
+pub const fn is_protected() -> bool {
+    true
 }
 
 /// Whether we are signed so that macOS lets no other code and no debugger into us.
@@ -247,18 +234,6 @@ fn is_hardened() -> bool {
         )
     };
     status == 0 && flags & CS_RUNTIME != 0 && flags & CS_GET_TASK_ALLOW == 0
-}
-
-/// Without System Integrity Protection, macOS does not enforce the Hardened Runtime.
-fn is_sip_off() -> bool {
-    /// Debugging any program is allowed.
-    const CSR_ALLOW_TASK_FOR_PID: u32 = 0x4;
-    unsafe extern "C" {
-        // From xnu's <sys/csr.h>, in the system library. Returns 0 if this is allowed.
-        fn csr_check(mask: u32) -> libc::c_int;
-    }
-    // SAFETY: only takes a number.
-    unsafe { csr_check(CSR_ALLOW_TASK_FOR_PID) == 0 }
 }
 
 #[cfg(test)]

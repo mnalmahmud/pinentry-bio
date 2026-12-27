@@ -56,7 +56,7 @@ In `tests/system`, `vm.sh fedora` or `ubuntu` runs `linux.py` in a virtual machi
 - Passphrases that normal pinentry saved in the keyring before. They stay there until you delete them.
 - A stolen computer, not only its disk: the thief can start it and use its TPM. Disk encryption prevents that.
 - On Windows, a program running as you that asks Hello for our key itself. Hello's window then names our site, but not the program. If you approve, it gets the keys of up to two entries.
-- On Windows, a program running as you that reads our memory just after you approve. Windows does not separate the programs of one user.
+- On Windows, a program running as you that reads our memory just after you approve. Windows does not separate the programs of one user. The same goes for a Mac with System Integrity Protection turned off.
 - Old copies of deleted entries in backups and snapshots of `/var/lib/pinentry-bio`, or `/var/db/pinentry-bio` on the BSDs. Only on btrfs does the installer keep them out of system snapshots.
 
 What limits the damage is the line in the system log before each returned passphrase, which other programs of the user cannot prevent. Without systemd it is in `/var/log/auth.log`, `authlog` or `secure`.
@@ -69,7 +69,6 @@ What limits the damage is the line in the system log before each returned passph
 - A mistake in the configuration turns saving and returning off until it is fixed.
 - Without a Polkit agent, a notification asks for the fingerprint reader directly. That needs a notification service.
 - `--purge` on macOS leaves the Keychain alone, so run `--forget` first.
-- With System Integrity Protection off, a Mac saves nothing new, because any program could then read it whenever you approve.
 - The Linux and FreeBSD programs are static, so they bring their own TPM library, OpenSSL and C library. `.github/build-static.sh` builds them. A security fix in one of them needs a new release: for the TPM library, change its version and checksum there; the others come from Alpine or FreeBSD. A weekly workflow, `.github/workflows/tpm2-tss.yml`, fails when a newer TPM library is out. GitHub stops it after 60 days without a commit. Nothing watches OpenSSL and the C libraries.
 - On FreeBSD the sandbox stays off if unprivileged debugging is forbidden (`security.bsd.unprivileged_proc_debug=0`), because we could not stop normal pinentry from inside it. `--check` says so.
 - A static program only finds accounts in `/etc/passwd`, so it asks `getent` for all others.

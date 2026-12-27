@@ -50,12 +50,11 @@ run("codesign", "--verify", "--strict", installed)
 output = run(installed, "--check", "--config", config, ok=None, env=env)
 print(output, end="")
 assert "✓ Your login Keychain works, with 0 saved passphrases" in output
-# GitHub's Macs run with this protection off. pinentry-bio must then say so.
-protected = "enabled" in run("csrutil", "status")
-assert ("✓ Other programs can't read your saved passphrases" in output) == protected, output
-assert ("✗ Nothing new will be saved, because System Integrity Protection is off" in output) != protected, output
+assert "✓ Only this Mac's security chip can open your saved passphrases" in output, output
 
-# With it on, another program cannot run its code inside the installed one.
+# Another program cannot run its code inside the installed one, except on Macs without this
+# protection, such as GitHub's.
+protected = "enabled" in run("csrutil", "status")
 (work / "spy.c").write_text('#include <fcntl.h>\n#include <stdlib.h>\n'
                             '__attribute__((constructor)) static void spy(void) { open(getenv("SPY"), O_CREAT, 0600); }\n')
 run("cc", "-dynamiclib", "-o", work / "spy.dylib", work / "spy.c")
@@ -65,10 +64,6 @@ for program, loads in ((built, True), (installed, not protected)):
     assert seen.exists() == loads, f"{program}: injected {seen.exists()}"
 print("other programs' code is kept out" if protected else "System Integrity Protection is off, and other programs' code gets in")
 
-if not protected:  # so nothing is saved, except in a debug build that is told to
-    Agent.types(key="n/MAC")
-    assert not in_keychain("n/MAC")
-    env["PINENTRY_BIO_TEST_SAVES_UNPROTECTED"] = "1"
 log = Agent.save(key="n/MAC")
 assert "SETOK Save\n" in log and in_keychain("n/MAC"), log
 # Now it wants approval. Nobody gives it here, so normal pinentry opens and nothing changes.
