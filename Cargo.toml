@@ -1,6 +1,6 @@
 [package]
 name = "pinentry-bio"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2024"
 rust-version = "1.98" # what OpenBSD packages; everything else uses the one in mise.toml
 license = "MIT"
