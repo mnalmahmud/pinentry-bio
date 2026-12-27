@@ -33,7 +33,7 @@ const NO_PINENTRY: &[u8] = b"ERR 83886165 No pinentry <pinentry-bio>\n";
 
 /// Runs until the agent is done.
 pub async fn serve(config: &Config, args: &[OsString], privilege: Privilege) -> Result<()> {
-    let (mut output, input) = system::pipes()?;
+    let (mut output, input, unread) = system::pipes()?;
     let stopped = system::stopped()?;
 
     // The sandbox hides the other programs, and OpenBSD starts none once the folder is open.
@@ -60,7 +60,7 @@ pub async fn serve(config: &Config, args: &[OsString], privilege: Privilege) -> 
                     return Err(error);
                 }
             }
-            Session::new(input, &mut output, &mut native, config.enabled, store, programs).run().await
+            Session::new(input, &mut output, unread, &mut native, config.enabled, store, programs).run().await
         } => result,
         why = stopped => Err(why),
     };

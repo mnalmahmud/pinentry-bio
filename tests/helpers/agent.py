@@ -116,6 +116,9 @@ class Agent:
     def leave(self):
         """Closes both pipes at once, as gpg-agent does."""
         self.send("BYE")
+        self.disconnect()
+
+    def disconnect(self):
         self.process.stdin.close()
         self.process.stdout.close()
 

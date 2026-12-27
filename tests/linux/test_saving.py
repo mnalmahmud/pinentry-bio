@@ -170,14 +170,21 @@ class Returning(DesktopTest):
 
     def test_a_disconnect_or_signal_closes_the_dialog(self):
         Polkit.answers("hang")
-        for stop in (lambda p: p.stdin.close(), lambda p: p.send_signal(signal.SIGINT)):
+        for stop in (Agent.disconnect, lambda agent: agent.process.send_signal(signal.SIGINT)):
             Polkit.calls()
             agent = Agent()
             agent.send("GETPIN")
             Polkit.wait_for("unlock 1")
-            stop(agent.process)
+            stop(agent)
             assert agent.process.wait(5) != 0 and "GETPIN" not in agent.log()
             Polkit.wait_for("closed")
+
+    def test_closing_only_the_input_still_gets_the_passphrase(self):
+        agent = Agent()
+        agent.send("GETPIN")
+        agent.process.stdin.close()
+        assert agent.process.stdout.readlines() == saved("right"), agent.noted()
+        assert agent.process.wait(5) == 0
 
     def test_without_a_screen_polkit_is_not_asked(self):
         types(DISPLAY="", WAYLAND_DISPLAY="")

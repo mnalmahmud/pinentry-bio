@@ -190,6 +190,15 @@ fn disabled_changes_nothing() {
     assert_eq!(proxy.file("log"), lines);
 }
 
+#[cfg(unix)]
+#[test]
+fn disconnect_during_a_prompt_stops_pinentry() {
+    let (_, dir) = in_shell("echo HANG | \"$0\" --config \"$1\" | head -n 1");
+    let stopped = fs::read_to_string(dir.path().join("stopped"));
+    assert_eq!(stopped.unwrap(), "x");
+}
+
+#[cfg(windows)]
 #[test]
 fn disconnect_during_a_prompt_stops_pinentry() {
     let mut proxy = Proxy::ready();
@@ -197,9 +206,6 @@ fn disconnect_during_a_prompt_stops_pinentry() {
     proxy.wait_for("hanging");
     proxy.input = None;
     assert!(!proxy.exit().0.success());
-    #[cfg(unix)]
-    assert_eq!(proxy.file("stopped"), "x");
-    #[cfg(windows)]
     assert!(fs::File::open(proxy.dir.path().join("running")).is_ok());
 }
 
@@ -210,22 +216,50 @@ fn disconnect_while_idle_is_clean() {
     assert!(proxy.exit().0.success());
 }
 
-/// Some systems treat a pipe differently once its other end is closed.
+/// Runs `script`, where `"$0" --config "$1"` is our program.
 #[cfg(unix)]
-#[test]
-fn input_that_ended_before_we_started_is_read() {
+fn in_shell(script: &str) -> (std::process::Output, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let config = dir.path().join("config.toml");
     fs::write(&config, format!("pinentry = \"{}\"", fake())).unwrap();
     let result = Command::new("sh")
-        .args(["-c", "echo BYE | (sleep 0.3; \"$0\" --config \"$1\")"])
+        .args(["-c", script])
         .arg(env!("CARGO_BIN_EXE_pinentry-bio"))
         .arg(config)
         .env("FAKE_DIR", dir.path())
+        .current_dir(dir.path())
         .output()
         .unwrap();
-    assert_eq!(result.stdout, b"OK ready\nOK closing\n# last words\n");
-    assert!(result.status.success());
+    (result, dir)
+}
+
+/// Some systems treat a pipe differently once its other end is closed.
+#[cfg(unix)]
+#[test]
+fn input_that_ended_before_we_started_is_answered() {
+    for (command, reply) in [
+        ("BYE", "OK closing\n# last words\n"),
+        ("GETPIN", "S STATUS kept\nD a%25b\nOK\n"),
+    ] {
+        let script = format!("echo {command} | (sleep 0.3; \"$0\" --config \"$1\")");
+        let (result, _) = in_shell(&script);
+        assert!(result.status.success(), "{result:?}");
+        assert_eq!(result.stdout, format!("OK ready\n{reply}").as_bytes());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn files_and_dev_null_work_too() {
+    let (result, _) = in_shell(
+        "echo GETPIN >in && \"$0\" --config \"$1\" <in >out && cat out &&
+         \"$0\" --config \"$1\" <in >/dev/null && \"$0\" --config \"$1\" </dev/null",
+    );
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(
+        result.stdout,
+        b"OK ready\nS STATUS kept\nD a%25b\nOK\nOK ready\n"
+    );
 }
 
 #[cfg(unix)]

@@ -95,11 +95,11 @@ class Fingerprint(DesktopTest):
 
     def test_a_disconnect_or_signal_frees_the_reader(self):
         script.write_text("hang")
-        for stop in (lambda p: p.stdin.close(), lambda p: p.send_signal(signal.SIGTERM)):
+        for stop in (Agent.disconnect, lambda agent: agent.process.send_signal(signal.SIGTERM)):
             agent = Agent()
             agent.send("GETPIN")
             wait_until(lambda: START in log.read_text())
-            stop(agent.process)
+            stop(agent)
             assert agent.process.wait(5) != 0
             self.freed()
 

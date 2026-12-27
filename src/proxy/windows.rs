@@ -1,7 +1,9 @@
 //! Our input and output, and how we are told to stop.
+use super::session::Unread;
 use anyhow::{Result, anyhow};
 use std::{
     fs::File,
+    future,
     io::{self, Read as _, Write as _},
     os::windows::io::AsHandle as _,
     path::Path,
@@ -17,7 +19,8 @@ use tokio::{
 use windows_sys::Win32::System::Threading::TerminateProcess;
 use zeroize::Zeroizing;
 
-pub fn pipes() -> Result<(Output, Input)> {
+/// Windows cannot tell us that nobody reads our output, so there the end of our input means it.
+pub fn pipes() -> Result<(Output, Input, Unread)> {
     // Not `stdin()`, which keeps an unwiped copy.
     let mut input = File::from(io::stdin().as_handle().try_clone_to_owned()?);
     let (sender, receiver) = channel(1);
@@ -41,7 +44,8 @@ pub fn pipes() -> Result<(Output, Input)> {
         }
     });
     let left = Zeroizing::default();
-    Ok((Output, Input { receiver, left }))
+    let unread = Box::pin(future::ready(()));
+    Ok((Output, Input { receiver, left }, unread))
 }
 
 /// Windows has no signals. Whoever wants to stop us closes our input, or ends us.

@@ -13,7 +13,7 @@ use crate::{
     store::{self, Loaded, Store},
 };
 use anyhow::{Result, bail};
-use std::time::Duration;
+use std::{pin::Pin, time::Duration};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt as _};
 use zeroize::Zeroizing;
 
@@ -60,9 +60,13 @@ struct Progress {
     typed: Option<Secret>,
 }
 
+/// Finishes once nobody reads our replies any more.
+pub type Unread = Pin<Box<dyn Future<Output = ()> + Send>>;
+
 pub struct Session<'a, R, W> {
     agent: LineReader<R>,
     reply: W,
+    unread: Unread,
     native: &'a mut Native,
     /// Whether pinentry-bio is on. If not, everything passes through.
     enabled: bool,
@@ -70,8 +74,11 @@ pub struct Session<'a, R, W> {
     programs: Programs,
     prompt: Prompt,
     progress: Progress,
-    /// One agent line that arrived early. Reading on also reveals a disconnect.
+    /// One agent line that arrived early.
     early: Option<Secret>,
+    /// The agent sends nothing more. Scripts and `rbw` close our input, and then wait for the
+    /// reply.
+    ended: bool,
     /// The command normal pinentry is working on.
     command: Option<Secret>,
     /// Passphrase lines seen in reply to `GETPIN`.
@@ -82,6 +89,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
     pub fn new(
         agent: R,
         reply: W,
+        unread: Unread,
         native: &'a mut Native,
         enabled: bool,
         store: Option<Store>,
@@ -90,6 +98,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
         Self {
             agent: LineReader::new(agent),
             reply,
+            unread,
             native,
             enabled,
             store,
@@ -97,6 +106,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
             prompt: Prompt::default(),
             progress: Progress::default(),
             early: None,
+            ended: false,
             command: None,
             data: Vec::new(),
         }
@@ -131,8 +141,14 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
                 }
                 continue;
             }
+            if self.ended && state == State::Idle {
+                return Ok(());
+            }
+            if self.ended && state == State::Inquiry {
+                bail!("agent left without an answer");
+            }
             tokio::select! {
-                line = self.agent.next(), if self.early.is_none() => match line? {
+                line = self.agent.next(), if self.early.is_none() && !self.ended => match line? {
                     Some(line) if state == State::Inquiry => {
                         self.native.send(&line).await?;
                         if assuan::is(&line, "END") || assuan::is(&line, "CAN") {
@@ -140,9 +156,9 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
                         }
                     }
                     Some(line) => self.early = Some(line),
-                    None if state == State::Idle => return Ok(()),
-                    None => bail!("agent disconnected during a request"),
+                    None => self.ended = true,
                 },
+                () = &mut self.unread, if self.ended => bail!("agent disconnected during a request"),
                 line = self.native.next() => {
                     let Some(line) = line? else { bail!("normal pinentry exited") };
                     self.reply.write_all(&line).await?;
@@ -234,7 +250,9 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
         };
         let loaded: Result<Loaded> = tokio::select! {
             loaded = load => loaded,
-            result = disconnected(&mut self.agent, &mut self.early) => {
+            result = disconnected(
+                &mut self.agent, &mut self.early, &mut self.ended, &mut self.unread
+            ) => {
                 result?;
                 bail!("agent disconnected during approval")
             }
@@ -351,12 +369,16 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
 async fn disconnected<R: AsyncRead + Unpin>(
     agent: &mut LineReader<R>,
     early: &mut Option<Secret>,
+    ended: &mut bool,
+    unread: &mut Unread,
 ) -> Result<()> {
-    if early.is_none() {
-        let Some(line) = agent.next().await? else {
-            return Ok(());
-        };
-        *early = Some(line);
+    if early.is_none() && !*ended {
+        *early = agent.next().await?;
+        *ended = early.is_none();
+    }
+    if *ended {
+        unread.await;
+        return Ok(());
     }
     std::future::pending().await
 }
