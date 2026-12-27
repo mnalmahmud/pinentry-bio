@@ -27,6 +27,8 @@ unsafe extern "C" {
     ) -> libc::c_int;
 }
 const PD_CLOEXEC: libc::c_int = 2;
+/// 15.2, the first with `pdopenpid`.
+const FIRST_VERSION: libc::c_int = 1_502_000;
 
 struct Opened {
     /// Both D-Bus sockets, not connected yet.
@@ -42,7 +44,7 @@ static OPENED: OnceLock<Opened> = OnceLock::new();
 pub fn start(_: Option<&OwnedFd>, pinentry: Option<u32>) -> Result<&'static str> {
     // An older one would end us for a call that it does not know.
     ensure!(
-        getosreldate() >= 1_502_000,
+        getosreldate() >= FIRST_VERSION,
         "it needs FreeBSD 15.2 or newer"
     );
     let open = |path: PathBuf| {
@@ -63,13 +65,13 @@ pub fn start(_: Option<&OwnedFd>, pinentry: Option<u32>) -> Result<&'static str>
 
 fn open_process(id: u32) -> Result<OwnedFd> {
     let id = id.try_into()?;
-    let mut tries = 0;
+    let mut tries = 0..100_u8;
     loop {
         match Errno::result(pdopenpid(id, PD_CLOEXEC)) {
             // SAFETY: it was just opened, and nothing else has it.
             Ok(handle) => return Ok(unsafe { OwnedFd::from_raw_fd(handle) }),
             // It is just being started, by us or by a wrapper.
-            Err(Errno::EBUSY) if tries < 100 => tries += 1,
+            Err(Errno::EBUSY) if tries.next().is_some() => (),
             Err(error) => return Err(error).context("normal pinentry can't be opened"),
         }
         thread::sleep(Duration::from_millis(1));
@@ -94,7 +96,7 @@ fn connect_to(there: &File) -> io::Result<UnixStream> {
     let ours = unsafe { UnixStream::from_raw_fd(ours) };
     // SAFETY: it is plain numbers, for which zero is fine. The empty path means `there` itself.
     let mut address: libc::sockaddr_un = unsafe { std::mem::zeroed() };
-    address.sun_family = libc::AF_UNIX as libc::sa_family_t;
+    address.sun_family = libc::AF_UNIX.try_into().map_err(io::Error::other)?;
     let place = (&raw const address).cast();
     let size = size_of_val(&address).try_into().map_err(io::Error::other)?;
     // SAFETY: the address lives until the call returns, and is `size` bytes long.
@@ -106,7 +108,8 @@ fn connect_to(there: &File) -> io::Result<UnixStream> {
 pub fn ask_to_stop() -> bool {
     let pinentry = OPENED.get().and_then(|opened| opened.pinentry.as_ref());
     // SAFETY: the handle stays open, and the rest are numbers.
-    pinentry.is_some_and(|it| unsafe { libc::pdkill(it.as_raw_fd(), libc::SIGTERM) } == 0)
+    let stop = |it: &OwnedFd| unsafe { libc::pdkill(it.as_raw_fd(), libc::SIGTERM) };
+    pinentry.is_some_and(|it| Errno::result(stop(it)).is_ok())
 }
 
 #[cfg(test)]
@@ -151,7 +154,7 @@ mod tests {
         assert!(super::connect("/other".as_ref()).is_none());
         openat(&opened, "entry", OFlag::O_RDONLY, Mode::empty())?;
         assert!(openat(&opened, "../..", OFlag::O_RDONLY, Mode::empty()).is_err());
-        for _ in 0..2 {
+        for _ in ["once", "again"] {
             let mut ours = super::connect(&path).context("not opened")??;
             ours.write_all(b"x")?;
             drop(ours);
