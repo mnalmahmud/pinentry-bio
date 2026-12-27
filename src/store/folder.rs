@@ -54,12 +54,14 @@ impl Store {
     pub fn open(privilege: Privilege) -> Result<Self> {
         // Before our group is active, but it must be given up also if this fails.
         let user = served_user();
+        // `DragonFly` lists the active group too, as if this user were in it.
+        let groups = getgroups();
         privilege.with_group(|group| {
             let owner = Owner {
                 uid: getuid().as_raw(),
                 name: user?.name.clone(),
             };
-            let folder = open_own(group, &owner)?;
+            let folder = open_own(group, &groups?, &owner)?;
             let tpm = Tpm::open();
             Ok(Self { folder, owner, tpm })
         })
@@ -233,7 +235,7 @@ fn is_nosuid() -> bool {
 
 /// Opens this user's folder, and creates it first if needed. Call with our group active.
 /// Refuses users we cannot protect.
-fn open_own(group: Option<Gid>, user: &Owner) -> Result<OwnedFd> {
+fn open_own(group: Option<Gid>, groups: &[Gid], user: &Owner) -> Result<OwnedFd> {
     let group = group.with_context(|| {
         if is_nosuid() {
             "the disk it is on has the nosuid option. Install it on another one."
@@ -243,7 +245,7 @@ fn open_own(group: Option<Gid>, user: &Owner) -> Result<OwnedFd> {
     })?;
     let member = Group::from_gid(group)?.is_some_and(|group| group.mem.contains(&user.name));
     ensure!(
-        !member && !getgroups()?.contains(&group),
+        !member && !groups.contains(&group),
         "{0} is in the group pinentry-bio, so nothing would be protected. Remove {0} from it.",
         user.name
     );
