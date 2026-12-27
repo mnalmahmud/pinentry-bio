@@ -113,7 +113,10 @@ fn only_hello_opens_what_is_saved() {
     hello.saved();
     let mut list = Command::new(env!("CARGO_BIN_EXE_pinentry-bio"));
     let output = list.arg("--list").output().unwrap().stdout;
-    assert_eq!(String::from_utf8_lossy(&output), "key  GPG  n/TEST\n");
+    assert_eq!(
+        String::from_utf8_lossy(&output),
+        "NAME  TYPE  SAVED  KEYGRIP\nkey   GPG   yes    n/TEST\n"
+    );
 
     // Refused, or a Hello that did not ask: type it. The entry stays, and no question.
     for mode in ["refuse", "unasked"] {

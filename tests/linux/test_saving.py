@@ -274,7 +274,7 @@ class WithGnuPG(DesktopTest):
         said, me = Polkit.said(), Path("/proc/self/comm").read_text().strip()
         assert said.startswith(me) and " wants to use your key " in said
         assert len(Polkit.calls()) == 1 and len(files()) == 2
-        listed = saved_keys().splitlines()
+        listed = saved_keys().splitlines()[1:]
         assert [line.split()[1] for line in listed] == ["SSH", "GPG"] and "test@example.invalid " in listed[1], listed
         Polkit.answers("no")
         assert self.gnupg.sign("right", ssh=True) == (True, 1, 0)

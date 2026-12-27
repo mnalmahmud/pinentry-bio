@@ -104,7 +104,7 @@ never = Agent(key="n/NEVER", pins=["right"], confirms="third")
 never.getpin()
 never.bye()
 assert len(list(folder.glob("*.never"))) == 1 and not in_keychain("n/NEVER")
-assert run(installed, "--list") == "key  GPG  n/MAC\nkey  GPG  n/NEVER  never save\n"
+assert run(installed, "--list") == "NAME  TYPE  SAVED  KEYGRIP\nkey   GPG   yes    n/MAC\nkey   GPG   never  n/NEVER\n"
 Agent.types(key="n/NEVER")
 print("saving and never saving: work")
 

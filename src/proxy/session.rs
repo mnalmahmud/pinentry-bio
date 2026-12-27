@@ -208,9 +208,6 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
         };
         if !store.contains(key) {
             self.progress.may_offer = store.may_save(key);
-            if store.is_never(key) {
-                store.remember(key, self.prompt.key_name().as_deref()); // an older version did not
-            }
             return Ok(false);
         }
         if self.prompt.is_retry || self.progress.tried_saved {
@@ -252,7 +249,6 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
                 assuan::escape_into(&passphrase, &mut reply);
                 reply.extend_from_slice(b"\nOK\n");
                 self.reply.write_all(&reply).await?;
-                store.remember(key, name.as_deref()); // an older version did not
                 return Ok(true);
             }
             Ok(Some(Loaded::Unreadable(error))) => {

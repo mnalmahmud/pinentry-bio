@@ -148,7 +148,7 @@ assert list(home.glob("*.core")), "nothing leaves its memory here, so the line a
 print("other users, root and debuggers are kept out", flush=True)
 
 listed = run(program, "--list", **as_alice)
-assert ["key", "GPG", "n/FOLDER"] in [line.split() for line in listed.splitlines()], listed
+assert ["key", "GPG", "yes", "n/FOLDER"] in [line.split() for line in listed.splitlines()], listed
 forget("n/FOLDER")
 agent = Agent.declines(key="n/FOLDER")
 

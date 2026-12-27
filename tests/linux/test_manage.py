@@ -124,34 +124,34 @@ class Saved(DesktopTest):
         """By the name in GnuPG's window, and only one's own."""
         save("bobs", uid=bob)
         self.fill()
-        assert saved_keys() == f"key  GPG  {GRIP}\nkey  GPG  n/KEY\nkey  SSH  {GRIP}  never save\nkey  GPG  {GRIP}\n"
+        assert saved_keys() == (
+            "NAME  TYPE  SAVED  KEYGRIP\n"
+            f"key   GPG   yes    {GRIP}\n"
+            "key   GPG   yes    n/KEY\n"
+            f"key   SSH   never  {GRIP}\n"
+            f"key   GPG   yes    {GRIP}\n"
+        )
         assert "root is never served" in saved_keys(uid=0, ok=False)
 
     def test_forget_by_name(self):
         self.fill()
         output = forget("KE", answer="no", ok=False)
-        assert "This deletes 3 saved passphrases and 1 \"Never" in output and f"key  SSH  {GRIP}  never save" in output
+        assert "This deletes 3 saved passphrases and 1 \"Never" in output and f"key   SSH   never  {GRIP}" in output
         assert len(files()) == 4
         forget("KE")
         assert not files() and not files(names=True)
 
-    def test_names_of_an_older_versions_entries(self):
-        """They come back with the next use. A changed file is no name."""
+    def test_without_its_name(self):
+        """A key is still listed and can be used if the file with its name is gone or changed."""
         save()
         [name] = files(names=True)
-        content = name.read_bytes()
         for wrong in (None, b"", b"n/OTHER\nkey", b"\xff"):
             name.unlink() if wrong is None else name.write_bytes(wrong)
-            assert saved_keys().startswith("1 key saved by an older version.")
+            assert saved_keys().split()[4:] == ["(no", "name)", "?", "yes"]
+            assert "nothing saved has that name" in forget("no name", ok=False)
         returns()
-        assert name.read_bytes() == content and saved_keys() == "key  GPG  n/KEY\n"
         forget()
-        self.never("n/KEY")
-        [name] = files(names=True)
-        name.unlink()
-        assert saved_keys().startswith("1 key saved by an older version.")
-        types()
-        assert saved_keys() == "key  GPG  n/KEY  never save\n"
+        assert not files() and not files(names=True)
 
     def test_a_rejected_passphrase_takes_its_name_along(self):
         save()
@@ -160,7 +160,7 @@ class Saved(DesktopTest):
             agent = Agent(key=key)
             agent.ask(f"CLEARPASSPHRASE {key}")
             agent.bye()
-        assert saved_keys() == "key  GPG  n/OTHER  never save\n" and len(files(names=True)) == 1
+        assert saved_keys().endswith("KEYGRIP\nkey   GPG   never  n/OTHER\n") and len(files(names=True)) == 1
 
     def test_never_is_undone(self):
         self.never("n/KEY")

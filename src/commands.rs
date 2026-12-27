@@ -12,6 +12,7 @@ use std::{
     ffi::OsString,
     fmt::Display,
     io::{ErrorKind, IsTerminal as _, Write as _},
+    iter,
     path::{Path, PathBuf},
     process::ExitCode,
 };
@@ -257,44 +258,43 @@ pub fn counted(count: usize, what: &str) -> String {
 pub fn list(privilege: Privilege) -> Result<()> {
     let store = Store::open(privilege)?;
     let _ = sandbox::start(Some(store.folder()), None);
-    let (keys, unknown) = store.keys()?;
-    if keys.is_empty() && unknown == 0 {
+    let keys = store.keys()?;
+    if keys.is_empty() {
         println!("Nothing is saved");
     }
     print!("{}", table(keys.iter()));
-    if unknown > 0 {
-        let what = counted(unknown, "key");
-        println!("{what} saved by an older version. To see the name here, use the key once.");
-    }
     Ok(())
 }
 
-/// One line for each key: its name, what it is for, and its keygrip.
+/// One line for each key, or nothing if there are none.
 fn table<'a>(keys: impl Iterator<Item = &'a Key> + Clone) -> String {
-    let named = |key: &'a Key| {
-        if key.name.is_empty() {
-            "(no name)"
-        } else {
-            &*key.name
-        }
+    let named = |key: &'a Key| match &*key.name {
+        "" => "(no name)",
+        name => name,
     };
     let widths = keys.clone().map(|key| named(key).chars().count());
-    let width = widths.max().unwrap_or(0);
-    keys.map(|key| {
-        let is_ssh = key.id.starts_with("s/");
-        let kind = if is_ssh { "SSH" } else { "GPG" };
+    let Some(width) = widths.max() else {
+        return String::new();
+    };
+    let width = width.max("NAME".len());
+    let rows = keys.map(|key| {
+        let kind = match &*key.id {
+            "" => "?",
+            id if id.starts_with("s/") => "SSH",
+            _ => "GPG",
+        };
+        let saved = if key.is_never { "never" } else { "yes" };
         let grip = key.id.get(2..).filter(|grip| is_keygrip(grip));
         let id = clean(grip.unwrap_or(&key.id));
-        let never = if key.is_never { "  never save" } else { "" };
-        format!("{:width$}  {kind}  {id}{never}\n", named(key))
-    })
-    .collect::<Vec<_>>()
-    .concat()
+        format!("{:width$}  {kind:4}  {saved:5}  {id}\n", named(key))
+    });
+    let title = format!("{:width$}  TYPE  SAVED  KEYGRIP\n", "NAME");
+    iter::once(title).chain(rows).collect()
 }
 
 pub async fn forget(wanted: Option<OsString>, privilege: Privilege) -> Result<()> {
     let store = Store::open(privilege)?;
-    let (keys, _) = store.keys()?;
+    let keys = store.keys()?;
     let ids = wanted
         .map(|wanted| identifiers(&wanted.to_string_lossy(), &keys))
         .transpose()?;
@@ -413,11 +413,13 @@ mod tests {
         assert_eq!(
             table(keys.iter()),
             format!(
-                "(no name)                  GPG  n/KEY\n\
-                 Alice (alice@example.org)  GPG  {grip}\n\
-                 \u{e4}lice@laptop               SSH  s/B  never save\n"
+                "NAME                       TYPE  SAVED  KEYGRIP\n\
+                 (no name)                  GPG   yes    n/KEY\n\
+                 Alice (alice@example.org)  GPG   yes    {grip}\n\
+                 \u{e4}lice@laptop               SSH   never  s/B\n"
             )
         );
+        assert_eq!(table([].iter()), "");
         Ok(())
     }
 }

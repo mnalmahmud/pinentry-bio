@@ -103,7 +103,7 @@ approve_all(rule)
 run("systemctl", "restart", "polkit")
 
 listed = run(program, "--list", **as_alice)
-assert ["key", "GPG", "n/FOLDER"] in [line.split() for line in listed.splitlines()], listed
+assert ["key", "GPG", "yes", "n/FOLDER"] in [line.split() for line in listed.splitlines()], listed
 forget("n/FOLDER")
 quiet("--list and --forget")
 agent = Agent.declines(key="n/FOLDER")

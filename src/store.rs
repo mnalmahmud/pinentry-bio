@@ -63,7 +63,7 @@ impl Store {
         backend::is_protected() && !self.is_never(id)
     }
 
-    pub fn is_never(&self, id: &[u8]) -> bool {
+    fn is_never(&self, id: &[u8]) -> bool {
         self.exists(&never(id))
     }
 
@@ -90,31 +90,25 @@ impl Store {
             String::from_utf8_lossy(id),
             name.unwrap_or_default()
         );
-        let is_known = self
-            .read(&file)
-            .is_ok_and(|known| name.is_none() || known[..] == *text.as_bytes());
-        if !is_known && let Err(error) = self.write(&file, text.as_bytes()) {
+        if let Err(error) = self.write(&file, text.as_bytes()) {
             tracing::warn!("cannot keep the key's name: {error:#}");
         }
     }
 
-    /// Everything saved, by name, and how many have none because an older version saved them.
-    pub fn keys(&self) -> Result<(Vec<Key>, usize)> {
-        let (mut keys, mut unknown) = (Vec::new(), 0);
+    /// Everything saved, by name. A key whose name file is missing or changed has no `id`.
+    pub fn keys(&self) -> Result<Vec<Key>> {
+        let mut keys = Vec::new();
         for file in self.names()? {
             let (hash, is_never) = match file.split_once('.') {
                 None => (&*file, false),
                 Some((hash, "never")) => (hash, true),
                 Some(_) => continue,
             };
-            if let Some((id, name)) = self.known(hash) {
-                keys.push(Key { id, name, is_never });
-            } else {
-                unknown += 1;
-            }
+            let (id, name) = self.known(hash).unwrap_or_default();
+            keys.push(Key { id, name, is_never });
         }
         keys.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
-        Ok((keys, unknown))
+        Ok(keys)
     }
 
     /// The identifier and name. On Windows, other programs could have changed the file.
