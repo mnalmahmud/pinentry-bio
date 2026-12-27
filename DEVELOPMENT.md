@@ -106,7 +106,7 @@ Code for one platform is in its own file or `cfg_select!` arm, so it is only com
 ## Releasing
 
 1. Set the version in `Cargo.toml`, run `cargo check` to update `Cargo.lock`, commit and push.
-2. Rehearse: `gh workflow run release.yml` runs every check, builds and installs every archive, and publishes nothing.
+2. Rehearse: `gh workflow run ci.yml -f rehearsal=true` runs every check, builds and installs every archive, and publishes nothing.
 3. `git tag v1.2.3 && git push origin v1.2.3`. If everything passes, a draft release appears with all archives, checksums and licences.
 4. Write what changed in the draft, then publish it on GitHub.
 
