@@ -334,6 +334,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn names_what_started_gpg() -> anyhow::Result<()> {
+        use anyhow::Context as _;
+        use std::{io::Read as _, process::Stdio};
+
         let folder = tempfile::tempdir()?;
         let (gpg, git) = (folder.path().join("gpg-test"), folder.path().join("git"));
         // Not our own copy: a program that another test starts meanwhile would hold it open.
@@ -349,14 +352,17 @@ mod tests {
         }
         let work = folder.path().canonicalize()?.join("work");
         fs::create_dir(&work)?;
-        fs::write(work.join("commit"), "read x")?; // a script, which `git` runs here
+        fs::write(work.join("commit"), "echo\nread x")?; // a script, which `git` runs here
         let start = |program, words: &[&str]| {
             let mut command = Command::new(program);
             command.args(words).current_dir(&work);
-            command.stdin(std::process::Stdio::piped()).spawn()
+            command.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()
         };
         let mut child = start(&gpg, &["-c", "read x"])?;
         let mut committing = start(&git, &["commit", "secret"])?;
+        // Linux knows a new program's name a moment before its command line.
+        let output = committing.stdout.as_mut().context("no output")?;
+        output.read_exact(&mut [0])?;
         let programs = Programs::running();
         let name = |id: u32| programs.asker(format!("{id}/1000 host").as_bytes());
         let (ours, theirs) = (name(std::process::id()), name(child.id()));
