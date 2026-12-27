@@ -39,7 +39,7 @@ jobs:
       - name: Lint shell scripts
         run: mise run shellcheck
       - name: Lint workflows
-        run: mise run actionlint
+        run: mise run arbitre
 
   # One job per system: test it, then build its archive if this is a release.
   # Each system lints once, because the linter only sees the code for the system it runs on.
@@ -169,7 +169,7 @@ jobs:
       ARCHIVE: pinentry-bio-windows-${{ matrix.arch }}
     defaults:
       run:
-        shell: pwsh # already the default, but actionlint does not know
+        shell: pwsh # already the default, but arbitre does not know
     steps:
       - *checkout
       - *rust
@@ -284,6 +284,7 @@ jobs:
         if: github.ref_type == 'tag'
         run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml || { echo "the tag is not the version in Cargo.toml"; exit 1; }
       - name: Collect licenses
+        shell: bash # unlike the default, stops if a command before a pipe fails
         run: |
           mise exec -- cargo metadata --format-version 1 --locked | python3 .github/licenses.py >THIRD-PARTY-LICENSES.txt
           cat .github/licenses-static.txt >>THIRD-PARTY-LICENSES.txt
