@@ -44,7 +44,7 @@ In `tests/system`, `vm.sh fedora` or `ubuntu` runs `linux.py` in a virtual machi
 - Two rejected passphrases in a row: do not offer to save. GnuPG ends a third failure just like a success.
 - Before a saved passphrase is returned, the system log gets a line with the key and the program. Otherwise malware that got one could hide it by stopping us.
 - The sandbox starts after normal pinentry and the folder are open, and before anything else.
-- On Windows, only Hello's key opens an entry. Never add a way around it, such as a stored key with a separate yes or no question: every program of the user could read that key.
+- On Windows only Hello's key opens an entry, and on macOS only the security chip's. Never add a way around it, such as a stored key with a separate yes or no question: every program of the user could read that key.
 
 ## What it cannot stop
 
@@ -89,7 +89,7 @@ Changing it makes saved passphrases unreadable, so a change needs a new version 
 | Key: 32 bytes, or sealed by the TPM. On Windows, the 32 bytes that Hello makes the key from, then the number of our key in Hello | variable |
 | Nonce (24 bytes), then the encrypted passphrase with its tag. With storage 2 this part is in the keyring | the rest |
 
-The file is named by the SHA-256 of the key identifier. Everything before the nonce is authenticated. An empty `<name>.never` file means "never ask for this key". `<name>.name` is only for `--list` and `--forget`: the key identifier, then a line with the name from GnuPG's window. macOS uses only these two: its entries are Keychain items.
+The file is named by the SHA-256 of the key identifier. Everything before the nonce is authenticated. An empty `<name>.never` file means "never ask for this key". `<name>.name` is only for `--list` and `--forget`: the key identifier, then a line with the name from GnuPG's window. macOS uses only these two: its entries are Keychain items, whose format is in `src/auth/macos.swift`.
 
 ## Platform differences
 
@@ -101,7 +101,7 @@ Code for one platform is in its own file or `cfg_select!` arm, so it is only com
 | FreeBSD | Polkit, else fprintd | TPM, else keyring, else folder | Capsicum |
 | OpenBSD | Polkit, else fprintd | keyring, else folder | `pledge` and `unveil` |
 | DragonFly BSD | Polkit, else fprintd | keyring, else folder | none |
-| macOS | Touch ID or password | login Keychain | none; the Hardened Runtime keeps other code out |
+| macOS | Touch ID or password | login Keychain, encrypted by the Secure Enclave | none; the Hardened Runtime keeps other code out |
 | Windows | Windows Hello | folder, with keys from Windows Hello | none |
 
 ## Releasing
@@ -117,7 +117,7 @@ Without the secrets `MACOS_CERTIFICATE_BASE64`, `MACOS_CERTIFICATE_PASSWORD` and
 
 - **OpenBSD and DragonFly do not use mise in CI.** Every other system runs `mise run lint` and `test`; these run the same `cargo` commands directly, with the system's own Rust, but do not check the formatting. On 2026-12-26 mise had no OpenBSD package or download, and Rust had no official OpenBSD build for mise to install. For DragonFly, look for the same. If both exist, change the `bsd` job in `.github/workflows/ci.yml`. Until then, keep its commands the same as in `mise.toml`.
 - **Actions in CI are pinned to exact commits**, so that nobody can change what they do. Dependabot proposes new versions, and those of our Rust libraries, once a week. It does not know the versions of Rust, cargo-audit, shellcheck and arbitre in `mise.toml` or the BSD versions in the workflows.
-- **What the approval dialog says is a hint, not proof.** Malware can take any program name and folder, or have another program start it, and can start pinentry-bio with any description. Polkit accepts our text only from users that `install.sh` listed in the policy file; accounts made later get a general text until it runs again. A listed user's programs can also show this dialog with a text of their own, but approving that gives them nothing. On Windows it always says GnuPG, which cannot tell there which program asks. On FreeBSD it can since libassuan 3.0.2, but not for SSH keys. On DragonFly it cannot, because the system tells nobody who is at the other end of a socket. Inside WSL it can, but only by a number that Windows does not know.
+- **What the approval dialog says is a hint, not proof.** Malware can take any program name, git command and folder, or have another program start it, and can start pinentry-bio with any description. Polkit accepts our text only from users that `install.sh` listed in the policy file; accounts made later get a general text until it runs again. A listed user's programs can also show this dialog with a text of their own, but approving that gives them nothing. On Windows it always says GnuPG, which cannot tell there which program asks. On FreeBSD it can since libassuan 3.0.2, but not for SSH keys. On DragonFly it cannot, because the system tells nobody who is at the other end of a socket. Inside WSL it can, but only by a number that Windows does not know.
 - **OpenSSL is most of the Linux and FreeBSD programs**, about 5 of 7 MB, and only the TPM library uses it. Mbed TLS would do the same in a fraction of that, but on 2026-12-27 tpm2-tss only worked with version 3.6, which gets no fixes after March 2027. Once [tpm2-tss supports version 4](https://github.com/tpm2-software/tpm2-tss/issues/3172) in a release, switch in `.github/build-static.sh` with `--with-crypto=mbed`, and update `.github/licenses-static.txt`.
 
 ## Not done yet

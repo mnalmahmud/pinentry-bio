@@ -1,14 +1,17 @@
 //! macOS keeps entries in the login Keychain. It hands an item only to the program that
-//! made it, and asks the user before any other program may read it.
+//! made it, and asks the user before any other program may read it. What is in them is
+//! encrypted, and only the Mac's security chip can open it.
 use super::{
     Loaded, hash, in_thread, is_storable,
     unix::{check_private, served_user},
 };
 use crate::{
-    auth::request::Request,
+    auth::{
+        macos::{self, Answer},
+        request::Request,
+    },
     commands::{CANNOT_SAVE, Report, counted},
     privilege::Privilege,
-    secret::Secret,
 };
 use anyhow::{Context as _, Result, anyhow, ensure};
 use core_foundation::data::CFData;
@@ -28,12 +31,15 @@ use std::{
     os::{fd::OwnedFd, unix::fs::DirBuilderExt as _},
     time::Duration,
 };
-use zeroize::Zeroizing;
 
 /// Also the name that the user sees in Keychain Access.
 const SERVICE: &str = "pinentry-bio";
 /// macOS may ask for the Keychain's password, or about an upgraded program.
 const LIMIT: Duration = Duration::from_secs(60);
+/// For the chip's dialog to close when time is up.
+const GRACE: Duration = Duration::from_secs(5);
+/// Without it, the chip would open entries without asking. Nobody can approve in a test.
+const ASKING: bool = !cfg!(test);
 /// `errSecItemNotFound`
 const MISSING: i32 = -25300;
 
@@ -84,32 +90,45 @@ impl Store {
         items(Some(&hash(id))).is_ok_and(|names| !names.is_empty())
     }
 
-    /// An error means "not now": the entry may still be fine.
-    pub async fn load(&self, id: &[u8], _: &Request<'_>, _: Duration) -> Result<Loaded> {
+    /// This is what asks the person. An error means "not now": the entry may still be fine.
+    pub async fn load(&self, id: &[u8], request: &Request<'_>, limit: Duration) -> Result<Loaded> {
         let name = hash(id);
-        let found = with_dialog(move || {
-            let item = PasswordOptions::new_generic_password(SERVICE, &name);
-            Ok(present(generic_password(item))?.map(Zeroizing::new))
-        });
-        Ok(match found.await? {
-            Some(passphrase) if is_storable(&passphrase) => {
-                Loaded::Passphrase(Secret::new(&passphrase))
+        // macOS puts "pinentry-bio is trying to" before it.
+        let reason = format!("{} for {}", request.purpose, request.asker);
+        let found = with_dialog({
+            let name = name.clone();
+            move || {
+                let item = PasswordOptions::new_generic_password(SERVICE, &name);
+                Ok(present(generic_password(item))?)
             }
-            Some(_) => Loaded::Unreadable(anyhow!("it is not a passphrase we saved")),
-            None => Loaded::Unreadable(anyhow!("it is gone from the Keychain")),
+        });
+        let Some(entry) = found.await? else {
+            return Ok(Loaded::Unreadable(anyhow!("it is gone from the Keychain")));
+        };
+        let opened = in_thread(limit + GRACE, move || {
+            macos::open(&name, &entry, &reason, limit)
+        });
+        Ok(match opened.await.context("macOS gave no answer")?? {
+            Answer::Opened(passphrase) if is_storable(&passphrase) => {
+                Loaded::Passphrase(passphrase)
+            }
+            Answer::Opened(_) => Loaded::Unreadable(anyhow!("it is not a passphrase we saved")),
+            Answer::Refused => Loaded::Refused,
+            Answer::Unreadable(error) => Loaded::Unreadable(error),
         })
     }
 
     pub async fn save(&self, id: &[u8], passphrase: &[u8]) -> Result<()> {
         ensure!(is_storable(passphrase), "this passphrase cannot be stored");
-        let (name, passphrase) = (hash(id), Secret::new(passphrase));
+        let name = hash(id);
+        let entry = macos::seal(&name, passphrase, ASKING).context("the security chip failed")?;
         with_dialog(move || {
             // Never update an item. Another program may have made it, and could then read
             // what we put in it. If one appears in between, adding ours fails.
             delete(&name)?;
             let mut item = ItemAddOptions::new(ItemAddValue::Data {
                 class: ItemClass::generic_password(),
-                data: CFData::from_buffer(&passphrase),
+                data: CFData::from_buffer(&entry),
             });
             item.set_service(SERVICE).set_account_name(&name);
             item.add().context("the Keychain did not save it")
@@ -257,7 +276,7 @@ mod tests {
         let id = id.as_bytes();
         let asker = crate::auth::request::Asker::default();
         let request = Request::new(&asker, None);
-        let load = || store.load(id, &request, Duration::ZERO);
+        let load = || store.load(id, &request, Duration::from_secs(10));
         assert!(!store.contains(id));
         assert!(matches!(load().await?, Loaded::Unreadable(_)));
         store.delete(id).await?;
@@ -272,6 +291,29 @@ mod tests {
         assert!(store.save(id, &[b'x'; 256]).await.is_err());
         store.delete(id).await?;
         assert!(!store.contains(id));
+        Ok(())
+    }
+
+    /// As it is really used. Nobody approves here, so the dialog closes after a second.
+    #[test]
+    fn the_chip_opens_nothing_without_approval() -> Result<()> {
+        let second = Duration::from_secs(1);
+        let guarded = macos::seal("name", b"secret", true)?;
+        assert!(!guarded.windows(6).any(|part| part == b"secret"));
+        let answer = macos::open("name", &guarded, "test", second)?;
+        assert!(matches!(answer, Answer::Refused));
+
+        let entry = macos::seal("name", b"secret", false)?;
+        let open = |name, bytes: &[u8]| macos::open(name, bytes, "test", second);
+        assert!(matches!(open("name", &entry)?, Answer::Opened(text) if text[..] == *b"secret"));
+        assert!(matches!(open("other", &entry)?, Answer::Unreadable(_)));
+        for size in 0..entry.len() {
+            let part = entry.get(..size).unwrap_or_default();
+            assert!(
+                matches!(open("name", part)?, Answer::Unreadable(_)),
+                "{size}"
+            );
+        }
         Ok(())
     }
 }

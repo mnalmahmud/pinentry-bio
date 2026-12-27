@@ -1,76 +1,98 @@
-//! macOS's own dialog: Touch ID or an Apple Watch, otherwise the account password.
+//! macOS's own dialog: Touch ID or the account password. The Mac's security chip shows it, and
+//! only then opens an entry. So as with Windows Hello, whatever is saved stays closed without
+//! approval, whoever has it. `macos.swift` talks to the chip.
 use super::request::Request;
-use crate::commands::Report;
-use anyhow::{Context as _, Result, anyhow};
-use block2::RcBlock;
-use objc2::runtime::Bool;
-use objc2_foundation::{NSError, NSString};
-use objc2_local_authentication::{LAContext, LAError, LAPolicy};
+use crate::{commands::Report, secret::Secret};
+use anyhow::{Result, anyhow, bail};
 use std::{
-    sync::mpsc::{Sender, channel},
-    thread,
+    ffi::{CStr, CString, c_char, c_void},
     time::Duration,
 };
-use tokio::sync::oneshot;
+use zeroize::Zeroizing;
 
-type Answer = Result<bool, String>;
+unsafe extern "C" {
+    fn pinentry_bio_seal(
+        name: *const c_void,
+        name_size: isize,
+        text: *const c_void,
+        text_size: isize,
+        asking: bool,
+        out: *mut c_void,
+        out_size: isize,
+    ) -> isize;
+    fn pinentry_bio_open(
+        name: *const c_void,
+        name_size: isize,
+        entry: *const c_void,
+        entry_size: isize,
+        reason: *const c_char,
+        seconds: f64,
+        out: *mut c_void,
+        out_size: isize,
+    ) -> isize;
+    fn pinentry_bio_can_ask(out: *mut c_void, out_size: isize) -> isize;
+}
 
-/// Closes the dialog when dropped, for example when time is up.
-struct Closer(Sender<Answer>);
+const REFUSED: isize = -1;
+const FAILED: isize = -2;
 
-impl Drop for Closer {
-    fn drop(&mut self) {
-        let _ = self.0.send(Ok(false));
+/// More than an entry, a passphrase or the text of an error needs.
+const SIZE: isize = 2048;
+
+pub enum Answer {
+    Opened(Secret),
+    Refused,
+    /// Damaged, or made by the chip of another Mac.
+    Unreadable(anyhow::Error),
+}
+
+/// Nothing to do yet. Opening an entry is what asks, see `Store::load`.
+#[allow(clippy::unused_async, reason = "as on other systems")]
+pub async fn ask(_: &Request<'_>, _: Duration) -> Result<bool> {
+    Ok(true)
+}
+
+/// Encrypts it so that only this Mac's chip can open it. Asks nobody.
+pub fn seal(name: &str, passphrase: &[u8], asking: bool) -> Result<Vec<u8>> {
+    let mut out = buffer();
+    // SAFETY: every pointer is valid for the size after it, and only `out` is written to.
+    let size = unsafe {
+        pinentry_bio_seal(
+            name.as_ptr().cast(),
+            name.len().cast_signed(),
+            passphrase.as_ptr().cast(),
+            passphrase.len().cast_signed(),
+            asking,
+            out.as_mut_ptr().cast(),
+            SIZE,
+        )
+    };
+    result(&out, size).map(<[u8]>::to_vec)
+}
+
+/// Asks the person, which blocks this thread. An error means "not now".
+pub fn open(name: &str, entry: &[u8], reason: &str, limit: Duration) -> Result<Answer> {
+    let reason = CString::new(reason)?;
+    let mut out = buffer();
+    // SAFETY: as above, and `reason` ends with a zero.
+    let size = unsafe {
+        pinentry_bio_open(
+            name.as_ptr().cast(),
+            name.len().cast_signed(),
+            entry.as_ptr().cast(),
+            entry.len().cast_signed(),
+            reason.as_ptr(),
+            limit.as_secs_f64(),
+            out.as_mut_ptr().cast(),
+            SIZE,
+        )
+    };
+    match (size, result(&out, size)) {
+        (REFUSED, _) => Ok(Answer::Refused),
+        (FAILED, Err(error)) => Err(error),
+        (_, Err(error)) => Ok(Answer::Unreadable(error)),
+        (_, Ok(passphrase)) => Ok(Answer::Opened(Secret::new(passphrase))),
     }
-}
-
-/// `Ok(false)` means denied or cancelled.
-pub async fn ask(request: &Request<'_>, _: Duration) -> Result<bool> {
-    let (sender, first) = channel();
-    let (done, answer) = oneshot::channel();
-    let _closer = Closer(sender.clone());
-    // macOS puts "pinentry-bio is trying to" before it.
-    let reason = format!("{} for {}", request.purpose, request.asker);
-    // One thread owns the dialog, because Apple does not say that it may move.
-    thread::spawn(move || {
-        // SAFETY: nothing is required of us here.
-        let dialog = unsafe { LAContext::new() };
-        let reply = RcBlock::new(move |approved: Bool, error: *mut NSError| {
-            // SAFETY: null, or an error that lives until we return.
-            let _ = sender.send(match unsafe { error.as_ref() } {
-                _ if approved.as_bool() => Ok(true),
-                Some(error) if !is_refusal(error) => Err(error.localizedDescription().to_string()),
-                _ => Ok(false),
-            });
-        });
-        // SAFETY: `dialog` stays until there is an answer, and the block may run on any
-        // thread, because a `Sender` may.
-        unsafe {
-            dialog.evaluatePolicy_localizedReason_reply(
-                LAPolicy::DeviceOwnerAuthentication,
-                &NSString::from_str(&reason),
-                &reply,
-            );
-        }
-        if let Ok(received) = first.recv() {
-            let _ = done.send(received);
-        }
-        // SAFETY: allowed at any time, also after an answer.
-        unsafe { dialog.invalidate() };
-    });
-    let answer = answer.await.context("macOS gave no answer")?;
-    answer.map_err(|why| anyhow!("macOS cannot ask for approval: {why}"))
-}
-
-fn is_refusal(error: &NSError) -> bool {
-    [
-        LAError::AuthenticationFailed,
-        LAError::UserCancel,
-        LAError::UserFallback,
-        LAError::SystemCancel,
-        LAError::AppCancel,
-    ]
-    .contains(&LAError(error.code()))
 }
 
 /// For `--check`. Asks nobody.
@@ -83,17 +105,25 @@ pub async fn check(report: &mut Report) {
 }
 
 fn describe() -> Result<&'static str> {
-    // SAFETY: nothing is required of us here.
-    let context = unsafe { LAContext::new() };
+    let mut out = buffer();
     // SAFETY: as above.
-    let can = |policy| unsafe { context.canEvaluatePolicy_error(policy) };
-    can(LAPolicy::DeviceOwnerAuthentication)
-        .map_err(|error| anyhow!("it says: {}", error.localizedDescription()))?;
-    Ok(
-        if can(LAPolicy::DeviceOwnerAuthenticationWithBiometrics).is_ok() {
-            "macOS can ask for Touch ID or your account password"
-        } else {
-            "macOS can ask for your account password"
-        },
-    )
+    let answer = unsafe { pinentry_bio_can_ask(out.as_mut_ptr().cast(), SIZE) };
+    result(&out, answer)?;
+    Ok(if answer == 1 {
+        "macOS can ask for Touch ID or your account password"
+    } else {
+        "macOS can ask for your account password"
+    })
+}
+
+fn buffer() -> Zeroizing<Vec<u8>> {
+    Zeroizing::new(vec![0; SIZE.unsigned_abs()])
+}
+
+/// What Swift wrote: that many bytes, or after a negative number why it failed.
+fn result(out: &[u8], size: isize) -> Result<&[u8]> {
+    if let Ok(size) = usize::try_from(size) {
+        return out.get(..size).ok_or_else(|| anyhow!("impossible size"));
+    }
+    bail!("{}", CStr::from_bytes_until_nul(out)?.to_string_lossy())
 }

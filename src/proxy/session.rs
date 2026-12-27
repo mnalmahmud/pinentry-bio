@@ -256,7 +256,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
                 tracing::warn!("cannot read the saved passphrase: {error:#}");
                 self.progress.may_offer = store.may_save(key);
             }
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             Ok(Some(Loaded::Refused)) => {}
             Ok(None) => {}
             Err(error) => tracing::warn!("cannot use the saved passphrase: {error:#}"),

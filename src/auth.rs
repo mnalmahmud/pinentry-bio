@@ -7,7 +7,7 @@ cfg_select! {
         use hello as backend;
     }
     target_os = "macos" => {
-        mod macos;
+        pub mod macos;
         use macos as backend;
     }
     _ => {
