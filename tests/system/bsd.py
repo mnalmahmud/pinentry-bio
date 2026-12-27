@@ -147,6 +147,7 @@ subprocess.run([sys.executable, "-c", "import os; os.abort()"], **in_home)
 assert list(home.glob("*.core")), "nothing leaves its memory here, so the line above means nothing"
 print("other users, root and debuggers are kept out", flush=True)
 
+assert "key  GPG  n/FOLDER\n" in run(program, "--list", **as_alice)
 forget("n/FOLDER")
 agent = Agent.declines(key="n/FOLDER")
 

@@ -38,7 +38,7 @@ profile pinentry-bio /usr/local/bin/pinentry-bio {
   @{PROC}/@{pid}/{comm,status} r,
   ptrace read,
 
-  # Terminals: gpg-agent's, or for --check and --forget.
+  # Terminals: gpg-agent's, or for --check, --list and --forget.
   /dev/tty rw,
   /dev/pts/[0-9]* rw,
 
