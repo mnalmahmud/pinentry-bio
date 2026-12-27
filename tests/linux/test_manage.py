@@ -145,6 +145,13 @@ class Saved(DesktopTest):
             assert saved_keys().startswith("1 key saved by an older version.")
         returns()
         assert name.read_bytes() == content and saved_keys() == "key  GPG  n/KEY\n"
+        forget()
+        self.never("n/KEY")
+        [name] = files(names=True)
+        name.unlink()
+        assert saved_keys().startswith("1 key saved by an older version.")
+        types()
+        assert saved_keys() == "key  GPG  n/KEY  never save\n"
 
     def test_a_rejected_passphrase_takes_its_name_along(self):
         save()

@@ -204,8 +204,8 @@ fn present<T>(result: Result<T, Error>) -> Result<Option<T>, Error> {
     }
 }
 
-/// Whether other programs' code is kept out of ours. The Keychain trusts us, so anything
-/// running inside us could read entries without asking.
+/// Whether other programs' code is kept out of ours. Anything running inside us could take
+/// a passphrase as soon as the person approves.
 pub fn is_protected() -> bool {
     // GitHub's Macs are not protected, and the tests must save something there.
     let is_test =
@@ -216,8 +216,8 @@ pub fn is_protected() -> bool {
 fn check_protection() -> Result<&'static str> {
     ensure!(
         !is_sip_off(),
-        "System Integrity Protection is off, so any program could read it. Turn it on, or \
-         run pinentry-bio --forget."
+        "System Integrity Protection is off, so any program could read it whenever you approve. \
+         Turn it on, or run pinentry-bio --forget."
     );
     Ok("Other programs can't read your saved passphrases")
 }

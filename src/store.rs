@@ -60,7 +60,11 @@ impl Store {
     }
 
     pub fn may_save(&self, id: &[u8]) -> bool {
-        backend::is_protected() && !self.exists(&never(id))
+        backend::is_protected() && !self.is_never(id)
+    }
+
+    pub fn is_never(&self, id: &[u8]) -> bool {
+        self.exists(&never(id))
     }
 
     /// Also deletes an entry that cannot be read. It would still ask for approval each time.
@@ -72,7 +76,7 @@ impl Store {
     /// Deletes an entry, and its name if there is no "never" marker that needs it.
     pub async fn clear(&self, id: &[u8]) -> Result<()> {
         self.delete(id).await?;
-        if self.exists(&label(&hash(id))) && !self.exists(&never(id)) {
+        if self.exists(&label(&hash(id))) && !self.is_never(id) {
             self.remove(&[label(&hash(id))])?;
         }
         Ok(())
