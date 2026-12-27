@@ -22,6 +22,10 @@ run = "mise exec cargo-audit@0.23.0 -- cargo-audit audit --deny unsound --deny y
 description = "Look for mistakes in our shell scripts"
 run = "mise exec shellcheck@0.12.0 -- shellcheck install.sh .github/build-static.sh tests/system/vm.sh tests/system/selinux.sh"
 
+[tasks.actionlint]
+description = "Look for mistakes in the CI workflows"
+run = "mise exec aqua:rhysd/actionlint@1.7.12 shellcheck@0.12.0 -- actionlint"
+
 [tasks.lint]
 description = "Check formatting and lint code"
 run = [

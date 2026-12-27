@@ -38,6 +38,8 @@ jobs:
         run: mise run audit
       - name: Lint shell scripts
         run: mise run shellcheck
+      - name: Lint workflows
+        run: mise run actionlint
 
   # One job per system: test it, then build its archive if this is a release.
   # Each system lints once, because the linter only sees the code for the system it runs on.
@@ -165,6 +167,9 @@ jobs:
     timeout-minutes: 30
     env:
       ARCHIVE: pinentry-bio-windows-${{ matrix.arch }}
+    defaults:
+      run:
+        shell: pwsh # already the default, but actionlint does not know
     steps:
       - *checkout
       - *rust
