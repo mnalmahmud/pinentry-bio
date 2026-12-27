@@ -47,6 +47,10 @@ esac
 
 policy=io.github.mnalmahmud.pinentry-bio.policy
 policies=$policies/polkit-1/actions
+# Some systems, such as Fedora Silverblue, do not let anyone change /usr. Polkit 126 and newer
+# also look in /usr/local.
+[ "$system" != Linux ] || [ -w "$policies" ] || { [ ! -e "$policies" ] && [ -w /usr/share ]; } ||
+    policies=/usr/local/share/polkit-1/actions
 
 rule=/etc/udev/rules.d/70-pinentry-bio.rules
 device=/dev/pinentry-bio-tpm
@@ -212,6 +216,10 @@ fi
 [ -f "$binary" ] || die "there is no program to install. Run cargo build --release first."
 "$binary" --version >/dev/null || die "$binary can't start"
 
+if [ "$system$policies" = Linux/usr/local/share/polkit-1/actions ]; then
+    version=$(pkaction --version 2>/dev/null | awk '{ print int($NF) }')
+    [ "${version:-0}" -ge 126 ] || die "/usr can't be changed here, so this needs Polkit 126 or newer. Nothing was changed."
+fi
 if [ -n "$state" ]; then
     # Refuse anything unexpected, before changing anything: a wrong owner may mean someone
     # else prepared it. Going back to a btrfs snapshot leaves an empty folder here, which is

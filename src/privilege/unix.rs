@@ -13,9 +13,14 @@ pub struct Privilege {
 
 /// Call first in `main`, while the process has a single thread.
 pub fn start() -> Result<Privilege> {
-    // These can point trusted libraries at a fake system bus or TPM.
+    // These can point trusted libraries at a fake system bus or TPM, or at other settings.
+    // OpenSSL ignores its own in setgid programs, but with musl it cannot tell that we are one.
     for (name, _) in std::env::vars_os() {
-        if name == "DBUS_SYSTEM_BUS_ADDRESS" || name.as_encoded_bytes().starts_with(b"TSS2_") {
+        let bytes = name.as_encoded_bytes();
+        if name == "DBUS_SYSTEM_BUS_ADDRESS"
+            || bytes.starts_with(b"TSS2_")
+            || bytes.starts_with(b"OPENSSL_")
+        {
             // SAFETY: no other thread exists yet.
             unsafe { std::env::remove_var(name) };
         }

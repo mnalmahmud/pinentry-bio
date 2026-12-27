@@ -106,6 +106,25 @@ class Installing(InstallTest):
         assert not any(path.exists() for path in (program, state, config.parent))
         assert "pinentry-bio" not in Path("/etc/group").read_text()
 
+    def test_a_system_whose_usr_cannot_be_changed(self):
+        """Such as Fedora Silverblue. Only a newer Polkit looks elsewhere."""
+        install("--purge")
+        pkaction, other = shutil.which("pkaction"), Path("/usr/local") / policy.relative_to("/usr")
+        answer = Path("/tmp/pkaction")
+        answer.touch(0o755)
+        mount("--bind", answer, pkaction)
+        self.addCleanup(run, "umount", pkaction)
+        mount("-t", "tmpfs", "-o", "ro", "tmpfs", "/usr/share")
+        self.addCleanup(run, "umount", "/usr/share")
+        for version in ("0.120", "125"):
+            answer.write_text(f"#!/bin/sh\necho pkaction version {version}\n")
+            assert "needs Polkit 126 or newer" in install(binary, ok=False) and not state.exists()
+        answer.write_text("#!/bin/sh\necho pkaction version 126\n")
+        install(binary)
+        assert mode(other)[0] == 0o644 and mode(program)[0] == 0o2755
+        install("--purge")
+        assert not other.exists()
+
     def test_an_empty_folder_is_taken_over(self):
         """As after going back to a btrfs snapshot."""
         install("--purge")
@@ -131,7 +150,7 @@ class Installing(InstallTest):
 
 class Starting(InstallTest):
     def test_keeps_no_rights_and_passes_none_on(self):
-        agent = Agent(DBUS_SYSTEM_BUS_ADDRESS="unix:path=/evil", TSS2_TCTI="evil", KEPT="1")
+        agent = Agent(DBUS_SYSTEM_BUS_ADDRESS="unix:path=/evil", TSS2_TCTI="evil", OPENSSL_CONF="/evil", KEPT="1")
         child = (agent.folder / "pid").read_text()
         for pid in (agent.process.pid, child):
             assert f"Gid:\t{alice}\t{alice}\t{alice}\t{alice}\n" in Path(f"/proc/{pid}/status").read_text()
