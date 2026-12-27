@@ -81,7 +81,8 @@ class Check(DesktopTest):
         hint, *replies = in_terminal(program, answer="GETPIN\nBYE", **user).splitlines()
         assert "pinentry-bio --help" in hint, hint
         assert replies == ["OK ready", "S STATUS kept", "D a%25b", "OK", "OK closing", "# last words"], replies
-        assert "unknown option --chekc" in in_terminal(program, "--chekc", ok=False, **user)
+        assert "OK ready" in in_terminal(program, "--display", ":0", answer="BYE", **user)
+        assert "unknown option --lits" in run(program, "--check", "--lits", ok=False)
         assert run(program, "--version").startswith("pinentry-bio (pinentry) ")
 
 

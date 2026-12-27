@@ -282,15 +282,17 @@ fn is_keygrip(text: &str) -> bool {
     text.len() == 40 && text.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-/// `wanted` is a keygrip, part of a name or a whole identifier. `GnuPG` puts a letter before the
-/// keygrip, depending on what the passphrase is for.
+/// What `GnuPG` puts before the keygrip, depending on what the passphrase is for.
+const KINDS: [&str; 3] = ["n/", "u/", "s/"];
+
+/// `wanted` is a keygrip, part of a name or a whole identifier.
 fn identifiers(wanted: &str, keys: &[Key]) -> Result<Vec<String>> {
-    if wanted.as_bytes().get(1) == Some(&b'/') {
+    if KINDS.iter().any(|kind| wanted.starts_with(kind)) {
         return Ok(vec![wanted.into()]);
     }
     if is_keygrip(wanted) {
         let grip = wanted.to_ascii_uppercase();
-        return Ok(["n", "u", "s"].map(|kind| format!("{kind}/{grip}")).into());
+        return Ok(KINDS.map(|kind| format!("{kind}{grip}")).into());
     }
     // As the names are kept, so that "<alice@example.org>" is found too.
     let part = clean(wanted).to_lowercase();
@@ -347,7 +349,7 @@ mod tests {
         assert_eq!(identifiers("LICE", &keys)?.len(), 2);
         assert_eq!(identifiers("\u{c4}lice", &keys)?, ["s/B"]);
         assert_eq!(identifiers("<alice@example.org>", &keys)?.len(), 1);
-        for bad in ["", " ", "bob", &grip[1..]] {
+        for bad in ["", " ", "bob", "A/B", &grip[1..]] {
             assert!(identifiers(bad, &keys).is_err());
         }
         assert_eq!(

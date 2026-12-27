@@ -57,21 +57,19 @@ struct Options {
 }
 
 impl Options {
-    /// `GnuPG` may start us with any option, but never from a terminal. A person there, or
-    /// one who asked us for something, made a mistake. Without one it goes on like normal
-    /// pinentry, and only says so.
+    /// Options we don't know are for normal pinentry, which reports wrong ones itself. But
+    /// together with one of ours that nobody would see.
     fn refuse_unknown(&self) {
         let is_ours = self.check || self.list || self.forget.is_some();
-        let is_by_hand = is_ours || io::stdin().is_terminal();
         if let Some(other) = self.others.first()
-            && is_by_hand
+            && is_ours
         {
             let text = format!("unknown option {}", other.display());
             Self::command()
                 .error(ErrorKind::UnknownArgument, text)
                 .exit();
         }
-        if is_by_hand && !is_ours {
+        if !is_ours && io::stdin().is_terminal() {
             eprintln!(
                 "GnuPG starts this program for you. For help, press Ctrl+C and run: pinentry-bio --help"
             );
