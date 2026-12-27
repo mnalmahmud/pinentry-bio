@@ -87,7 +87,10 @@ class Saving(DesktopTest):
             with self.subTest(flavor=flavor, confirms=confirms):
                 agent = Agent(pins=["typed"], confirms=confirms, FAKE_FLAVOR=flavor)
                 agent.getpin()
-                assert agent.bye().count("CONFIRM") == len(confirms.split())
+                log = agent.bye()
+                assert log.count("CONFIRM") == len(confirms.split())
+                # What OK means must be what the question asks.
+                assert ("SETDESC Stop asking" in log and "SETOK _Stop asking" in log) == (" " in confirms), log
                 assert [file.suffix for file in files()] == [".never"] * kept
                 if kept:
                     agent = Agent(pins=["typed"])

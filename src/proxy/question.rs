@@ -39,8 +39,9 @@ pub async fn ask(native: &mut Native, key: Option<&str>) -> Result<Choice> {
             Answer::Ok => Ok(Choice::Save),
             Answer::TimedOut => Ok(Choice::NotNow),
             Answer::Cancel | Answer::Third => {
-                let again = b"SETDESC Ask again next time?\n";
-                show(native, again, b"Ne_ver", b"_Ask again", None).await?;
+                // Escape and closing the window mean the second button, so it changes nothing.
+                let stop = b"SETDESC Stop asking to save this passphrase?\n";
+                show(native, stop, b"_Stop asking", b"_Ask again", None).await?;
                 Ok(match confirm(native).await? {
                     Answer::Ok => Choice::Never,
                     Answer::Cancel | Answer::Third | Answer::TimedOut => Choice::NotNow,
