@@ -28,7 +28,8 @@ use std::{
 /// Unlock your GPG keys with a fingerprint or your login password.
 #[derive(Parser)]
 #[command(
-    version,
+    // As normal pinentry shows it, for programs that look for its name.
+    version = concat!("(pinentry) ", env!("CARGO_PKG_VERSION")),
     override_usage = "pinentry-bio [OPTIONS]",
     after_help = "Other options go to your passphrase window"
 )]
@@ -57,8 +58,9 @@ struct Options {
 
 impl Options {
     /// `GnuPG` may start us with any option, but never from a terminal. A person there, or
-    /// one who asked us for something, made a mistake. Returns whether to show the help.
-    fn refuse_unknown(&self) -> bool {
+    /// one who asked us for something, made a mistake. Without one it goes on like normal
+    /// pinentry, and only says so.
+    fn refuse_unknown(&self) {
         let is_ours = self.check || self.list || self.forget.is_some();
         let is_by_hand = is_ours || io::stdin().is_terminal();
         if let Some(other) = self.others.first()
@@ -69,7 +71,11 @@ impl Options {
                 .error(ErrorKind::UnknownArgument, text)
                 .exit();
         }
-        is_by_hand && !is_ours
+        if is_by_hand && !is_ours {
+            eprintln!(
+                "GnuPG starts this program for you. For help, press Ctrl+C and run: pinentry-bio --help"
+            );
+        }
     }
 }
 
@@ -82,10 +88,7 @@ fn main() -> ExitCode {
         }
     };
     let options = Options::parse();
-    if options.refuse_unknown() {
-        let _ = Options::command().print_help();
-        return ExitCode::SUCCESS;
-    }
+    options.refuse_unknown();
     run(options, privilege)
 }
 

@@ -1,11 +1,10 @@
-"""--check, --list, --forget and the help."""
+"""--check, --list, --forget, and starting it in a terminal."""
 import os
-import subprocess
 import tempfile
 from pathlib import Path
 
 from helpers import desktop
-from helpers.agent import run
+from helpers.agent import in_terminal, run
 from helpers.desktop import (Agent, DesktopTest, Polkit, alice, as_user, bob, files, forget, program, returns, save,
                              saved_keys, state, types)
 
@@ -76,12 +75,14 @@ class Check(DesktopTest):
         self.check("always refuses", False, answer="no")
         self.check("isn't fully installed. Install Polkit", False, answer="error")
 
-    def test_someone_who_just_tries_it_gets_the_help(self):
-        ours, theirs = os.openpty()
-        self.addCleanup(os.close, ours)
-        self.addCleanup(os.close, theirs)
-        result = subprocess.run([program], stdin=theirs, capture_output=True, text=True, timeout=10)
-        assert result.returncode == 0 and "Usage: pinentry-bio" in result.stdout
+    def test_in_a_terminal_it_works_like_normal_pinentry(self):
+        user = as_user(FAKE_DIR=tempfile.mkdtemp(prefix="pbio-"))
+        os.chown(user["env"]["FAKE_DIR"], alice, alice)
+        hint, *replies = in_terminal(program, answer="GETPIN\nBYE", **user).splitlines()
+        assert "pinentry-bio --help" in hint, hint
+        assert replies == ["OK ready", "S STATUS kept", "D a%25b", "OK", "OK closing", "# last words"], replies
+        assert "unknown option --chekc" in in_terminal(program, "--chekc", ok=False, **user)
+        assert run(program, "--version").startswith("pinentry-bio (pinentry) ")
 
 
 class Saved(DesktopTest):
