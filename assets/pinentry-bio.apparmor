@@ -35,7 +35,7 @@ profile pinentry-bio /usr/local/bin/pinentry-bio {
   # The name of the program that asks, and its folder. AppArmor has no smaller right for the
   # folder: this one also covers what else a program shows to others of the same user.
   @{PROC}/ r,
-  @{PROC}/@{pid}/status r,
+  @{PROC}/@{pid}/{comm,status} r,
   ptrace read,
 
   # Terminals: gpg-agent's, or for --check and --forget.
