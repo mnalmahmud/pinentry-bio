@@ -112,7 +112,8 @@ assert "works, with 1 saved passphrase\n" in run(installed, "--check", "--config
 never = Agent(key="n/NEVER", pins=["right"], confirms="third")
 never.getpin()
 never.bye()
-assert len(list(folder.iterdir())) == 1 and not in_keychain("n/NEVER")
+assert len(list(folder.glob("*.never"))) == 1 and not in_keychain("n/NEVER")
+assert run(installed, "--list") == "key  GPG  n/MAC\nkey  GPG  n/NEVER  never save\n"
 Agent.types(key="n/NEVER")
 print("saving and never saving: work")
 

@@ -190,7 +190,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
             self.progress.typed = None;
         }
         if let Some(store) = &self.store
-            && let Err(error) = store.delete(id).await
+            && let Err(error) = store.clear(id).await
         {
             tracing::error!("cannot clear a saved passphrase: {error:#}");
         }
@@ -223,7 +223,8 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
             0 => APPROVAL_LIMIT,
             seconds => seconds.min(APPROVAL_LIMIT),
         });
-        let request = Request::new(&self.prompt.asker, self.prompt.key_name().as_deref());
+        let name = self.prompt.key_name();
+        let request = Request::new(&self.prompt.asker, name.as_deref());
         let approve_and_load = async {
             if !auth::approve(&request, limit).await? {
                 return Ok(None);
@@ -248,6 +249,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
                 assuan::escape_into(&passphrase, &mut reply);
                 reply.extend_from_slice(b"\nOK\n");
                 self.reply.write_all(&reply).await?;
+                store.remember(key, name.as_deref()); // an older version did not
                 return Ok(true);
             }
             Ok(Some(Loaded::Unreadable(error))) => {
@@ -319,20 +321,23 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
         if !self.progress.may_offer || self.progress.rejections >= MAX_REJECTIONS {
             return;
         }
-        let result = match question::ask(self.native, self.prompt.key_name().as_deref()).await {
+        let name = self.prompt.key_name();
+        let result = match question::ask(self.native, name.as_deref()).await {
             Ok(Choice::Save) => {
                 let saved = store.save(key, &typed).await;
                 if saved.is_err() {
                     let _ = question::tell_not_saved(self.native).await;
                 }
-                saved
+                saved.map(|()| true)
             }
-            Ok(Choice::Never) => store.save_never(key).await,
-            Ok(Choice::NotNow) => Ok(()),
+            Ok(Choice::Never) => store.save_never(key).await.map(|()| true),
+            Ok(Choice::NotNow) => Ok(false),
             Err(error) => Err(error),
         };
-        if let Err(error) = result {
-            tracing::error!("passphrase not saved: {error:#}");
+        match result {
+            Ok(true) => store.remember(key, name.as_deref()),
+            Ok(false) => {}
+            Err(error) => tracing::error!("passphrase not saved: {error:#}"),
         }
     }
 

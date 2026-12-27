@@ -8,7 +8,7 @@ from pathlib import Path
 from helpers import desktop, private
 from helpers.agent import CACHE, saved, typed
 from helpers.desktop import (APPROVED, Agent, DesktopTest, GnuPG, Polkit, bob, check, damage, delete_files, files,
-                             git, program, returns, save, types)
+                             git, program, returns, save, saved_keys, types)
 from helpers.private import fake
 
 
@@ -274,5 +274,7 @@ class WithGnuPG(DesktopTest):
         said, me = Polkit.said(), Path("/proc/self/comm").read_text().strip()
         assert said.startswith(me) and " wants to use your key " in said
         assert len(Polkit.calls()) == 1 and len(files()) == 2
+        listed = saved_keys().splitlines()
+        assert [line.split()[1] for line in listed] == ["SSH", "GPG"] and "test@example.invalid " in listed[1], listed
         Polkit.answers("no")
         assert self.gnupg.sign("right", ssh=True) == (True, 1, 0)

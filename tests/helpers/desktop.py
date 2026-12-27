@@ -124,13 +124,15 @@ def git(uid=alice):
         claude.wait()
 
 
-def files(uid=alice):
+def files(uid=alice, names=False):
+    """The entries and "never" markers, or the names kept for them."""
     folder = state / str(uid)
-    return sorted(folder.iterdir()) if folder.exists() else []
+    found = sorted(folder.iterdir()) if folder.exists() else []
+    return [file for file in found if (file.suffix == ".name") == names]
 
 
 def delete_files(uid=alice):
-    for file in files(uid):
+    for file in files(uid) + files(uid, names=True):
         file.unlink()
 
 
@@ -151,6 +153,10 @@ def check(uid=alice, ok=None, **env):
 
 def forget(*arguments, uid=alice, **options):
     return in_terminal(program, "--forget", *arguments, **options, **as_user(uid))
+
+
+def saved_keys(uid=alice, **options):
+    return run(program, "--list", **options, **as_user(uid))
 
 
 class GnuPG:

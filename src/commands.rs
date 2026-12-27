@@ -1,5 +1,11 @@
-//! `--check`: what works, and how to fix what does not. `--forget`: deleting entries.
-use crate::{auth, config::Config, privilege::Privilege, proxy, sandbox, store::Store};
+//! `--check`: what works, and how to fix what does not. `--list` and `--forget`: entries.
+use crate::{
+    auth::{self, request::clean},
+    config::Config,
+    privilege::Privilege,
+    proxy, sandbox,
+    store::{Key, Store},
+};
 use anyhow::{Context as _, Result, bail, ensure};
 use std::{
     collections::HashMap,
@@ -248,12 +254,51 @@ pub fn counted(count: usize, what: &str) -> String {
     format!("{count} {what}{}", if count == 1 { "" } else { "s" })
 }
 
-pub async fn forget(key: Option<OsString>, privilege: Privilege) -> Result<()> {
-    let ids = key
-        .map(|key| identifiers(&key.to_string_lossy()))
+pub fn list(privilege: Privilege) -> Result<()> {
+    let store = Store::open(privilege)?;
+    let _ = sandbox::start(Some(store.folder()), None);
+    let (keys, unknown) = store.keys()?;
+    if keys.is_empty() && unknown == 0 {
+        println!("Nothing is saved");
+    }
+    print!("{}", table(keys.iter()));
+    if unknown > 0 {
+        let what = counted(unknown, "key");
+        println!("{what} saved by an older version. To see the name here, use the key once.");
+    }
+    Ok(())
+}
+
+/// One line for each key: its name, what it is for, and its keygrip.
+fn table<'a>(keys: impl Iterator<Item = &'a Key> + Clone) -> String {
+    let named = |key: &'a Key| {
+        if key.name.is_empty() {
+            "(no name)"
+        } else {
+            &*key.name
+        }
+    };
+    let widths = keys.clone().map(|key| named(key).chars().count());
+    let width = widths.max().unwrap_or(0);
+    keys.map(|key| {
+        let is_ssh = key.id.starts_with("s/");
+        let kind = if is_ssh { "SSH" } else { "GPG" };
+        let grip = key.id.get(2..).filter(|grip| is_keygrip(grip));
+        let id = clean(grip.unwrap_or(&key.id));
+        let never = if key.is_never { "  never save" } else { "" };
+        format!("{:width$}  {kind}  {id}{never}\n", named(key))
+    })
+    .collect::<Vec<_>>()
+    .concat()
+}
+
+pub async fn forget(wanted: Option<OsString>, privilege: Privilege) -> Result<()> {
+    let store = Store::open(privilege)?;
+    let (keys, _) = store.keys()?;
+    let ids = wanted
+        .map(|wanted| identifiers(&wanted.to_string_lossy(), &keys))
         .transpose()?;
     let ids = ids.as_deref();
-    let store = Store::open(privilege)?;
     let files = store.files_of(ids)?;
     let _ = sandbox::start(Some(store.folder()), None);
     if files.is_empty() {
@@ -275,6 +320,9 @@ pub async fn forget(key: Option<OsString>, privilege: Privilege) -> Result<()> {
         (entries, never) => format!("{entries} and {never}"),
     };
     println!("This deletes {what}. Your GPG keys stay.");
+    if let Some(ids) = ids {
+        print!("{}", table(keys.iter().filter(|key| ids.contains(&key.id))));
+    }
     print!("Type yes to delete: ");
     std::io::stdout().flush()?;
     let mut answer = String::new();
@@ -290,17 +338,33 @@ pub async fn forget(key: Option<OsString>, privilege: Privilege) -> Result<()> {
     Ok(())
 }
 
-/// `GnuPG` puts a letter before the keygrip, depending on what the passphrase is for.
-fn identifiers(key: &str) -> Result<Vec<String>> {
-    if key.as_bytes().get(1) == Some(&b'/') {
-        return Ok(vec![key.into()]);
+fn is_keygrip(text: &str) -> bool {
+    text.len() == 40 && text.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// `wanted` is a keygrip, part of a name or a whole identifier. `GnuPG` puts a letter before the
+/// keygrip, depending on what the passphrase is for.
+fn identifiers(wanted: &str, keys: &[Key]) -> Result<Vec<String>> {
+    if wanted.as_bytes().get(1) == Some(&b'/') {
+        return Ok(vec![wanted.into()]);
     }
+    if is_keygrip(wanted) {
+        let grip = wanted.to_ascii_uppercase();
+        return Ok(["n", "u", "s"].map(|kind| format!("{kind}/{grip}")).into());
+    }
+    // As the names are kept, so that "<alice@example.org>" is found too.
+    let part = clean(wanted).to_lowercase();
+    let matches = |key: &&Key| key.name.to_lowercase().contains(&part);
+    let ids: Vec<_> = keys
+        .iter()
+        .filter(matches)
+        .map(|key| key.id.clone())
+        .collect();
     ensure!(
-        key.len() == 40 && key.bytes().all(|byte| byte.is_ascii_hexdigit()),
-        "that isn't a keygrip. To see yours, run: gpg -K --with-keygrip"
+        !part.trim().is_empty() && !ids.is_empty(),
+        "nothing saved has that name or keygrip. To see what is, run: pinentry-bio --list"
     );
-    let key = key.to_ascii_uppercase();
-    Ok(["n", "u", "s"].map(|kind| format!("{kind}/{key}")).into())
+    Ok(ids)
 }
 
 #[cfg(test)]
@@ -327,14 +391,33 @@ mod tests {
 
     #[test]
     fn keys_to_forget() -> Result<()> {
-        assert_eq!(identifiers("s/Sab")?, ["s/Sab"]);
-        assert_eq!(
-            identifiers(&"a".repeat(40))?[1],
-            format!("u/{}", "A".repeat(40))
-        );
-        for bad in ["", "alice", &"g".repeat(40)] {
-            assert!(identifiers(bad).is_err());
+        let grip = "A".repeat(40);
+        let key = |id: &str, name: &str, is_never| Key {
+            id: id.into(),
+            name: name.into(),
+            is_never,
+        };
+        let keys = [
+            key("n/KEY", "", false),
+            key(&format!("n/{grip}"), "Alice (alice@example.org)", false),
+            key("s/B", "\u{e4}lice@laptop", true),
+        ];
+        assert_eq!(identifiers("s/Sab", &keys)?, ["s/Sab"]);
+        assert_eq!(identifiers(&"a".repeat(40), &[])?[1], format!("u/{grip}"));
+        assert_eq!(identifiers("LICE", &keys)?.len(), 2);
+        assert_eq!(identifiers("\u{c4}lice", &keys)?, ["s/B"]);
+        assert_eq!(identifiers("<alice@example.org>", &keys)?.len(), 1);
+        for bad in ["", " ", "bob", &grip[1..]] {
+            assert!(identifiers(bad, &keys).is_err());
         }
+        assert_eq!(
+            table(keys.iter()),
+            format!(
+                "(no name)                  GPG  n/KEY\n\
+                 Alice (alice@example.org)  GPG  {grip}\n\
+                 \u{e4}lice@laptop               SSH  s/B  never save\n"
+            )
+        );
         Ok(())
     }
 }

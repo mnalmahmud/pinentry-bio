@@ -38,7 +38,7 @@ const LIMIT: Duration = Duration::from_secs(60);
 const MISSING: i32 = -25300;
 
 pub struct Store {
-    /// Only for "never" markers.
+    /// Only for names and "never" markers.
     pub(super) folder: OwnedFd,
 }
 

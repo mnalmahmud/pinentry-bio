@@ -89,7 +89,7 @@ Changing it makes saved passphrases unreadable, so a change needs a new version 
 | Key: 32 bytes, or sealed by the TPM. On Windows, the 32 bytes that Hello makes the key from, then the number of our key in Hello | variable |
 | Nonce (24 bytes), then the encrypted passphrase with its tag. With storage 2 this part is in the keyring | the rest |
 
-The file is named by the SHA-256 of the key identifier. Everything before the nonce is authenticated. An empty `<name>.never` file means "never ask for this key". macOS uses none of this, only the markers: entries are Keychain items.
+The file is named by the SHA-256 of the key identifier. Everything before the nonce is authenticated. An empty `<name>.never` file means "never ask for this key". `<name>.name` is only for `--list` and `--forget`: the key identifier, then a line with the name from GnuPG's window. macOS uses only these two: its entries are Keychain items.
 
 ## Platform differences
 

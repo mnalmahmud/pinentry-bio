@@ -140,7 +140,7 @@ pub fn key_name(description: &[u8]) -> Option<String> {
 }
 
 /// Dialogs may take `<` and `&` for formatting. Invisible characters could reorder the text.
-fn clean(text: &str) -> String {
+pub fn clean(text: &str) -> String {
     text.chars()
         .take(100)
         .filter_map(|char| match char {

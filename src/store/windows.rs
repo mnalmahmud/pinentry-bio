@@ -6,7 +6,7 @@
     reason = "as on other systems"
 )]
 use super::{
-    Loaded,
+    Loaded, MAX_FILE,
     format::{self, Entry, KEY, Owner, Storage},
     hash, in_thread,
 };
@@ -174,9 +174,9 @@ impl Store {
         self.folder.join(name).exists()
     }
 
-    fn read(&self, name: &str) -> Result<Vec<u8>> {
+    pub(super) fn read(&self, name: &str) -> Result<Vec<u8>> {
         let mut bytes = Vec::new();
-        let limit = u64::try_from(format::MAX_FILE + 1)?;
+        let limit = u64::try_from(MAX_FILE + 1)?;
         let file = File::open(self.folder.join(name))?;
         file.take(limit).read_to_end(&mut bytes)?;
         Ok(bytes)

@@ -18,18 +18,15 @@ use nix::{
     errno::Errno,
     fcntl::{OFlag, open, openat},
     sys::{
-        stat::{Mode, SFlag, fstat, mkdirat, umask},
+        stat::{Mode, fstat, mkdirat, umask},
         statvfs::{FsFlags, statvfs},
     },
     unistd::{Gid, Group, getgroups, getuid},
 };
 use std::{
-    fs::File,
-    io::Read as _,
     os::{fd::OwnedFd, unix::fs::MetadataExt as _},
     time::Duration,
 };
-use zeroize::Zeroizing;
 
 /// Only our group can enter it. Each user owns one folder inside.
 const PARENT: &str = if cfg!(target_os = "linux") {
@@ -97,7 +94,7 @@ impl Store {
     /// still be fine.
     pub async fn load(&self, id: &[u8], _: &Request<'_>, _: Duration) -> Result<Loaded> {
         let unreadable = |error| Ok(Loaded::Unreadable(error));
-        let file = match self.read(id) {
+        let file = match self.read(&hash(id)) {
             Ok(file) => file,
             Err(error) => return unreadable(error),
         };
@@ -124,25 +121,9 @@ impl Store {
         passphrase.map_or_else(unreadable, |passphrase| Ok(Loaded::Passphrase(passphrase)))
     }
 
-    fn read(&self, id: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
-        let flags = OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC;
-        let file = openat(&self.folder, hash(id).as_str(), flags, Mode::empty())?;
-        let stat = fstat(&file)?;
-        ensure!(
-            SFlag::from_bits_truncate(stat.st_mode) & SFlag::S_IFMT == SFlag::S_IFREG
-                && stat.st_uid == self.owner.uid
-                && permissions(&stat) == 0o600,
-            "unsafe type, owner or permissions on an entry"
-        );
-        let mut bytes = Zeroizing::new(Vec::with_capacity(format::MAX_FILE + 1));
-        let limit = u64::try_from(format::MAX_FILE + 1)?;
-        File::from(file).take(limit).read_to_end(&mut bytes)?;
-        Ok(bytes)
-    }
-
     /// The version of this entry's keyring item, if it has one.
     fn keyring_version(&self, id: &[u8]) -> Option<String> {
-        let file = self.read(id).ok()?;
+        let file = self.read(&hash(id)).ok()?;
         let entry = Entry::parse(&self.owner, id, &file).ok()?;
         (entry.storage == Storage::Keyring).then(|| hash(entry.header))
     }

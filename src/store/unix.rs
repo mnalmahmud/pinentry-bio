@@ -1,21 +1,42 @@
 //! Our folder on Unix, always reached through its open handle.
-use super::Store;
+use super::{MAX_FILE, Store};
 use crate::account::{self, Account};
 use anyhow::{Context as _, Result, ensure};
 use nix::{
     dir::Dir,
     errno::Errno,
     fcntl::{AtFlags, OFlag, openat, renameat},
-    sys::stat::{FileStat, Mode, fchmod, fstat, fstatat},
+    sys::stat::{FileStat, Mode, SFlag, fchmod, fstat, fstatat},
     unistd::{UnlinkatFlags, fsync, geteuid, getuid, unlinkat},
 };
-use std::{fs::File, io::Write as _, os::fd::OwnedFd};
+use std::{
+    fs::File,
+    io::{Read as _, Write as _},
+    os::fd::OwnedFd,
+};
+use zeroize::Zeroizing;
 
 pub type Folder = OwnedFd;
 
 impl Store {
     pub(super) fn exists(&self, name: &str) -> bool {
         fstatat(&self.folder, name, AtFlags::AT_SYMLINK_NOFOLLOW).is_ok()
+    }
+
+    pub(super) fn read(&self, name: &str) -> Result<Zeroizing<Vec<u8>>> {
+        let flags = OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC;
+        let file = openat(&self.folder, name, flags, Mode::empty())?;
+        let stat = fstat(&file)?;
+        ensure!(
+            SFlag::from_bits_truncate(stat.st_mode) & SFlag::S_IFMT == SFlag::S_IFREG
+                && stat.st_uid == getuid().as_raw()
+                && permissions(&stat) == 0o600,
+            "unsafe type, owner or permissions on an entry"
+        );
+        let mut bytes = Zeroizing::new(Vec::with_capacity(MAX_FILE + 1));
+        let limit = u64::try_from(MAX_FILE + 1)?;
+        File::from(file).take(limit).read_to_end(&mut bytes)?;
+        Ok(bytes)
     }
 
     /// Other readers see the old file or the whole new one, never part of it.

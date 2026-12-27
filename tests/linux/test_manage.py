@@ -1,4 +1,4 @@
-"""--check, --forget and the help."""
+"""--check, --list, --forget and the help."""
 import os
 import subprocess
 import tempfile
@@ -6,8 +6,8 @@ from pathlib import Path
 
 from helpers import desktop
 from helpers.agent import run
-from helpers.desktop import (Agent, DesktopTest, Polkit, alice, as_user, bob, files, forget, program, save, state,
-                             types)
+from helpers.desktop import (Agent, DesktopTest, Polkit, alice, as_user, bob, files, forget, program, returns, save,
+                             saved_keys, state, types)
 
 GRIP = "0123456789ABCDEF0123456789ABCDEF01234567"
 OURS = f"pinentry-program {program}\n"
@@ -84,7 +84,9 @@ class Check(DesktopTest):
         assert result.returncode == 0 and "Usage: pinentry-bio" in result.stdout
 
 
-class Forget(DesktopTest):
+class Saved(DesktopTest):
+    """--list and --forget."""
+
     def never(self, key):
         agent = Agent(key=key, pins=["typed"], confirms="third")
         agent.getpin()
@@ -97,7 +99,7 @@ class Forget(DesktopTest):
         assert len(files()) == 4
 
     def test_nothing_saved(self):
-        assert forget() == "Nothing is saved\n"
+        assert forget() == saved_keys() == "Nothing is saved\n"
 
     def test_only_after_typing_yes_in_a_terminal(self):
         self.fill()
@@ -110,13 +112,48 @@ class Forget(DesktopTest):
         """In every form by its keygrip, or by one full identifier."""
         self.fill()
         for key in ("alice", GRIP[1:], GRIP + "0", ""):
-            assert "isn't a keygrip" in forget(key, ok=False)
+            assert "nothing saved has that name or keygrip" in forget(key, ok=False)
         assert "Nothing is saved for this key" in forget("F" * 40)
         assert len(files()) == 4
         assert "2 saved passphrases and 1 \"Never" in forget(GRIP.lower())
         assert len(files()) == 1
         assert "This deletes 1 saved passphrase. Your GPG keys stay." in forget("n/KEY")
         assert not files()
+
+    def test_list(self):
+        """By the name in GnuPG's window, and only one's own."""
+        save("bobs", uid=bob)
+        self.fill()
+        assert saved_keys() == f"key  GPG  {GRIP}\nkey  GPG  n/KEY\nkey  SSH  {GRIP}  never save\nkey  GPG  {GRIP}\n"
+        assert "root is never served" in saved_keys(uid=0, ok=False)
+
+    def test_forget_by_name(self):
+        self.fill()
+        output = forget("KE", answer="no", ok=False)
+        assert "This deletes 3 saved passphrases and 1 \"Never" in output and f"key  SSH  {GRIP}  never save" in output
+        assert len(files()) == 4
+        forget("KE")
+        assert not files() and not files(names=True)
+
+    def test_names_of_an_older_versions_entries(self):
+        """They come back with the next use. A changed file is no name."""
+        save()
+        [name] = files(names=True)
+        content = name.read_bytes()
+        for wrong in (None, b"", b"n/OTHER\nkey", b"\xff"):
+            name.unlink() if wrong is None else name.write_bytes(wrong)
+            assert saved_keys().startswith("1 key saved by an older version.")
+        returns()
+        assert name.read_bytes() == content and saved_keys() == "key  GPG  n/KEY\n"
+
+    def test_a_rejected_passphrase_takes_its_name_along(self):
+        save()
+        self.never("n/OTHER")
+        for key in ("n/KEY", "n/OTHER"):
+            agent = Agent(key=key)
+            agent.ask(f"CLEARPASSPHRASE {key}")
+            agent.bye()
+        assert saved_keys() == "key  GPG  n/OTHER  never save\n" and len(files(names=True)) == 1
 
     def test_never_is_undone(self):
         self.never("n/KEY")
@@ -135,7 +172,7 @@ class Forget(DesktopTest):
             path.write_bytes(content)
             os.chown(path, alice, alice)
         forget()
-        assert not files() and [file.read_bytes() for file in files(bob)] == theirs
+        assert not files() and not files(names=True) and [file.read_bytes() for file in files(bob)] == theirs
 
     def test_not_for_root_and_not_without_the_group(self):
         assert "root is never served" in forget(uid=0, ok=False)

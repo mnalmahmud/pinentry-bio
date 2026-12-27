@@ -83,9 +83,11 @@ The first time you save a passphrase, Windows Hello asks three times, to make a 
 | To | Run |
 | --- | --- |
 | See what works, and how to fix what doesn't | `pinentry-bio --check` |
+| See which keys you saved | `pinentry-bio --list` |
+| Delete one key's passphrase | `pinentry-bio --forget alice@example.com` |
 | Delete everything you saved | `pinentry-bio --forget` |
-| Delete one key's passphrase | `pinentry-bio --forget KEYGRIP` |
-| Find a key's keygrip | `gpg -K --with-keygrip` |
+
+For one key, part of its name is enough, or its keygrip from the list. You see what will be deleted first.
 
 On Windows, use the full path from step 5 instead of `pinentry-bio`.
 

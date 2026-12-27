@@ -1,7 +1,7 @@
 //! The entry file format: see DEVELOPMENT.md.
 use crate::{
     secret::{Secret, keep_out_of_swap},
-    store::is_storable,
+    store::{MAX_FILE, is_storable},
 };
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use chacha20poly1305::{
@@ -10,7 +10,6 @@ use chacha20poly1305::{
 };
 use zeroize::Zeroizing;
 
-pub const MAX_FILE: usize = 16 * 1024;
 const MAGIC: &[u8] = b"PBIO";
 const VERSION: u8 = 1;
 pub const KEY: usize = 32;

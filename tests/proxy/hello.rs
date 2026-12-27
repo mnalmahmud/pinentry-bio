@@ -61,7 +61,13 @@ fn entries() -> Vec<PathBuf> {
     let files = fs::read_dir(folder())
         .unwrap()
         .map(|file| file.unwrap().path());
-    files.filter(|file| !file.ends_with("hello.key")).collect()
+    let is_entry = |file: &PathBuf| !file.ends_with("hello.key") && !is_name(file);
+    files.filter(is_entry).collect()
+}
+
+fn is_name(file: &Path) -> bool {
+    file.extension()
+        .is_some_and(|extension| extension == "name")
 }
 
 #[test]
@@ -105,6 +111,9 @@ fn only_hello_opens_what_is_saved() {
     assert!(content.starts_with(b"PBIO\x01\x04"));
     assert!(!content.windows(5).any(|part| part == b"right"));
     hello.saved();
+    let mut list = Command::new(env!("CARGO_BIN_EXE_pinentry-bio"));
+    let output = list.arg("--list").output().unwrap().stdout;
+    assert_eq!(String::from_utf8_lossy(&output), "key  GPG  n/TEST\n");
 
     // Refused, or a Hello that did not ask: type it. The entry stays, and no question.
     for mode in ["refuse", "unasked"] {
