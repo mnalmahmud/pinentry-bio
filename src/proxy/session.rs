@@ -1,7 +1,8 @@
 //! The single controller between the agent and normal pinentry.
 use super::{
     Native,
-    assuan::{self, LineReader},
+    agent::Agent,
+    assuan,
     question::{self, Choice},
 };
 use crate::{
@@ -13,7 +14,7 @@ use crate::{
     store::{self, Loaded, Store},
 };
 use anyhow::{Result, bail};
-use std::{pin::Pin, time::Duration};
+use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt as _};
 use zeroize::Zeroizing;
 
@@ -60,13 +61,9 @@ struct Progress {
     typed: Option<Secret>,
 }
 
-/// Finishes once nobody reads our replies any more.
-pub type Unread = Pin<Box<dyn Future<Output = ()> + Send>>;
-
 pub struct Session<'a, R, W> {
-    agent: LineReader<R>,
+    agent: Agent<R>,
     reply: W,
-    unread: Unread,
     native: &'a mut Native,
     /// Whether pinentry-bio is on. If not, everything passes through.
     enabled: bool,
@@ -74,11 +71,6 @@ pub struct Session<'a, R, W> {
     programs: Programs,
     prompt: Prompt,
     progress: Progress,
-    /// One agent line that arrived early.
-    early: Option<Secret>,
-    /// The agent sends nothing more. Scripts and `rbw` close our input, and then wait for the
-    /// reply.
-    ended: bool,
     /// The command normal pinentry is working on.
     command: Option<Secret>,
     /// Passphrase lines seen in reply to `GETPIN`.
@@ -87,26 +79,22 @@ pub struct Session<'a, R, W> {
 
 impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
     pub fn new(
-        agent: R,
+        agent: Agent<R>,
         reply: W,
-        unread: Unread,
         native: &'a mut Native,
         enabled: bool,
         store: Option<Store>,
         programs: Programs,
     ) -> Self {
         Self {
-            agent: LineReader::new(agent),
+            agent,
             reply,
-            unread,
             native,
             enabled,
             store,
             programs,
             prompt: Prompt::default(),
             progress: Progress::default(),
-            early: None,
-            ended: false,
             command: None,
             data: Vec::new(),
         }
@@ -117,7 +105,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
         let mut state = State::Idle;
         loop {
             if state != State::Busy
-                && let Some(line) = self.early.take()
+                && let Some(line) = self.agent.line.take()
             {
                 if state == State::Inquiry {
                     self.native.send(&line).await?;
@@ -148,20 +136,15 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
                 }
                 continue;
             }
-            if self.ended && state == State::Idle {
+            if self.agent.ended && state == State::Idle {
                 return Ok(());
             }
-            if self.ended && state == State::Inquiry {
-                bail!("agent left without an answer");
+            if self.agent.ended && state == State::Inquiry {
+                self.native.send(b"CAN\n").await?; // nobody is left to answer
+                state = State::Busy;
             }
             tokio::select! {
-                line = self.agent.next(), if self.early.is_none() && !self.ended => {
-                    self.early = line?;
-                    self.ended = self.early.is_none();
-                }
-                () = &mut self.unread, if state != State::Idle => {
-                    bail!("agent disconnected during a request")
-                }
+                heard = self.agent.listen(state != State::Idle) => heard?,
                 line = self.native.next() => {
                     let Some(line) = line? else { bail!("normal pinentry exited") };
                     self.reply.write_all(&line).await?;
@@ -253,12 +236,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
         };
         let loaded: Result<Loaded> = tokio::select! {
             loaded = load => loaded,
-            result = disconnected(
-                &mut self.agent, &mut self.early, &mut self.ended, &mut self.unread
-            ) => {
-                result?;
-                bail!("agent disconnected during approval")
-            }
+            error = self.agent.gone() => return Err(error),
         };
         match loaded {
             Ok(Loaded::Passphrase(passphrase)) => {
@@ -366,24 +344,4 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
         })
         .await;
     }
-}
-
-/// Finishes only when the agent disconnects or sends something unreadable.
-async fn disconnected<R: AsyncRead + Unpin>(
-    agent: &mut LineReader<R>,
-    early: &mut Option<Secret>,
-    ended: &mut bool,
-    unread: &mut Unread,
-) -> Result<()> {
-    if early.is_none() && !*ended {
-        tokio::select! {
-            line = agent.next() => {
-                *early = line?;
-                *ended = early.is_none();
-            }
-            () = &mut *unread => return Ok(()),
-        }
-    }
-    unread.await;
-    Ok(())
 }

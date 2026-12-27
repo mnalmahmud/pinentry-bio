@@ -1,27 +1,30 @@
 //! Our input and output, and how we are told to stop.
-use super::session::Unread;
+use super::agent::Unread;
 use anyhow::{Result, anyhow};
 use std::{
     fs::File,
     io::{self, Read as _, Write as _},
-    os::windows::io::AsHandle as _,
+    os::windows::io::{AsHandle as _, AsRawHandle as _},
     path::Path,
     pin::Pin,
     task::{self, Poll, ready},
     thread,
+    time::Duration,
 };
 use tokio::{
     io::{AsyncRead, AsyncWrite, ReadBuf},
     process::Child,
-    sync::{
-        mpsc::{Receiver, channel},
-        oneshot,
-    },
+    sync::mpsc::{Receiver, channel},
 };
-use windows_sys::Win32::System::Threading::TerminateProcess;
+use windows_sys::{
+    Wdk::Storage::FileSystem::{
+        FILE_PIPE_CLOSING_STATE, FILE_PIPE_LOCAL_INFORMATION, FilePipeLocalInformation,
+        NtQueryInformationFile,
+    },
+    Win32::System::{IO::IO_STATUS_BLOCK, Threading::TerminateProcess},
+};
 use zeroize::Zeroizing;
 
-/// Windows cannot tell us that nobody reads our output, so there the end of our input means it.
 pub fn pipes() -> Result<(Output, Input, Unread)> {
     // Not `stdin()`, which keeps an unwiped copy.
     let mut stdin = File::from(io::stdin().as_handle().try_clone_to_owned()?);
@@ -45,19 +48,37 @@ pub fn pipes() -> Result<(Output, Input, Unread)> {
             }
         }
     });
-    let (open, closed) = oneshot::channel();
-    let input = Input {
-        receiver,
-        left: Zeroizing::default(),
-        open: Some(open),
-    };
-    let unread = async {
-        let _ = closed.await;
-    };
-    Ok((Output, input, Box::pin(unread)))
+    let left = Zeroizing::default();
+    let unread = Box::pin(unread(raw_output()?));
+    Ok((Output, Input { receiver, left }, unread))
 }
 
-/// Windows has no signals. Whoever wants to stop us closes our input, or ends us.
+/// Windows can only be asked, so this asks from time to time.
+async fn unread(output: File) {
+    while !is_unread(&output) {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+}
+
+/// Whether the other end of a pipe is closed. Never for a file or a terminal.
+fn is_unread(output: &File) -> bool {
+    let mut status = IO_STATUS_BLOCK::default();
+    let mut pipe = FILE_PIPE_LOCAL_INFORMATION::default();
+    let size = u32::try_from(size_of_val(&pipe)).unwrap_or_default();
+    // SAFETY: the handle is open, and the call writes at most `size` bytes to `pipe`.
+    let result = unsafe {
+        NtQueryInformationFile(
+            output.as_raw_handle(),
+            &raw mut status,
+            (&raw mut pipe).cast(),
+            size,
+            FilePipeLocalInformation,
+        )
+    };
+    result == 0 && pipe.NamedPipeState == FILE_PIPE_CLOSING_STATE
+}
+
+/// Windows has no signals. Whoever wants to stop us closes our output, or ends us.
 pub fn stopped() -> Result<impl Future<Output = anyhow::Error>> {
     let mut interrupt = tokio::signal::windows::ctrl_c()?;
     Ok(async move {
@@ -77,8 +98,6 @@ pub fn ask_to_stop(child: &Child) {
 pub struct Input {
     receiver: Receiver<io::Result<Zeroizing<Vec<u8>>>>,
     left: Zeroizing<Vec<u8>>,
-    /// Dropped once everything was read.
-    open: Option<oneshot::Sender<()>>,
 }
 
 impl AsyncRead for Input {
@@ -89,7 +108,6 @@ impl AsyncRead for Input {
     ) -> Poll<io::Result<()>> {
         if self.left.is_empty() {
             let Some(bytes) = ready!(self.receiver.poll_recv(cx)) else {
-                self.open = None;
                 return Poll::Ready(Ok(()));
             };
             self.left = bytes?;

@@ -1,5 +1,5 @@
 //! Our input and output, and how we are told to stop.
-use super::session::Unread;
+use super::agent::Unread;
 use anyhow::{Context as _, Result, anyhow};
 use nix::{
     fcntl::{FcntlArg, OFlag, fcntl},

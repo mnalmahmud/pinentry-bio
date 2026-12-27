@@ -1,4 +1,5 @@
 //! Runs normal pinentry and stands between it and `gpg-agent`.
+mod agent;
 mod assuan;
 mod question;
 mod session;
@@ -17,6 +18,7 @@ use crate::{
     auth::request::Programs, config::Config, privilege::Privilege, sandbox, secret::Secret,
     store::Store,
 };
+use agent::Agent;
 use anyhow::{Context as _, Result, bail, ensure};
 use assuan::LineReader;
 use session::Session;
@@ -60,7 +62,8 @@ pub async fn serve(config: &Config, args: &[OsString], privilege: Privilege) -> 
                     return Err(error);
                 }
             }
-            Session::new(input, &mut output, unread, &mut native, config.enabled, store, programs).run().await
+            let agent = Agent::new(input, unread);
+            Session::new(agent, &mut output, &mut native, config.enabled, store, programs).run().await
         } => result,
         why = stopped => Err(why),
     };

@@ -46,8 +46,24 @@ impl Proxy {
         Self::start_with(config, &[], &[])
     }
 
-    /// `FAKE` in the configuration becomes the path of the scripted pinentry.
     fn start_with(config: &str, args: &[&str], env: &[(&str, &str)]) -> Self {
+        let mut proxy = Self::spawn(config, args, env);
+        let output = BufReader::new(proxy.child.stdout.take().unwrap());
+        let (sender, lines) = channel();
+        thread::spawn(move || {
+            for line in output.lines() {
+                if sender.send(line.unwrap()).is_err() {
+                    break;
+                }
+            }
+        });
+        proxy.lines = lines;
+        proxy
+    }
+
+    /// `FAKE` in the configuration becomes the path of the scripted pinentry. Nothing reads
+    /// the output yet.
+    fn spawn(config: &str, args: &[&str], env: &[(&str, &str)]) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("config.toml");
         fs::write(&file, config.replace("FAKE", &fake())).unwrap();
@@ -62,20 +78,11 @@ impl Proxy {
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        let output = BufReader::new(child.stdout.take().unwrap());
-        let (sender, lines) = channel();
-        thread::spawn(move || {
-            for line in output.lines() {
-                if sender.send(line.unwrap()).is_err() {
-                    break;
-                }
-            }
-        });
         Self {
             input: child.stdin.take(),
             dir,
             child,
-            lines,
+            lines: channel().1,
         }
     }
 
@@ -194,29 +201,34 @@ fn disabled_changes_nothing() {
     assert_eq!(proxy.file("log"), lines);
 }
 
-#[cfg(unix)]
 #[test]
 fn disconnect_during_a_prompt_stops_pinentry() {
-    // In the second one the input stays open.
-    for script in [
-        "echo HANG | \"$0\" --config \"$1\" | head -n 1",
-        "mkfifo in; exec 3<>in; echo HANG >&3; \"$0\" --config \"$1\" <in | head -n 1",
-    ] {
-        let (_, dir) = in_shell(script);
-        let stopped = fs::read_to_string(dir.path().join("stopped"));
-        assert_eq!(stopped.unwrap(), "x", "{script}");
+    for input_stays_open in [false, true] {
+        let mut proxy = Proxy::spawn("pinentry = \"FAKE\"", &[], &[]);
+        let mut output = BufReader::new(proxy.child.stdout.take().unwrap());
+        output.read_line(&mut String::new()).unwrap();
+        proxy.send(b"HANG\n");
+        proxy.wait_for("hanging");
+        drop(output);
+        if !input_stays_open {
+            proxy.input = None;
+        }
+        assert!(!proxy.exit().0.success());
+        #[cfg(unix)]
+        assert_eq!(proxy.file("stopped"), "x");
+        #[cfg(windows)]
+        assert!(fs::File::open(proxy.dir.path().join("running")).is_ok());
     }
 }
 
-#[cfg(windows)]
+/// As `rbw` and scripts do.
 #[test]
-fn disconnect_during_a_prompt_stops_pinentry() {
+fn closing_only_the_input_still_gets_the_answer() {
     let mut proxy = Proxy::ready();
-    proxy.send(b"HANG\n");
-    proxy.wait_for("hanging");
+    proxy.send(b"ASK\n");
     proxy.input = None;
-    assert!(!proxy.exit().0.success());
-    assert!(fs::File::open(proxy.dir.path().join("running")).is_ok());
+    proxy.expect(&["INQUIRE QUALITY x", "S asked", "OK"]);
+    assert!(proxy.exit().0.success());
 }
 
 #[test]
