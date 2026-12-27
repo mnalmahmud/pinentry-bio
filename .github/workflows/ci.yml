@@ -2,8 +2,10 @@ name: CI
 on:
   push:
     branches: [main]
-    tags: ['v*'] # a release
+    tags: ['v*'] # a release, which paths-ignore never skips
+    paths-ignore: &docs ['**.md']
   pull_request:
+    paths-ignore: *docs
   workflow_dispatch:
     inputs:
       rehearsal:
@@ -14,6 +16,8 @@ permissions:
 concurrency: # a newer run replaces an older one, except on main and for releases
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref_type != 'tag' }}
+env:
+  RELEASE: ${{ github.ref_type == 'tag' || inputs.rehearsal }}
 
 jobs:
   audit:
@@ -32,9 +36,10 @@ jobs:
       - name: Audit
         run: mise run audit
 
-  # Tests. Each system lints once, because the linter only sees the code for the system it runs on.
-  test-linux:
-    name: test-linux (${{ matrix.arch }})
+  # One job per system: test it, then build its archive if this is a release.
+  # Each system lints once, because the linter only sees the code for the system it runs on.
+  linux:
+    name: linux (${{ matrix.arch }})
     strategy:
       fail-fast: false
       matrix:
@@ -42,13 +47,17 @@ jobs:
           - { arch: x86_64, os: ubuntu-26.04, lint: true }
           - { arch: aarch64, os: ubuntu-26.04-arm }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
+    env:
+      ARCHIVE: pinentry-bio-linux-${{ matrix.arch }}
     steps:
       - *checkout
       - &rust
         name: Set up Rust
         timeout-minutes: 5 # usually one; a GitHub machine once hung here
         uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
+        with:
+          cache: ${{ github.ref_type != 'tag' }} # releases start clean
       - name: Install dependencies
         run: sudo apt-get update && sudo apt-get install -y libtss2-dev pkg-config gnupg python3 python3-dbus python3-gi dbus polkitd swtpm swtpm-tools
       - &lint
@@ -73,16 +82,38 @@ jobs:
           path: target/debug/pinentry-bio
           if-no-files-found: error
           retention-days: 1
+      - name: Build for release
+        if: env.RELEASE == 'true'
+        run: .github/build-static.sh --release && cp target/release/pinentry-bio .
+      - &package
+        name: Package and test the archive
+        if: env.RELEASE == 'true'
+        run: &package-script |
+          mkdir ${{ env.ARCHIVE }}
+          cp -R pinentry-bio install.sh assets README.md LICENSE ${{ env.ARCHIVE }}
+          tar -czf ${{ env.ARCHIVE }}.tar.gz ${{ env.ARCHIVE }}
+          mkdir /tmp/unpacked && cd /tmp/unpacked
+          tar -xzf "$OLDPWD/${{ env.ARCHIVE }}.tar.gz"
+          sudo ${{ env.ARCHIVE }}/install.sh
+          /usr/local/bin/pinentry-bio --version
+      - &upload
+        name: Upload archive
+        if: env.RELEASE == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.ARCHIVE }}
+          path: ${{ env.ARCHIVE }}.*
+          if-no-files-found: error
 
-  test-linux-confined:
-    needs: test-linux
+  linux-confined:
+    needs: linux
     # SELinux on Fedora, AppArmor on Ubuntu, each in a virtual machine with its own kernel.
     strategy:
       fail-fast: false
       matrix:
         system: [fedora, ubuntu]
     runs-on: ubuntu-26.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - *checkout
       - name: Download binary
@@ -104,9 +135,11 @@ jobs:
           sudo chmod 666 /dev/kvm
           tests/system/vm.sh ${{ matrix.system }}
 
-  test-macos:
+  macos:
     runs-on: macos-26
-    timeout-minutes: 20
+    timeout-minutes: 30
+    env:
+      ARCHIVE: pinentry-bio-macos-aarch64
     steps:
       - *checkout
       - *rust
@@ -120,164 +153,11 @@ jobs:
         run: mise run build
       - name: Run integration tests
         run: python3 tests/system/mac.py
-
-  test-windows:
-    # Nobody can approve here, so a fake library takes the place of Windows Hello.
-    name: test-windows (${{ matrix.arch }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { arch: x86_64, os: windows-2025, wsl: Ubuntu-24.04 }
-          - { arch: aarch64, os: windows-11-arm, lint: true } # has no WSL
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    steps:
-      - *checkout
-      - *rust
-      - *lint
-      - *test
-      - *build
-      - name: Install GnuPG # unpacked, because its installer hangs on these runners
-        run: |
-          curl.exe -sfLo gnupg.exe https://gnupg.org/ftp/gcrypt/binary/gnupg-w32-2.5.25_20261209.exe
-          7z x -bso0 gnupg.exe "-oC:\Program Files\GnuPG"
-          echo "C:\Program Files\GnuPG\bin" >> $env:GITHUB_PATH
-      - name: Set up WSL
-        if: matrix.wsl
-        run: |
-          wsl --install -d ${{ matrix.wsl }} --no-launch
-          wsl -d ${{ matrix.wsl }} -u root -- sh -c "command -v gpg || (apt-get update -q && apt-get install -yq gnupg)"
-      - name: Run integration tests
-        run: python -X utf8 tests/system/windows.py ${{ matrix.wsl }}
-
-  test-bsd:
-    name: test-bsd (${{ matrix.bsd }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - bsd: freebsd
-            version: '15.2'
-            install: pkg install -gy mise curl gmake llvm pkgconf tpm2-tss swtpm dbus polkit gnupg gnome-keyring python3 'py31?-dbus'
-            test: mise trust && mise run lint && mise run test && sudo -E .github/build-static.sh
-          # No mise on the others: see "To tidy later" in DEVELOPMENT.md.
-          - bsd: openbsd
-            version: '8.0'
-            # The image's own server is one in Germany, and four times slower from here.
-            install: env PKG_PATH=https://cdn.openbsd.org/pub/OpenBSD/%v/packages/%a/ pkg_add -I rust rust-clippy dbus polkit gnupg gnome-keyring py3-dbus
-            test: &cargo-test ulimit -d "$(ulimit -Hd)" && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked && cargo build --locked
-          - bsd: dragonflybsd
-            version: '6.4.2'
-            # Without the upgrade, the image's old OpenSSL stays, and cargo needs a newer one.
-            install: pkg upgrade -y && sudo pkg install -gy rust dbus polkit gnupg gnome-keyring python3 'py31?-dbus'
-            test: *cargo-test
-    runs-on: ubuntu-26.04
-    timeout-minutes: 20
-    steps:
-      - *checkout
-      - &start-vm
-        name: Start VM
-        if: matrix.bsd
-        uses: cross-platform-actions/action@db61eca8a6cb4d8310b1822dc596b86eac820d4e # v1.9.0
-        with:
-          operating_system: ${{ matrix.bsd }}
-          version: ${{ matrix.version }}
-          cpu_count: 4
-      - name: Install packages
-        shell: &vm cpa.sh {0} --sync-files none
-        run: sudo ${{ matrix.install }}
-      - name: Lint, test and build
-        shell: *vm
-        run: ${{ matrix.test }}
-      - name: Run system tests
-        shell: *vm
-        run: sudo python3 tests/system/bsd.py
-
-  # Releases, for a tag or a rehearsal. If `prepare` is skipped, so are the others.
-  prepare:
-    if: github.ref_type == 'tag' || inputs.rehearsal
-    runs-on: ubuntu-26.04
-    timeout-minutes: 10
-    steps:
-      - *checkout
-      - name: Set up Rust
-        uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
-        with:
-          cache: false # releases start clean
-      - name: Verify that the tag matches the version
-        if: github.ref_type == 'tag'
-        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml || { echo "the tag is not the version in Cargo.toml"; exit 1; }
-      - name: Generate third-party licenses
-        run: |
-          mise exec -- cargo metadata --format-version 1 --locked | python3 .github/licenses.py >THIRD-PARTY-LICENSES.txt
-          cat .github/licenses-static.txt >>THIRD-PARTY-LICENSES.txt
-      - name: Upload artifact
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: licenses
-          path: THIRD-PARTY-LICENSES.txt
-          if-no-files-found: error
-
-  build:
-    # Name every test here: a release waits only for these.
-    needs: [prepare, audit, test-linux, test-linux-confined, test-macos, test-windows, test-bsd]
-    name: build (${{ matrix.name }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: linux-x86_64, os: ubuntu-26.04 }
-          - { name: linux-aarch64, os: ubuntu-26.04-arm }
-          - { name: macos-aarch64, os: macos-26 }
-          - { name: windows-x86_64, os: windows-2025 }
-          - { name: windows-aarch64, os: windows-11-arm }
-          # The OpenBSD program only runs on this version, the others also on later ones.
-          - name: freebsd15-x86_64
-            os: ubuntu-26.04
-            bsd: freebsd
-            version: '15.2'
-            install: pkg install -y mise curl gmake llvm pkgconf
-            build: sudo -E .github/build-static.sh --release && cp target/release/pinentry-bio .
-          - name: openbsd8.0-x86_64
-            os: ubuntu-26.04
-            bsd: openbsd
-            version: '8.0'
-            install: env PKG_PATH=https://cdn.openbsd.org/pub/OpenBSD/%v/packages/%a/ pkg_add -I rust # why: see test-bsd
-            build: &cargo-build ulimit -d "$(ulimit -Hd)" && cargo build --locked --release --target-dir /tmp/target && cp /tmp/target/release/pinentry-bio .
-          - name: dragonflybsd6.4-x86_64
-            os: ubuntu-26.04
-            bsd: dragonflybsd
-            version: '6.4.2'
-            install: pkg upgrade -y && sudo pkg install -y rust # why: see test-bsd
-            build: *cargo-build
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    steps:
-      - *checkout
-      # Each way of building leaves the program in the main folder.
-      - name: Build (Linux)
-        if: startsWith(matrix.name, 'linux')
-        run: .github/build-static.sh --release && cp target/release/pinentry-bio .
-      - name: Set up Rust
-        if: runner.os != 'Linux'
-        uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
-        with:
-          cache: false
-      - name: Build
-        if: runner.os != 'Linux'
-        shell: bash
+      - name: Build for release
+        if: env.RELEASE == 'true'
         run: mise exec -- cargo build --locked --release && cp target/release/pinentry-bio .
-      - *start-vm
-      - name: Build and install (BSD)
-        if: matrix.bsd
-        shell: cpa.sh {0} --sync-files vm-to-runner
-        run: |
-          sudo ${{ matrix.install }}
-          ${{ matrix.build }}
-          sudo sh install.sh && /usr/local/bin/pinentry-bio --version
-      - name: Sign (macOS)
-        if: runner.os == 'macOS'
+      - name: Sign
+        if: env.RELEASE == 'true'
         env:
           CERTIFICATE_BASE64: ${{ secrets.MACOS_CERTIFICATE_BASE64 }}
           CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
@@ -300,43 +180,141 @@ jobs:
           codesign --verify --strict --verbose=2 pinentry-bio
           security delete-keychain "$keychain"
           rm -f "$certificate"
-      - name: Package
-        if: runner.os != 'Windows'
+      - *package
+      - *upload
+
+  windows:
+    # Nobody can approve here, so a fake library takes the place of Windows Hello.
+    name: windows (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, os: windows-2025, wsl: Ubuntu-24.04 }
+          - { arch: aarch64, os: windows-11-arm, lint: true } # has no WSL
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      ARCHIVE: pinentry-bio-windows-${{ matrix.arch }}
+    steps:
+      - *checkout
+      - *rust
+      - *lint
+      - *test
+      - *build
+      - name: Install GnuPG # unpacked, because its installer hangs on these runners
         run: |
-          folder=pinentry-bio-${{ matrix.name }}
-          mkdir "$folder"
-          cp -R pinentry-bio install.sh assets README.md LICENSE "$folder"
-          tar -czf "$folder.tar.gz" "$folder"
-      - name: Test the archive
-        if: runner.os != 'Windows' && !matrix.bsd
+          curl.exe -sfLo gnupg.exe https://gnupg.org/ftp/gcrypt/binary/gnupg-w32-2.5.25_20261209.exe
+          7z x -bso0 gnupg.exe "-oC:\Program Files\GnuPG"
+          echo "C:\Program Files\GnuPG\bin" >> $env:GITHUB_PATH
+      - name: Set up WSL
+        if: matrix.wsl
         run: |
-          cd "$RUNNER_TEMP"
-          tar -xzf "$GITHUB_WORKSPACE/pinentry-bio-${{ matrix.name }}.tar.gz"
-          sudo "pinentry-bio-${{ matrix.name }}/install.sh"
-          /usr/local/bin/pinentry-bio --version
-      - name: Package and test the archive (Windows)
-        if: runner.os == 'Windows'
+          wsl --install -d ${{ matrix.wsl }} --no-launch
+          wsl -d ${{ matrix.wsl }} -u root -- sh -c "command -v gpg || (apt-get update -q && apt-get install -yq gnupg)"
+      - name: Run integration tests
+        run: python -X utf8 tests/system/windows.py ${{ matrix.wsl }}
+      - name: Build for release
+        if: env.RELEASE == 'true'
+        run: mise exec -- cargo build --locked --release
+      - name: Package and test the archive
+        if: env.RELEASE == 'true'
         run: |
-          $folder = "pinentry-bio-${{ matrix.name }}"
+          $folder = "${{ env.ARCHIVE }}"
           mkdir $folder
           Copy-Item target/release/pinentry-bio.exe, install.ps1, assets/config.toml, README.md, LICENSE $folder
           Compress-Archive $folder "$folder.zip"
           Expand-Archive "$folder.zip" "$env:RUNNER_TEMP"
           powershell -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP/$folder/install.ps1"
           if ($LASTEXITCODE -ne 0) { exit 1 }
+      - *upload
+
+  bsd:
+    name: bsd (${{ matrix.bsd }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - bsd: freebsd
+            name: freebsd15-x86_64
+            version: '15.2'
+            install: pkg install -gy mise curl gmake llvm pkgconf tpm2-tss swtpm dbus polkit gnupg gnome-keyring python3 'py31?-dbus'
+            test: mise trust && mise run lint && mise run test && sudo -E .github/build-static.sh
+            release: sudo -E .github/build-static.sh --release
+          # No mise on the others: see "To tidy later" in DEVELOPMENT.md.
+          - bsd: openbsd
+            name: openbsd8.0-x86_64
+            version: '8.0' # the only one its program runs on; the others also run on later ones
+            # The image's own server is one in Germany, and four times slower from here.
+            install: env PKG_PATH=https://cdn.openbsd.org/pub/OpenBSD/%v/packages/%a/ pkg_add -I rust rust-clippy dbus polkit gnupg gnome-keyring py3-dbus
+            test: &cargo-test ulimit -d "$(ulimit -Hd)" && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked && cargo build --locked
+            release: &cargo-release ulimit -d "$(ulimit -Hd)" && cargo build --locked --release
+          - bsd: dragonflybsd
+            name: dragonflybsd6.4-x86_64
+            version: '6.4.2'
+            # Without the upgrade, the image's old OpenSSL stays, and cargo needs a newer one.
+            install: pkg upgrade -y && sudo pkg install -gy rust dbus polkit gnupg gnome-keyring python3 'py31?-dbus'
+            test: *cargo-test
+            release: *cargo-release
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    env:
+      ARCHIVE: pinentry-bio-${{ matrix.name }}
+    steps:
+      - *checkout
+      - name: Start VM
+        uses: cross-platform-actions/action@db61eca8a6cb4d8310b1822dc596b86eac820d4e # v1.9.0
+        with:
+          operating_system: ${{ matrix.bsd }}
+          version: ${{ matrix.version }}
+          cpu_count: 4
+      - name: Install packages
+        shell: &vm cpa.sh {0} --sync-files none
+        run: sudo ${{ matrix.install }}
+      - name: Lint, test and build
+        shell: *vm
+        run: ${{ matrix.test }}
+      - name: Run system tests
+        shell: *vm
+        run: sudo python3 tests/system/bsd.py
+      - name: Build for release
+        if: env.RELEASE == 'true'
+        shell: *vm
+        # Without `target`, the next step has less to copy out of the VM.
+        run: ${{ matrix.release }} && cp target/release/pinentry-bio . && sudo rm -rf target
+      - name: Package and test the archive
+        if: env.RELEASE == 'true'
+        shell: cpa.sh {0} --sync-files vm-to-runner
+        run: *package-script
+      - *upload
+
+  # Only for a release or its rehearsal.
+  prepare:
+    if: github.ref_type == 'tag' || inputs.rehearsal
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - *rust
+      - name: Verify that the tag matches the version
+        if: github.ref_type == 'tag'
+        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml || { echo "the tag is not the version in Cargo.toml"; exit 1; }
+      - name: Generate third-party licenses
+        run: |
+          mise exec -- cargo metadata --format-version 1 --locked | python3 .github/licenses.py >THIRD-PARTY-LICENSES.txt
+          cat .github/licenses-static.txt >>THIRD-PARTY-LICENSES.txt
       - name: Upload artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ matrix.name }}
-          path: |
-            pinentry-bio-${{ matrix.name }}.tar.gz
-            pinentry-bio-${{ matrix.name }}.zip
+          name: licenses
+          path: THIRD-PARTY-LICENSES.txt
           if-no-files-found: error
 
   publish:
     # The only job that may change the repository. A person reviews and publishes the draft.
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: build
+    # Name every job here: a release waits only for these.
+    needs: [audit, linux, linux-confined, macos, windows, bsd, prepare]
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
