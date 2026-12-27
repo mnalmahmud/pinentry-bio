@@ -157,7 +157,7 @@ jobs:
         uses: vmactions/freebsd-vm@ce0e1b31d546d0c27ad43c9ec18f10bca2487915 # v1.6.1
         with:
           release: '15.2'
-          prepare: pkg install -y mise curl gmake llvm pkgconf tpm2-tss dbus polkit gnupg gnome-keyring python3 $(pkg rquery -x %n '^py31[0-9]-dbus$')
+          prepare: pkg install -y mise curl gmake llvm pkgconf tpm2-tss dbus polkit gnupg gnome-keyring swtpm python3 $(pkg rquery -x %n '^py31[0-9]-dbus$')
           run: mise trust && mise run lint && mise run test && .github/build-static.sh && python3 tests/system/bsd.py
 
   test-openbsd:

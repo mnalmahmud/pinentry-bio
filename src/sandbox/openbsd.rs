@@ -25,7 +25,7 @@ fn unveil(path: &Path, rights: &CStr) -> Result<()> {
 
 /// Afterwards no program can be started, no network used, and only our folder and the
 /// D-Bus sockets opened. `proc` is for stopping pinentry, `fattr` for `fchmod`.
-pub fn start(_: Option<&OwnedFd>) -> Result<&'static str> {
+pub fn start(_: Option<&OwnedFd>, _: Option<u32>) -> Result<&'static str> {
     let _ = unveil(Path::new("/etc"), c"");
     for socket in crate::bus::sockets() {
         // One that does not exist fails later, with a message of its own.
@@ -49,16 +49,9 @@ mod tests {
         process::Command,
     };
 
-    /// The limits cover the whole process, so this runs again in one of its own.
     #[test]
     fn only_our_folder_stays_reachable() -> Result<()> {
-        const ALONE: &str = "PINENTRY_BIO_TEST_ALONE";
-        if std::env::var_os(ALONE).is_none() {
-            let module = module_path!().split_once("::").map_or("", |(_, path)| path);
-            let test = format!("{module}::only_our_folder_stays_reachable");
-            let mut again = Command::new(std::env::current_exe()?);
-            let again = again.args(["--exact", &test, "--test-threads=1"]);
-            assert!(again.env(ALONE, "1").status()?.success());
+        if crate::sandbox::run_alone("openbsd::tests::only_our_folder_stays_reachable")? {
             return Ok(());
         }
         let folder = tempfile::tempdir()?;
@@ -68,7 +61,7 @@ mod tests {
         super::allow(folder.path())?;
         assert!(nix::unistd::User::from_uid(nix::unistd::getuid())?.is_some());
         assert!(fs::read("/usr/bin/true").is_err());
-        super::start(Some(&opened))?;
+        super::start(Some(&opened), None)?;
 
         assert!(Command::new("/usr/bin/true").status().is_err());
         assert!(File::open("/etc/passwd").is_err() && fs::read_dir("/").is_err());

@@ -130,19 +130,12 @@ impl Programs {
             let helper = programs.find(id).filter(|it| is_helper(&it.name));
             helper.and_then(|_| shorten(&folder_of(id)?, &home))
         };
-        let folders = programs.ids().into_iter();
-        programs.folders = folders.filter_map(|id| Some((id, shown(id)?))).collect();
+        let ids = cfg_select! {
+            target_os = "linux" => own_programs(),
+            _ => programs.list.keys().copied(),
+        };
+        programs.folders = ids.filter_map(|id| Some((id, shown(id)?))).collect();
         programs
-    }
-
-    fn ids(&self) -> Vec<u32> {
-        if cfg!(target_os = "linux") {
-            let files = fs::read_dir("/proc").into_iter().flatten().flatten();
-            return files
-                .filter_map(|file| file.file_name().to_str()?.parse().ok())
-                .collect();
-        }
-        self.list.keys().copied().collect()
     }
 
     fn find(&self, id: u32) -> Option<Program> {
@@ -203,12 +196,21 @@ fn list() -> HashMap<u32, Program> {
     list.lines().filter_map(parse_ps).collect()
 }
 
+/// Only this user's, because the system hides the folders of all others.
+#[cfg(target_os = "linux")]
+fn own_programs() -> impl Iterator<Item = u32> {
+    use std::os::unix::fs::MetadataExt as _;
+    let user = nix::unistd::getuid().as_raw();
+    let all = fs::read_dir("/proc").into_iter().flatten().flatten();
+    let own = all.filter(move |file| file.metadata().is_ok_and(|it| it.uid() == user));
+    own.filter_map(|file| file.file_name().to_str()?.parse().ok())
+}
+
 /// The folder a program was started in, or moved to.
 fn folder_of(id: u32) -> Option<PathBuf> {
     cfg_select! {
         target_os = "macos" => {
             use nix::libc;
-            use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _};
             let id = id.try_into().ok()?;
             let size = size_of::<libc::proc_vnodepathinfo>().try_into().ok()?;
             // SAFETY: it is plain numbers, for which zero is fine.
@@ -218,13 +220,11 @@ fn folder_of(id: u32) -> Option<PathBuf> {
             let written = unsafe {
                 libc::proc_pidinfo(id, libc::PROC_PIDVNODEPATHINFO, 0, place, size)
             };
-            let path = info.pvi_cdir.vip_path.as_flattened().iter();
-            let path: Vec<_> = path.map(|byte| byte.cast_unsigned()).take_while(|byte| *byte != 0).collect();
-            (written == size && !path.is_empty()).then(|| OsStr::from_bytes(&path).into())
+            (written == size).then(|| path_from(info.pvi_cdir.vip_path.as_flattened()))?
         }
         target_os = "freebsd" => {
             use nix::libc;
-            use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _, ptr};
+            use std::ptr;
             let which = [libc::CTL_KERN, libc::KERN_PROC, libc::KERN_PROC_CWD, id.try_into().ok()?];
             // SAFETY: it is plain numbers, for which zero is fine.
             let mut info: libc::kinfo_file = unsafe { std::mem::zeroed() };
@@ -234,28 +234,34 @@ fn folder_of(id: u32) -> Option<PathBuf> {
             let result = unsafe {
                 libc::sysctl(which.as_ptr(), 4, place, &raw mut size, ptr::null_mut(), 0)
             };
-            let path = info.kf_path.iter().map(|byte| byte.cast_unsigned());
-            let path: Vec<_> = path.take_while(|byte| *byte != 0).collect();
-            (result == 0 && !path.is_empty()).then(|| OsStr::from_bytes(&path).into())
+            (result == 0).then(|| path_from(&info.kf_path))?
         }
         target_os = "openbsd" => {
             use nix::libc;
-            use std::{ffi::{CStr, OsStr}, os::unix::ffi::OsStrExt as _, ptr};
+            use std::ptr;
             let which = [libc::CTL_KERN, libc::KERN_PROC_CWD, id.try_into().ok()?];
             // The system's longest path.
-            let mut path = [0_u8; 1024];
+            let mut path: [libc::c_char; 1024] = [0; 1024];
             let mut size = path.len();
             let place = path.as_mut_ptr().cast();
             // SAFETY: the call reads three numbers and writes at most `size` bytes to `path`.
             let result = unsafe {
                 libc::sysctl(which.as_ptr(), 3, place, &raw mut size, ptr::null_mut(), 0)
             };
-            let path = CStr::from_bytes_until_nul(&path).ok()?.to_bytes();
-            (result == 0 && !path.is_empty()).then(|| OsStr::from_bytes(path).into())
+            (result == 0).then(|| path_from(&path))?
         }
         // Linux. Windows has no program to ask about.
         _ => fs::read_link(format!("/proc/{id}/cwd")).ok(),
     }
+}
+
+/// From a system's text, which ends with a zero.
+#[cfg(any(target_os = "macos", target_os = "freebsd", target_os = "openbsd"))]
+fn path_from(text: &[nix::libc::c_char]) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStringExt as _;
+    let text = text.iter().map(|letter| letter.cast_unsigned());
+    let text: Vec<_> = text.take_while(|letter| *letter != 0).collect();
+    (!text.is_empty()).then(|| std::ffi::OsString::from_vec(text).into())
 }
 
 /// The most letters of a folder to show.

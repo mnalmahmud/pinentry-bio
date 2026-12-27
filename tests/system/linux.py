@@ -29,7 +29,7 @@ def denials():
     lines = {line for line in log.splitlines() if re.search("avc: +denied|DENIED|USER_AVC", line) and "pinentry" in line}
     # Asked on every change of type, and refusing them is what cleans the environment. The last
     # one is for the system's programs: it goes through all, to find out who asks.
-    expected = r"\{ (noatsecure|rlimitinh|siginh| )+ \}|\{ search \} .* dev=\"proc\" "
+    expected = r"\{ (noatsecure|rlimitinh|siginh| )+ \}|\{ (getattr|search) \} .* dev=\"proc\" "
     return [line for line in lines if not re.search(expected, line)]
 
 

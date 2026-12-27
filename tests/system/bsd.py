@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Installs and uses pinentry-bio on a BSD, with the real Polkit and D-Bus. It changes the
 system it runs on: run it as root in a throwaway machine, after cargo build. Needs dbus,
-polkit, gnupg, and Python with dbus. GNOME Keyring and a TPM are used if present."""
+polkit, gnupg, and Python with dbus. GNOME Keyring and an emulated TPM are used if present."""
 import atexit
 import os
 import resource
@@ -13,9 +13,10 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from helpers.agent import repo, run, typed
-from helpers.machine import (Agent, approve_all, as_alice, env, forget, home, prepare_alice, program, returns_after_a_finger,
+from helpers.agent import repo, run, typed, wait_until
+from helpers.machine import (Agent, approve_all, as_alice, env, fake, forget, home, prepare_alice, program, returns_after_a_finger,
                              saves_and_returns, signs_with_gnupg, state, uid, with_gnome_keyring)
+from helpers.tpm import Emulator
 
 system = os.uname().sysname
 installer, binary = repo / "install.sh", repo / "target/debug/pinentry-bio"
@@ -52,7 +53,11 @@ rule = rules / "10-test.rules"
 approve_all(rule)
 restart_polkit()
 
-tpm = system == "FreeBSD" and Path("/dev/tpm0").exists()
+tpm = system == "FreeBSD" and shutil.which("swtpm") is not None
+if tpm:
+    chip = Emulator()
+    os.symlink(chip.terminal, "/dev/tpm0")
+    atexit.register(chip.close)
 print(run("sh", installer, binary), end="", flush=True)
 
 
@@ -62,7 +67,7 @@ def check():
     assert "can't read your saved passphrases" in output and "a Polkit rule on this computer approves" in output
     assert "✓ GnuPG uses pinentry-bio" in output
     assert "✓ GnuPG uses pinentry-bio" in run("sh", "-c", "pinentry-bio --check", ok=None, **as_alice)  # found through PATH
-    assert ("✓ Extra protection is on" in output) == (system == "OpenBSD")
+    assert "✓ Extra protection is on" in output
     assert ("✓ Your passphrases are locked" in output) == tpm
     return output
 
@@ -92,6 +97,14 @@ if shutil.which("gnome-keyring-daemon"):
         saves_and_returns("n/KEYRING")
     with_gnome_keyring(keyring)
     print("GNOME Keyring: works", flush=True)
+# One that does not even react is killed.
+agent = Agent(key=None)
+pinentry = int((fake / "pid").read_text())
+os.kill(pinentry, signal.SIGSTOP)
+agent.process.stdin.close()
+agent.process.wait(10)
+wait_until(lambda: subprocess.run(["ps", "-p", str(pinentry)], stdout=subprocess.DEVNULL).returncode)
+print("stopping a stuck pinentry: works", flush=True)
 signs_with_gnupg()
 assert b" in /usr/share" in system_log(), "GnuPG did not say who asks"
 print("GnuPG: works", flush=True)

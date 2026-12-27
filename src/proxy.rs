@@ -47,7 +47,7 @@ pub async fn serve(config: &Config, args: &[OsString], privilege: Privilege) -> 
     };
     // After starting pinentry, which must not see the folder or our group.
     let store = open_store(config, privilege);
-    match sandbox::start(store.as_ref().map(Store::folder)) {
+    match sandbox::start(store.as_ref().map(Store::folder), native.child.id()) {
         Ok(on) => tracing::debug!("{on}"),
         Err(error) => tracing::info!("no sandbox: {error:#}"),
     }

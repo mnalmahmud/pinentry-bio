@@ -29,7 +29,7 @@ fn system_policy() -> Option<Result<&'static str, &'static str>> {
 /// Afterwards no program can be started, no TCP connection made, and only our folder
 /// and system libraries opened. Files that are already open keep working. Connecting to
 /// D-Bus is not limited. Neither are signals, because we must be able to stop pinentry.
-pub fn start(folder: Option<&OwnedFd>) -> Result<&'static str> {
+pub fn start(folder: Option<&OwnedFd>, _: Option<u32>) -> Result<&'static str> {
     use landlock::{
         ABI, Access as _, AccessFs, AccessNet, PathBeneath, Ruleset, RulesetAttr as _,
         RulesetCreatedAttr as _, RulesetStatus, path_beneath_rules,
@@ -90,7 +90,7 @@ mod tests {
             Command::new("true").status()?;
             let mut program = Command::new("sleep").arg("60").spawn()?;
             let about = format!("/proc/{}", program.id());
-            if let Err(why) = super::start(Some(&opened)) {
+            if let Err(why) = super::start(Some(&opened), None) {
                 eprintln!("skipped: {why}");
                 return Ok(());
             }

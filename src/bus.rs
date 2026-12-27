@@ -31,7 +31,17 @@ pub async fn session() -> Result<Option<Connection>> {
 }
 
 async fn connect(address: &str) -> Result<Connection> {
-    let connecting = tokio::time::timeout(CALL_LIMIT, Builder::address(address).build());
+    let builder = Builder::address(address);
+    #[cfg(target_os = "freebsd")]
+    let builder = match socket(address).and_then(crate::sandbox::connect) {
+        Some(Ok(stream)) => Builder::unix_stream(stream),
+        Some(Err(why)) => {
+            let address = Box::new(address.try_into()?);
+            return Err(zbus::Error::Connection(why.into(), address).into());
+        }
+        None => builder, // no sandbox
+    };
+    let connecting = tokio::time::timeout(CALL_LIMIT, builder.build());
     Ok(connecting.await.context("nothing answered")??)
 }
 
@@ -45,13 +55,19 @@ where
         .with_context(|| format!("{method} failed"))
 }
 
-/// Where the two buses listen, for a sandbox that limits files by path.
-#[cfg(target_os = "openbsd")]
+#[cfg(any(target_os = "openbsd", target_os = "freebsd"))]
+fn socket(address: &str) -> Option<&std::path::Path> {
+    let path = address.strip_prefix("unix:path=")?.split(',').next()?;
+    Some(path.as_ref())
+}
+
+/// Where the two buses listen, for a sandbox that has to know before it starts.
+#[cfg(any(target_os = "openbsd", target_os = "freebsd"))]
 pub fn sockets() -> Vec<std::path::PathBuf> {
     let session = std::env::var("DBUS_SESSION_BUS_ADDRESS").unwrap_or_default();
     [SYSTEM, &session]
         .into_iter()
-        .filter_map(|address| address.strip_prefix("unix:path=")?.split(',').next())
+        .filter_map(socket)
         .map(Into::into)
         .collect()
 }

@@ -11,7 +11,7 @@ If you refuse, or anything goes wrong, you type the passphrase as usual.
 | System | You approve with | Passphrases are protected by |
 | --- | --- | --- |
 | Linux | Fingerprint or login password | TPM chip, else desktop keyring, else a protected folder |
-| FreeBSD | Fingerprint or login password | TPM chip, else desktop keyring, else a protected folder |
+| FreeBSD 15.2 or newer | Fingerprint or login password | TPM chip, else desktop keyring, else a protected folder |
 | OpenBSD | Fingerprint or login password | Desktop keyring, else a protected folder |
 | macOS on Apple silicon | Touch ID, Apple Watch or login password | Login Keychain |
 | Windows 11 and WSL | Windows Hello: fingerprint, face or PIN | Windows Hello |

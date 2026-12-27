@@ -42,13 +42,23 @@ pub fn record(key: &[u8], asker: &Asker) -> Result<()> {
 fn write_to_log(text: &str) -> Result<()> {
     use nix::libc;
     let text = std::ffi::CString::new(text)?;
-    // SAFETY: all strings end in a zero byte. The name, which is kept, is never freed. A
-    // fixed one, because whoever starts us chooses the default.
-    unsafe {
-        libc::openlog(c"pinentry-bio".as_ptr(), libc::LOG_PID, libc::LOG_AUTHPRIV);
-        libc::syslog(libc::LOG_NOTICE, c"%s".as_ptr(), text.as_ptr());
-    }
+    open_log();
+    // SAFETY: both strings end in a zero byte.
+    unsafe { libc::syslog(libc::LOG_NOTICE, c"%s".as_ptr(), text.as_ptr()) };
     Ok(())
+}
+
+/// Connects to the system log and reads the time zone, which `FreeBSD`'s sandbox would stop.
+#[cfg(unix)]
+pub fn open_log() {
+    use nix::libc;
+    let options = libc::LOG_PID | libc::LOG_NDELAY;
+    // SAFETY: the name ends in a zero byte, and is kept but never freed. A fixed one, because
+    // whoever starts us chooses the default.
+    unsafe {
+        libc::openlog(c"pinentry-bio".as_ptr(), options, libc::LOG_AUTHPRIV);
+        libc::tzset();
+    }
 }
 
 /// The "Application" part of the event log. Only administrators can empty it.

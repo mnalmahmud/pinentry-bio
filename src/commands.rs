@@ -255,7 +255,7 @@ pub async fn forget(key: Option<OsString>, privilege: Privilege) -> Result<()> {
     let ids = ids.as_deref();
     let store = Store::open(privilege)?;
     let files = store.files_of(ids)?;
-    let _ = sandbox::start(Some(store.folder()));
+    let _ = sandbox::start(Some(store.folder()), None);
     if files.is_empty() {
         let which = ids.map_or("", |_| " for this key");
         println!("Nothing is saved{which}");

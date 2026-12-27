@@ -70,6 +70,7 @@ What limits the damage is the line in the system log before each returned passph
 - `--purge` on macOS leaves the Keychain alone, so run `--forget` first.
 - With System Integrity Protection off, a Mac saves nothing new, because any program could then read it.
 - The Linux and FreeBSD programs are static, so they bring their own TPM library, OpenSSL and C library. `.github/build-static.sh` builds them. A security fix in one of them needs a new release: for the TPM library, change its version and checksum there; the others come from Alpine or FreeBSD. A weekly workflow, `.github/workflows/tpm2-tss.yml`, fails when a newer TPM library is out. GitHub stops it after 60 days without a commit. Nothing watches OpenSSL and the C libraries.
+- On FreeBSD the sandbox stays off if unprivileged debugging is forbidden (`security.bsd.unprivileged_proc_debug=0`), because we could not stop normal pinentry from inside it. `--check` says so.
 - A static program only finds accounts in `/etc/passwd`, so it asks `getent` for all others.
 
 ## Entry file format
@@ -96,7 +97,7 @@ Code for one platform is in its own file or `cfg_select!` arm, so it is only com
 | | Approval | Storage | Sandbox |
 | --- | --- | --- | --- |
 | Linux | Polkit, else fprintd | TPM, else keyring, else folder | Landlock, plus SELinux or AppArmor |
-| FreeBSD | Polkit, else fprintd | TPM, else keyring, else folder | none |
+| FreeBSD | Polkit, else fprintd | TPM, else keyring, else folder | Capsicum |
 | OpenBSD | Polkit, else fprintd | keyring, else folder | `pledge` and `unveil` |
 | macOS | Touch ID or password | login Keychain | none; the Hardened Runtime keeps other code out |
 | Windows | Windows Hello | folder, with keys from Windows Hello | none |
