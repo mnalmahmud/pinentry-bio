@@ -170,7 +170,8 @@ class Returning(DesktopTest):
 
     def test_a_disconnect_or_signal_closes_the_dialog(self):
         Polkit.answers("hang")
-        for stop in (Agent.disconnect, lambda agent: agent.process.send_signal(signal.SIGINT)):
+        for stop in (Agent.disconnect, lambda agent: agent.process.stdout.close(),
+                     lambda agent: agent.process.send_signal(signal.SIGINT)):
             Polkit.calls()
             agent = Agent()
             agent.send("GETPIN")

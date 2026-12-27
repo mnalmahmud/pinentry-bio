@@ -164,6 +164,10 @@ fn relays_inquiries_both_ways() {
         proxy.expect(&["S asked", "OK"]);
     }
     assert!(proxy.file("log").contains("D SETKEYINFO n/A\nCAN\n"));
+    // Answers that are already there before the question.
+    proxy.send(b"ASK\nD x\nEND\nASK\nD y\nEND\nBYE\n");
+    proxy.expect(&["INQUIRE QUALITY x", "S asked", "OK"].repeat(2));
+    proxy.expect(&["OK closing"]);
 }
 
 #[test]
@@ -193,9 +197,15 @@ fn disabled_changes_nothing() {
 #[cfg(unix)]
 #[test]
 fn disconnect_during_a_prompt_stops_pinentry() {
-    let (_, dir) = in_shell("echo HANG | \"$0\" --config \"$1\" | head -n 1");
-    let stopped = fs::read_to_string(dir.path().join("stopped"));
-    assert_eq!(stopped.unwrap(), "x");
+    // In the second one the input stays open.
+    for script in [
+        "echo HANG | \"$0\" --config \"$1\" | head -n 1",
+        "mkfifo in; exec 3<>in; echo HANG >&3; \"$0\" --config \"$1\" <in | head -n 1",
+    ] {
+        let (_, dir) = in_shell(script);
+        let stopped = fs::read_to_string(dir.path().join("stopped"));
+        assert_eq!(stopped.unwrap(), "x", "{script}");
+    }
 }
 
 #[cfg(windows)]

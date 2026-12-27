@@ -108,22 +108,24 @@ pub fn escape_into(bytes: &[u8], line: &mut Vec<u8>) {
     }
 }
 
-/// The name in `OPTION [--]name[=value]`.
-pub fn option_name(line: &[u8]) -> Option<&[u8]> {
+/// Name and value of `OPTION [--]name [=] [value]`, as libassuan reads it. `None` if it is
+/// something else, or if normal pinentry will refuse it.
+pub fn option(line: &[u8]) -> Option<(&[u8], &[u8])> {
     let (command, rest) = parts(line);
     if !command.eq_ignore_ascii_case(b"OPTION") {
         return None;
     }
     let rest = rest.strip_prefix(b"--").unwrap_or(rest);
-    rest.split(|b| *b == b'=' || b.is_ascii_whitespace()).next()
-}
-
-/// The value in `OPTION [--]name=value`.
-pub fn option_value<'a>(line: &'a [u8], name: &[u8]) -> Option<&'a [u8]> {
-    let (command, rest) = parts(line);
-    let rest = rest.strip_prefix(b"--").unwrap_or(rest);
-    let value = rest.strip_prefix(name)?.strip_prefix(b"=")?;
-    command.eq_ignore_ascii_case(b"OPTION").then_some(value)
+    let end = rest
+        .iter()
+        .position(|byte| *byte == b'=' || byte.is_ascii_whitespace());
+    let (name, value) = rest.split_at_checked(end.unwrap_or(rest.len()))?;
+    let value = value.trim_ascii();
+    match value.strip_prefix(b"=") {
+        Some(b"") => None,
+        Some(value) => Some((name, value.trim_ascii())),
+        None => Some((name, value)),
+    }
 }
 
 #[cfg(test)]
@@ -135,15 +137,18 @@ mod tests {
         assert!(is(b"gEtPiN\t--x\r\n", "GETPIN"));
         assert!(!is(b"GETPINS\n", "GETPIN"));
         assert_eq!(parts(b"SETKEYINFO  n/AB \n").1, b"n/AB");
-        for line in [
-            &b"OPTION allow-x\n"[..],
-            b"option --allow-x\n",
-            b"OPTION allow-x=1\n",
-            b"OPTION allow-x = 1\r\n",
+        for (line, value) in [
+            (&b"OPTION allow-x\n"[..], &b""[..]),
+            (b"option --allow-x \n", b""),
+            (b"OPTION allow-x=1\n", b"1"),
+            (b"OPTION allow-x = 1 2\r\n", b"1 2"),
+            (b"OPTION allow-x 1\n", b"1"),
         ] {
-            assert_eq!(option_name(line), Some(&b"allow-x"[..]));
+            assert_eq!(option(line), Some((&b"allow-x"[..], value)));
         }
-        assert_eq!(option_name(b"SETDESC allow-x\n"), None);
+        for bad in [&b"SETDESC allow-x\n"[..], b"OPTION allow-x =\n"] {
+            assert_eq!(option(bad), None);
+        }
         assert!(is_silent(b"\r\n") && is_silent(b"# hi\n") && !is_silent(b"NOP\n"));
     }
 

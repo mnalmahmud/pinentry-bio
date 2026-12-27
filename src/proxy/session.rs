@@ -116,9 +116,16 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
     pub async fn run(mut self) -> Result<()> {
         let mut state = State::Idle;
         loop {
-            if state == State::Idle
+            if state != State::Busy
                 && let Some(line) = self.early.take()
             {
+                if state == State::Inquiry {
+                    self.native.send(&line).await?;
+                    if assuan::is(&line, "END") || assuan::is(&line, "CAN") {
+                        state = State::Busy;
+                    }
+                    continue;
+                }
                 if assuan::is(&line, "BYE") {
                     if self.enabled {
                         self.offer_to_save().await;
@@ -148,17 +155,13 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
                 bail!("agent left without an answer");
             }
             tokio::select! {
-                line = self.agent.next(), if self.early.is_none() && !self.ended => match line? {
-                    Some(line) if state == State::Inquiry => {
-                        self.native.send(&line).await?;
-                        if assuan::is(&line, "END") || assuan::is(&line, "CAN") {
-                            state = State::Busy;
-                        }
-                    }
-                    Some(line) => self.early = Some(line),
-                    None => self.ended = true,
-                },
-                () = &mut self.unread, if self.ended => bail!("agent disconnected during a request"),
+                line = self.agent.next(), if self.early.is_none() && !self.ended => {
+                    self.early = line?;
+                    self.ended = self.early.is_none();
+                }
+                () = &mut self.unread, if state != State::Idle => {
+                    bail!("agent disconnected during a request")
+                }
                 line = self.native.next() => {
                     let Some(line) = line? else { bail!("normal pinentry exited") };
                     self.reply.write_all(&line).await?;
@@ -184,11 +187,11 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
             if self.progress.typed.take().is_some() {
                 self.progress.rejections += 1;
             }
-        } else if assuan::option_name(line) == Some(b"allow-external-password-cache") {
+        } else if assuan::option(line) == Some((b"allow-external-password-cache", b"")) {
             self.prompt.caching_allowed = true;
             self.reply.write_all(b"OK\n").await?;
             return Ok(true);
-        } else if let Some(owner) = assuan::option_value(line, b"owner") {
+        } else if let Some((b"owner", owner)) = assuan::option(line) {
             self.prompt.asker = self.programs.asker(owner);
             tracing::debug!("asked by {}", self.prompt.asker);
         } else if assuan::is(line, "CLEARPASSPHRASE") {
@@ -373,12 +376,14 @@ async fn disconnected<R: AsyncRead + Unpin>(
     unread: &mut Unread,
 ) -> Result<()> {
     if early.is_none() && !*ended {
-        *early = agent.next().await?;
-        *ended = early.is_none();
+        tokio::select! {
+            line = agent.next() => {
+                *early = line?;
+                *ended = early.is_none();
+            }
+            () = &mut *unread => return Ok(()),
+        }
     }
-    if *ended {
-        unread.await;
-        return Ok(());
-    }
-    std::future::pending().await
+    unread.await;
+    Ok(())
 }

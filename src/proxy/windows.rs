@@ -3,7 +3,6 @@ use super::session::Unread;
 use anyhow::{Result, anyhow};
 use std::{
     fs::File,
-    future,
     io::{self, Read as _, Write as _},
     os::windows::io::AsHandle as _,
     path::Path,
@@ -14,7 +13,10 @@ use std::{
 use tokio::{
     io::{AsyncRead, AsyncWrite, ReadBuf},
     process::Child,
-    sync::mpsc::{Receiver, channel},
+    sync::{
+        mpsc::{Receiver, channel},
+        oneshot,
+    },
 };
 use windows_sys::Win32::System::Threading::TerminateProcess;
 use zeroize::Zeroizing;
@@ -22,14 +24,14 @@ use zeroize::Zeroizing;
 /// Windows cannot tell us that nobody reads our output, so there the end of our input means it.
 pub fn pipes() -> Result<(Output, Input, Unread)> {
     // Not `stdin()`, which keeps an unwiped copy.
-    let mut input = File::from(io::stdin().as_handle().try_clone_to_owned()?);
+    let mut stdin = File::from(io::stdin().as_handle().try_clone_to_owned()?);
     let (sender, receiver) = channel(1);
     // Windows cannot wait for the agent's pipe and anything else at once, so a thread does.
     // Ending the program ends it too.
     thread::spawn(move || {
         loop {
             let mut bytes = Zeroizing::new(vec![0; 4096]);
-            let count = match input.read(&mut bytes) {
+            let count = match stdin.read(&mut bytes) {
                 Ok(0) => return,
                 Ok(count) => count,
                 Err(error) => {
@@ -43,9 +45,16 @@ pub fn pipes() -> Result<(Output, Input, Unread)> {
             }
         }
     });
-    let left = Zeroizing::default();
-    let unread = Box::pin(future::ready(()));
-    Ok((Output, Input { receiver, left }, unread))
+    let (open, closed) = oneshot::channel();
+    let input = Input {
+        receiver,
+        left: Zeroizing::default(),
+        open: Some(open),
+    };
+    let unread = async {
+        let _ = closed.await;
+    };
+    Ok((Output, input, Box::pin(unread)))
 }
 
 /// Windows has no signals. Whoever wants to stop us closes our input, or ends us.
@@ -68,6 +77,8 @@ pub fn ask_to_stop(child: &Child) {
 pub struct Input {
     receiver: Receiver<io::Result<Zeroizing<Vec<u8>>>>,
     left: Zeroizing<Vec<u8>>,
+    /// Dropped once everything was read.
+    open: Option<oneshot::Sender<()>>,
 }
 
 impl AsyncRead for Input {
@@ -78,6 +89,7 @@ impl AsyncRead for Input {
     ) -> Poll<io::Result<()>> {
         if self.left.is_empty() {
             let Some(bytes) = ready!(self.receiver.poll_recv(cx)) else {
+                self.open = None;
                 return Poll::Ready(Ok(()));
             };
             self.left = bytes?;
