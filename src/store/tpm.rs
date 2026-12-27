@@ -4,7 +4,7 @@ cfg_select! {
         use chip::{Chip, DEVICE, SYSTEM_DEVICE};
     }
     _ => {
-        /// OpenBSD has no TPM support that we can use, and DragonFly's was not tried yet.
+        /// OpenBSD has no TPM support that we can use, and `DragonFly`'s was not tried yet.
         pub enum Chip {}
         const DEVICE: &str = "";
         const SYSTEM_DEVICE: &str = "";
