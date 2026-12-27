@@ -102,7 +102,8 @@ quiet("fingerprint reader")
 approve_all(rule)
 run("systemctl", "restart", "polkit")
 
-assert "key  GPG  n/FOLDER\n" in run(program, "--list", **as_alice)
+listed = run(program, "--list", **as_alice)
+assert ["key", "GPG", "n/FOLDER"] in [line.split() for line in listed.splitlines()], listed
 forget("n/FOLDER")
 quiet("--list and --forget")
 agent = Agent.declines(key="n/FOLDER")
