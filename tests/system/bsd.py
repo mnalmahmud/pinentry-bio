@@ -105,7 +105,8 @@ agent.process.wait(10)
 wait_until(lambda: subprocess.run(["ps", "-p", str(pinentry)], stdout=subprocess.DEVNULL).returncode)
 print("stopping a stuck pinentry: works", flush=True)
 signs_with_gnupg()
-assert b" in /usr/share" in system_log(), "GnuPG did not say who asks"
+if system != "DragonFly":  # which tells GnuPG nothing about the program that asks
+    assert b" in /usr/share" in system_log(), "GnuPG did not say who asks"
 print("GnuPG: works", flush=True)
 rule.unlink()
 restart_polkit()
