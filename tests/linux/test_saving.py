@@ -191,9 +191,8 @@ class Returning(DesktopTest):
 
     def test_other_users_and_other_forms_of_the_key_have_no_entry(self):
         for options in ({"uid": bob}, {"key": "s/KEY"}):
-            agent = Agent(pins=["typed"], confirms="cancel", **options)
-            assert agent.getpin() == typed("typed") and not Polkit.calls()
-            assert "CONFIRM" in agent.bye()
+            Agent.declines(**options)
+            assert not Polkit.calls()
         assert not files(bob) and files() == [self.entry]
 
     def test_a_damaged_entry_can_be_replaced(self):

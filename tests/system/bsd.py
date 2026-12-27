@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from helpers.agent import repo, run, typed, wait_until
+from helpers.agent import repo, run, wait_until
 from helpers.machine import (Agent, approve_all, as_alice, env, fake, forget, home, prepare_alice, program, returns_after_a_finger,
                              saves_and_returns, signs_with_gnupg, state, uid, with_gnome_keyring)
 from helpers.tpm import Emulator
@@ -80,9 +80,7 @@ if tpm:
     os.chmod("/dev/tpm0", 0o600)
     tpm = False
 saves_and_returns("n/FOLDER")
-agent = Agent(key="n/OTHER", pins=["typed"], confirms="cancel")
-assert agent.getpin() == typed("typed")
-agent.bye()
+agent = Agent.declines(key="n/OTHER")
 assert "asked by python" in agent.noted(), agent.noted()
 
 
@@ -123,9 +121,7 @@ for who in (as_alice, as_bob):
     for target in (state, own):
         assert "ermission denied" in run("ls", target, ok=False, **who)
 Path("/etc/pinentry-bio/config.toml").write_text('pinentry = "/usr/local/bin/pinentry-fake"\nlog_level = "info"\n')
-agent = Agent(key="n/FOLDER", pins=["typed"], confirms="cancel", **as_bob)
-assert agent.getpin() == typed("typed")
-agent.bye()
+agent = Agent.declines(key="n/FOLDER", **as_bob)
 agent = Agent.types(key="n/FOLDER", user=0, group=0, env={**env, "HOME": "/root"})
 assert "root is never served" in agent.noted() and not (state / "0").exists(), agent.noted()
 
@@ -150,10 +146,8 @@ subprocess.run([sys.executable, "-c", "import os; os.abort()"], **in_home)
 assert list(home.glob("*.core")), "nothing leaves its memory here, so the line above means nothing"
 print("other users, root and debuggers are kept out", flush=True)
 
-told = forget("n/FOLDER")
-agent = Agent(key="n/FOLDER", pins=["typed"], confirms="cancel")
-assert agent.getpin() == typed("typed"), told
-agent.bye()
+forget("n/FOLDER")
+agent = Agent.declines(key="n/FOLDER")
 
 saves_and_returns("n/KEPT")
 run("sh", installer, binary)  # upgrade

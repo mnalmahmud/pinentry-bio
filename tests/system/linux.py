@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from helpers.agent import repo, run, typed
+from helpers.agent import repo, run
 from helpers.machine import (Agent, approve_all, as_alice, env, forget, home, prepare_alice, program,
                              returns_after_a_finger, saves_and_returns, signs_with_gnupg, state, uid, with_gnome_keyring)
 
@@ -77,9 +77,7 @@ assert "no account name" in stranger, stranger  # so it asked getent
 quiet("getent")
 saves_and_returns("n/TPM")
 assert "returning the saved passphrase of key n/TPM to python" in run("journalctl", "-b", "-t", "pinentry-bio"), "not logged"
-agent = Agent(key="n/OTHER", pins=["typed"], confirms="cancel")
-assert agent.getpin() == typed("typed")
-agent.bye()
+agent = Agent.declines(key="n/OTHER")
 assert "asked by python" in agent.noted(), agent.noted()
 quiet("TPM")
 
@@ -104,11 +102,9 @@ quiet("fingerprint reader")
 approve_all(rule)
 run("systemctl", "restart", "polkit")
 
-told = forget("n/FOLDER")
+forget("n/FOLDER")
 quiet("--forget")
-agent = Agent(key="n/FOLDER", pins=["typed"], confirms="cancel")
-assert agent.getpin() == typed("typed"), told
-agent.bye()
+agent = Agent.declines(key="n/FOLDER")
 denials()
 
 # What our program may not do. It may not read settings from just any place.

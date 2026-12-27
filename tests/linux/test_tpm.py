@@ -83,9 +83,7 @@ class WithoutStandardKey(TpmTest):
         body = len(good) - 24 - 16 - len(" p% q ")
         for index in range(good.index(b"n/KEY") + 5, body, 23):
             entry.write_bytes(good[:index] + bytes([good[index] ^ 1]) + good[index + 1:])
-            agent = Agent(pins=["typed"], confirms="cancel")
-            assert agent.getpin() == typed("typed"), index
-            assert "CONFIRM" in agent.bye()
+            Agent.declines()
         entry.write_bytes(good)
         returns(" p%25 q ")
 

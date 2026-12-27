@@ -137,6 +137,14 @@ class Agent:
         return agent
 
     @classmethod
+    def declines(cls, *arguments, pin="typed", **options):
+        """Normal pinentry opens, and the person does not want to save."""
+        agent = cls(*arguments, pins=[pin], confirms="cancel", **options)
+        assert (answer := agent.getpin()) == typed(pin), f"{answer}\n{agent.noted()}"
+        assert "CONFIRM" in agent.bye(), agent.noted()
+        return agent
+
+    @classmethod
     def save(cls, pin="right", *arguments, fails=False, **options):
         """Saves what was typed. If that fails, there is a message."""
         agent = cls(*arguments, pins=[pin], confirms="ok", **options)
