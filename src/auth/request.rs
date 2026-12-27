@@ -371,11 +371,22 @@ mod tests {
         let folder = tempfile::tempdir()?;
         let gpg = folder.path().join("gpg-test");
         // Not our own copy: a program that another test starts meanwhile would hold it open.
-        let copied = Command::new("cp").arg("/bin/sleep").arg(&gpg).status()?;
+        // A shell, because `sleep` can be a part of a program that knows itself by name. The
+        // Mac's `sh` starts another one.
+        let shell = if cfg!(target_os = "macos") {
+            "/bin/bash"
+        } else {
+            "/bin/sh"
+        };
+        let copied = Command::new("cp").arg(shell).arg(&gpg).status()?;
         assert!(copied.success());
         let work = folder.path().canonicalize()?.join("work");
         fs::create_dir(&work)?;
-        let mut child = Command::new(&gpg).arg("60").current_dir(&work).spawn()?;
+        let mut child = Command::new(&gpg)
+            .args(["-c", "read x"])
+            .current_dir(&work)
+            .stdin(std::process::Stdio::piped())
+            .spawn()?;
         let programs = Programs::running();
         let name = |id: u32| programs.asker(format!("{id}/1000 host").as_bytes());
         let (ours, theirs) = (name(std::process::id()), name(child.id()));
