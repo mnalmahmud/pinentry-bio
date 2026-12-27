@@ -6,7 +6,7 @@ PATH=/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/sbin:/usr/local/bin
 
 group=pinentry-bio
 prefix=${PREFIX:-/usr/local}
-target=$prefix/bin/pinentry-bio
+target=${prefix%/}/bin/pinentry-bio
 config=/etc/pinentry-bio/config.toml
 here=$(cd "$(dirname "$0")" && pwd)
 
@@ -34,8 +34,9 @@ case ${1-} in
 esac
 [ $# -le 1 ] || { usage >&2; exit 2; }
 [ "$(id -u)" = 0 ] || die "this must run as root, for example with sudo"
-case $prefix in /*) ;; *) die "PREFIX must be a full path" ;; esac
-case $prefix in *[!A-Za-z0-9/._+-]*) die "PREFIX has an unusual character" ;; esac # it goes into the policies below
+case $target in /*) ;; *) die "PREFIX must be a full path" ;; esac
+# It goes into the policies below, which would not match it otherwise.
+case $target in *[!A-Za-z0-9/._-]* | *//*) die "PREFIX can only have letters, digits, and single / . _ -" ;; esac
 
 system=$(uname -s)
 case $system in

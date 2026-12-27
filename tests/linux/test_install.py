@@ -86,6 +86,16 @@ class Installing(InstallTest):
         assert mode(policy)[0] == 0o644
         assert "Other programs can't read your saved passphrases" in check(ok=False)  # no Polkit in this test
 
+    def test_a_prefix_that_the_policies_would_not_match(self):
+        def ask(prefix, ok):  # it gets as far as reading the prefix, and then changes nothing
+            return run("sh", repo / "install.sh", "/nowhere", ok=ok, env={**os.environ, "PREFIX": prefix})
+        assert "there is no program to install" in ask("/usr/local/", False)
+        for bad in ("/usr//local", "/usr/local//", "/opt/a+b", "/opt/a b"):
+            assert "PREFIX can only have" in ask(bad, False), bad
+        assert "full path" in ask("usr", False)
+        install_to = {**os.environ, "PREFIX": "/usr/local/"}
+        assert f"    {program} --check" in run("sh", repo / "install.sh", binary, env=install_to)
+
     def test_an_upgrade_keeps_entries_and_settings(self):
         """But an extra name for the old program loses its rights."""
         entry, before, old = self.add_entry(), config.read_text(), program.with_name("old")

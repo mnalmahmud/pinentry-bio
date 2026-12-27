@@ -45,7 +45,7 @@ profile pinentry-bio /usr/local/bin/pinentry-bio {
   # Normal pinentry runs outside this profile, with a cleaned environment. For one with
   # another name or place, add a line like these to /etc/apparmor.d/local/pinentry-bio.
   /{usr/,}bin/pinentry* Ux,
-  /usr/local/bin/pinentry{,-[^b]*} Ux,
+  /usr/local/bin/pinentry{,-[^b]*,-b[^i]*} Ux,
   signal send set=(term, kill, exists) peer=unconfined,
 
   dbus send bus=system path=/org/freedesktop/PolicyKit1/Authority
