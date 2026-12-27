@@ -20,6 +20,7 @@ concurrency: # a newer run replaces an older one, except on main and for release
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref_type != 'tag' }}
 env:
   RELEASE: ${{ github.ref_type == 'tag' || inputs.rehearsal }}
+  PYTHONUNBUFFERED: 1 # shows how far a test came that hangs
 
 jobs:
   # What does not depend on the system.
@@ -177,7 +178,9 @@ jobs:
       - *rust
       - name: Install dependencies # GnuPG is unpacked, because its installer hangs on these runners
         run: |
-          curl.exe -sfLo gnupg.exe https://gnupg.org/ftp/gcrypt/binary/gnupg-w32-2.5.25_20261209.exe
+          curl.exe -sfLo gnupg.exe https://gnupg.org/ftp/gcrypt/binary/gnupg-w32-2.5.24_20260923.exe
+          # From https://gnupg.org/download/integrity_check.html, which only lists the version it recommends.
+          if ((Get-FileHash gnupg.exe).Hash -ne "ea6f9dee2cccd83287432625b8b399173805add81d27067fcaf019c0c4da1ad8") { throw "not the right gnupg.exe" }
           7z x -bso0 gnupg.exe "-oC:\Program Files\GnuPG"
           echo "C:\Program Files\GnuPG\bin" >> $env:GITHUB_PATH
       - name: Set up WSL
