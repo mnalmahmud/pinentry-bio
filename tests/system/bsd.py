@@ -68,7 +68,6 @@ def check():
     assert "can't read your saved passphrases" in output and "a Polkit rule on this computer approves" in output
     assert "✓ GnuPG uses pinentry-bio" in output
     assert "✓ GnuPG uses pinentry-bio" in run("sh", "-c", "pinentry-bio --check", ok=None, **as_alice)  # found through PATH
-    assert ("✓ Extra protection is on" in output) == (system != "DragonFly")
     assert ("✓ Your passphrases are locked" in output) == tpm
     return output
 

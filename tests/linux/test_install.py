@@ -89,7 +89,7 @@ class Installing(InstallTest):
         profile = Path("/etc/apparmor.d/pinentry-bio")
         profile.parent.mkdir(exist_ok=True)
         profile.touch()
-        install()
+        install(binary)
         assert not profile.exists()
 
     def test_a_prefix_that_the_policies_would_not_match(self):

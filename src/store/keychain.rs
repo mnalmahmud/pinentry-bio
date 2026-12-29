@@ -76,7 +76,11 @@ impl Store {
     }
 
     /// For `--check`.
-    #[allow(clippy::unused_async, reason = "as on other systems")]
+    #[allow(
+        clippy::unused_async,
+        clippy::unused_async_trait_impl,
+        reason = "as on other systems"
+    )]
     pub async fn report(&self, report: &mut Report) {
         report.add(CANNOT_SAVE, self.describe());
         report.works("Only this Mac's security chip can open your saved passphrases");
