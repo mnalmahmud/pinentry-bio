@@ -3,15 +3,19 @@
 use std::{env, error::Error, path::Path, process::Command};
 
 fn main() -> Result<(), Box<dyn Error>> {
-    const SOURCE: &str = "src/auth/macos.swift";
-    println!("cargo::rerun-if-changed={SOURCE}");
+    const SOURCES: [&str; 2] = ["src/auth/macos.swift", "src/store/keychain.swift"];
+    for source in SOURCES {
+        println!("cargo::rerun-if-changed={source}");
+    }
     if env::var("CARGO_CFG_TARGET_OS")? != "macos" {
         return Ok(());
     }
     let object = Path::new(&env::var("OUT_DIR")?).join("macos.o");
     let status = Command::new("xcrun")
         .args(["swiftc", "-O", "-parse-as-library", "-warnings-as-errors"])
-        .args(["-module-name", "PinentryBio", "-emit-object", SOURCE])
+        .args(["-module-name", "PinentryBio", "-emit-object"])
+        .arg("-whole-module-optimization") // for one object of both files
+        .args(SOURCES)
         // The oldest macOS that runs on Apple silicon, and what Rust builds for too.
         .args(["-target", "arm64-apple-macos11.0", "-o"])
         .arg(&object)

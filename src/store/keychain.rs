@@ -1,6 +1,6 @@
 //! macOS keeps entries in the login Keychain. It hands an item only to the program that
 //! made it, and asks the user before any other program may read it. What is in them is
-//! encrypted, and only the Mac's security chip can open it.
+//! encrypted, and only the Mac's security chip can open it. `keychain.swift` has the calls.
 use super::{
     Loaded, finger, hash, in_thread, is_storable, old_copies,
     unix::{check_private, served_user},
@@ -15,35 +15,60 @@ use crate::{
     secret::Secret,
 };
 use anyhow::{Context as _, Result, anyhow, ensure};
-use core_foundation::data::CFData;
 use nix::{
     fcntl::{OFlag, open},
     libc,
     sys::stat::Mode,
 };
-use security_framework::{
-    base::Error,
-    item::{ItemAddOptions, ItemAddValue, ItemClass, ItemSearchOptions, Limit},
-    os::macos::keychain::SecKeychain,
-    passwords::{PasswordOptions, generic_password},
-};
 use std::{
+    ffi::{CStr, CString, c_char, c_void},
     fs::DirBuilder,
     os::{fd::OwnedFd, unix::fs::DirBuilderExt as _},
+    ptr,
     time::Duration,
 };
 use zeroize::Zeroizing;
 
 /// Also the name that the user sees in Keychain Access.
-const SERVICE: &str = "pinentry-bio";
+const SERVICE: &CStr = c"pinentry-bio";
 /// Under which pinentry-mac saves passphrases itself.
-const OLD_SERVICE: &str = "GnuPG";
+const OLD_SERVICE: &CStr = c"GnuPG";
 /// macOS may ask for the Keychain's password, or about an upgraded program.
 const LIMIT: Duration = Duration::from_secs(60);
 /// For the chip's dialog to close when time is up.
 const GRACE: Duration = Duration::from_secs(5);
-/// `errSecItemNotFound`
-const MISSING: i32 = -25300;
+/// From Swift: there is no such item.
+const MISSING: isize = -4;
+/// Enough for the names of 16,000 entries.
+const SIZE: usize = 1 << 20;
+
+unsafe extern "C" {
+    fn pinentry_bio_keychain(
+        action: i32,
+        service: *const c_char,
+        name: *const c_char,
+        entry: *const c_void,
+        entry_size: isize,
+        out: *mut c_void,
+        out_size: isize,
+    ) -> isize;
+}
+
+// Not in Swift, which warns that they are old. There is nothing newer for this Keychain.
+#[link(name = "Security", kind = "framework")]
+unsafe extern "C" {
+    fn SecKeychainGetStatus(keychain: *const c_void, status: *mut u32) -> i32;
+    fn SecKeychainSetUserInteractionAllowed(allowed: u8) -> i32;
+}
+
+#[derive(Clone, Copy)]
+#[repr(i32)]
+enum Action {
+    Names = 0,
+    Read = 1,
+    Add = 2,
+    Delete = 3,
+}
 
 pub struct Store {
     /// Only for names, "never" markers and what is known of the fingers.
@@ -106,7 +131,13 @@ impl Store {
     }
 
     fn describe(&self) -> Result<String> {
-        SecKeychain::default().context("there is no login Keychain")?;
+        let mut state = 0;
+        // SAFETY: no Keychain means the default one, and only `state` is written to.
+        let status = unsafe { SecKeychainGetStatus(ptr::null(), &raw mut state) };
+        ensure!(
+            status == 0_i32,
+            "there is no login Keychain (error {status})"
+        );
         let names = self.names().context("the login Keychain can't be used")?;
         let count = names.iter().filter(|name| !name.contains('.')).count();
         let saved = counted(count, "saved passphrase");
@@ -137,10 +168,7 @@ impl Store {
         );
         let found = with_dialog({
             let name = name.clone();
-            move || {
-                let item = PasswordOptions::new_generic_password(SERVICE, &name);
-                Ok(present(generic_password(item))?)
-            }
+            move || keychain(Action::Read, SERVICE, Some(&name), &[])
         });
         let Some(entry) = found.await? else {
             return Ok(Loaded::Unreadable(anyhow!("it is gone from the Keychain")));
@@ -177,8 +205,7 @@ impl Store {
         }
         let name = old_name(id).unwrap_or_default().to_owned();
         with_dialog(move || {
-            let item = PasswordOptions::new_generic_password(OLD_SERVICE, &name);
-            let found = present(generic_password(item))?.map(Zeroizing::new);
+            let found = keychain(Action::Read, OLD_SERVICE, Some(&name), &[])?;
             let found = found.filter(|passphrase| is_storable(passphrase));
             Ok(found.map(|passphrase| Secret::new(&passphrase)))
         })
@@ -209,12 +236,9 @@ impl Store {
             // Never update an item. Another program may have made it, and could then read
             // what we put in it. If one appears in between, adding ours fails.
             delete(SERVICE, &name)?;
-            let mut item = ItemAddOptions::new(ItemAddValue::Data {
-                class: ItemClass::generic_password(),
-                data: CFData::from_buffer(&entry),
-            });
-            item.set_service(SERVICE).set_account_name(&name);
-            item.add().context("the Keychain did not save it")
+            let added = keychain(Action::Add, SERVICE, Some(&name), &entry);
+            let added = added.context("the Keychain did not save it")?;
+            added.map(drop).context("the Keychain did not save it")
         })
         .await
     }
@@ -224,8 +248,10 @@ impl Store {
         self.remove(&[finger(id)])?;
         let name = hash(id);
         with_dialog(move || {
-            let _quiet = SecKeychain::disable_user_interaction()?;
-            delete(SERVICE, &name)
+            allow_dialogs(false)?;
+            let deleted = delete(SERVICE, &name);
+            let allowed = allow_dialogs(true); // whether or not that worked
+            deleted.and(allowed)
         })
         .await
     }
@@ -253,30 +279,58 @@ fn old_name(id: &[u8]) -> Option<&str> {
     name.filter(|name| !name.is_empty())
 }
 
-fn query(service: &str) -> ItemSearchOptions {
-    let mut query = ItemSearchOptions::new();
-    query
-        .class(ItemClass::generic_password())
-        .service(service)
-        .limit(Limit::All);
-    query
-}
-
 /// The names of all entries, or only this one if it exists. Does not read them.
-fn items(service: &str, only: Option<&str>) -> Result<Vec<String>> {
-    let mut query = query(service);
-    if let Some(name) = only {
-        query.account(name);
-    }
-    let found = present(query.load_attributes(true).search())?.unwrap_or_default();
-    Ok(found
+fn items(service: &CStr, only: Option<&str>) -> Result<Vec<String>> {
+    let found = keychain(Action::Names, service, only, &[])?;
+    let names = found
         .iter()
-        .filter_map(|item| item.simplify_dict()?.remove("acct"))
+        .flat_map(|names| names.split(|byte| *byte == 0));
+    Ok(names
+        .map(|name| String::from_utf8_lossy(name).into_owned())
         .collect())
 }
 
-fn delete(service: &str, name: &str) -> Result<()> {
-    present(query(service).account(name).delete()).context("cannot delete from the Keychain")?;
+fn delete(service: &CStr, name: &str) -> Result<()> {
+    keychain(Action::Delete, service, Some(name), &[])
+        .context("cannot delete from the Keychain")?;
+    Ok(())
+}
+
+/// What the Keychain answers, or nothing if there is no such item.
+fn keychain(
+    action: Action,
+    service: &CStr,
+    name: Option<&str>,
+    entry: &[u8],
+) -> Result<Option<Zeroizing<Vec<u8>>>> {
+    let name = name.map(CString::new).transpose()?;
+    let mut out = Zeroizing::new(vec![0; SIZE]);
+    // SAFETY: the texts end with a zero, the other pointers are valid for the size after them,
+    // and only `out` is written to.
+    let size = unsafe {
+        pinentry_bio_keychain(
+            action as i32,
+            service.as_ptr(),
+            name.as_ref().map_or(ptr::null(), |name| name.as_ptr()),
+            entry.as_ptr().cast(),
+            entry.len().cast_signed(),
+            out.as_mut_ptr().cast(),
+            SIZE.cast_signed(),
+        )
+    };
+    if size == MISSING {
+        return Ok(None);
+    }
+    let size = macos::result(&out, size)?.len();
+    out.truncate(size);
+    Ok(Some(out))
+}
+
+/// For the whole program.
+fn allow_dialogs(allowed: bool) -> Result<()> {
+    // SAFETY: it only takes a number.
+    let status = unsafe { SecKeychainSetUserInteractionAllowed(allowed.into()) };
+    ensure!(status == 0_i32, "the Keychain gave error {status}");
     Ok(())
 }
 
@@ -285,14 +339,6 @@ async fn with_dialog<T: Send + 'static>(
 ) -> Result<T> {
     let answer = in_thread(LIMIT, action).await;
     answer.context("nobody answered the Keychain's dialog")?
-}
-
-fn present<T>(result: Result<T, Error>) -> Result<Option<T>, Error> {
-    match result {
-        Ok(value) => Ok(Some(value)),
-        Err(error) if error.code() == MISSING => Ok(None),
-        Err(error) => Err(error),
-    }
 }
 
 /// By the chip, whoever reads the Keychain.
@@ -310,7 +356,7 @@ fn is_hardened() -> bool {
         fn csops(
             pid: libc::pid_t,
             operation: libc::c_uint,
-            result: *mut libc::c_void,
+            result: *mut c_void,
             size: libc::size_t,
         ) -> libc::c_int;
     }
@@ -371,12 +417,7 @@ mod tests {
         };
         let name = format!("test{}", std::process::id());
         let (gpg, symmetric) = (format!("n/{name}"), format!("u/{name}"));
-        let mut item = ItemAddOptions::new(ItemAddValue::Data {
-            class: ItemClass::generic_password(),
-            data: CFData::from_buffer(b"right"),
-        });
-        item.set_service(OLD_SERVICE).set_account_name(&name);
-        item.add()?;
+        keychain(Action::Add, OLD_SERVICE, Some(&name), b"right")?;
         let found = store.load_old(gpg.as_bytes()).await?;
         assert!(found.is_some_and(|found| found[..] == *b"right"));
         assert!(!store.has_old(symmetric.as_bytes()).await?);

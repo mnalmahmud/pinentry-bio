@@ -26,11 +26,15 @@ let quantumMark: UInt8 = 0xFF
 let refused = -1
 let failed = -2
 let unreadable = -3
+let missing = -4
 
 struct Problem: LocalizedError {
     let errorDescription: String?
     init(_ text: String) { errorDescription = text }
 }
+
+/// The Keychain has no such item.
+struct Missing: Error {}
 
 /// Runs `action` and copies its result to `out`, or the text of its error.
 func reply(_ out: UnsafeMutableRawBufferPointer, _ action: () throws -> Data) -> Int {
@@ -40,6 +44,8 @@ func reply(_ out: UnsafeMutableRawBufferPointer, _ action: () throws -> Data) ->
         guard result.count <= out.count else { throw Problem("it is too long") }
         result.copyBytes(to: out)
         return result.count
+    } catch is Missing {
+        return missing
     } catch {
         out.copyBytes(from: Data(error.localizedDescription.utf8).prefix(out.count - 1))
         return error is LAError ? failed : unreadable

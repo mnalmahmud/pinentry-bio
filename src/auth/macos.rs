@@ -149,7 +149,7 @@ fn buffer() -> Zeroizing<Vec<u8>> {
 }
 
 /// What Swift wrote: that many bytes, or after a negative number why it failed.
-fn result(out: &[u8], size: isize) -> Result<&[u8]> {
+pub fn result(out: &[u8], size: isize) -> Result<&[u8]> {
     if let Ok(size) = usize::try_from(size) {
         return out.get(..size).ok_or_else(|| anyhow!("impossible size"));
     }
