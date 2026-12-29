@@ -10,6 +10,7 @@ use crate::{
         self,
         request::{Asker, Programs, Request, key_name, origin},
     },
+    config::Config,
     secret::Secret,
     store::{self, Loaded, Store},
 };
@@ -57,14 +58,11 @@ impl Prompt {
 
 /// What we may do for the current key.
 #[derive(Default)]
-#[expect(clippy::struct_excessive_bools, reason = "each can change alone")]
 struct Progress {
     tried_saved: bool,
     /// The agent got the saved passphrase, and has not rejected it so far.
     returned_saved: bool,
     may_offer: bool,
-    /// The saved passphrase comes from normal pinentry's own copy, in this session.
-    is_adopted: bool,
     rejections: u32,
     /// Typed, and not rejected so far.
     typed: Option<Secret>,
@@ -76,6 +74,7 @@ pub struct Session<'a, R, W> {
     native: &'a mut Native,
     /// Whether pinentry-bio is on. If not, everything passes through.
     enabled: bool,
+    fingerprint_only: bool,
     store: Option<Store>,
     programs: Programs,
     prompt: Prompt,
@@ -91,7 +90,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
         agent: Agent<R>,
         reply: W,
         native: &'a mut Native,
-        enabled: bool,
+        config: &Config,
         store: Option<Store>,
         programs: Programs,
     ) -> Self {
@@ -103,7 +102,8 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
             agent,
             reply,
             native,
-            enabled,
+            enabled: config.enabled,
+            fingerprint_only: config.fingerprint_only,
             store,
             programs,
             prompt,
@@ -184,6 +184,9 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
                 self.progress.rejections += 1;
                 if let Some(key) = self.prompt.key.clone() {
                     tracing::warn!("GnuPG rejected the saved passphrase, so it is deleted");
+                    if let Some(store) = &self.store {
+                        delete_wrong_old(store, &key).await;
+                    }
                     self.clear(&key).await;
                 }
             }
@@ -249,10 +252,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
                 error = self.agent.gone() => return Err(error),
             };
             match adopted {
-                Ok(true) => {
-                    self.progress.is_adopted = true;
-                    self.progress.may_offer = false;
-                }
+                Ok(true) => self.progress.may_offer = false,
                 Ok(false) => return Ok(false),
                 Err(error) => {
                     tracing::warn!("cannot use what normal pinentry saved: {error:#}");
@@ -350,18 +350,20 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
     }
 
     /// The agent accepted the passphrase: it said `BYE` without another `SETERROR`. Returns
-    /// whether it is newly saved.
+    /// whether it is newly saved, or taken over from normal pinentry.
     async fn offer_to_save(&mut self) -> bool {
-        let (Some(store), Some(key), Some(typed)) =
-            (&self.store, &self.prompt.key, self.progress.typed.take())
-        else {
-            return self.progress.is_adopted && self.progress.returned_saved;
+        let (Some(store), Some(key)) = (&self.store, &self.prompt.key) else {
+            return false;
+        };
+        let Some(typed) = self.progress.typed.take() else {
+            return self.progress.returned_saved && store.is_taken(key);
         };
         if !self.progress.may_offer || self.progress.rejections >= MAX_REJECTIONS {
             return false;
         }
         let name = self.prompt.key_name();
-        let result = match question::ask(self.native, name.as_deref()).await {
+        let result = match question::ask(self.native, name.as_deref(), self.fingerprint_only).await
+        {
             Ok(Choice::Save) => {
                 let saved = store.save(key, &typed).await;
                 if saved.is_err() {
@@ -392,10 +394,11 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
         };
         let name = self.prompt.key_name();
         let result = async {
-            if store.has_old(key).await?
-                && question::may_delete_old(self.native, name.as_deref()).await?
-            {
-                store.delete_old(key).await?;
+            if store.has_old(key).await? {
+                if question::may_delete_old(self.native, name.as_deref()).await? {
+                    store.delete_old(key).await?;
+                }
+                store.forget_taken(key)?;
             }
             anyhow::Ok(())
         };
@@ -422,7 +425,17 @@ async fn adopt(store: &Store, key: &[u8], name: Option<&str>) -> Result<bool> {
     let Some(old) = store.load_old(key).await? else {
         return Ok(false);
     };
+    store.mark_taken(key)?;
     store.save(key, &old).await?;
     store.remember(key, name);
     Ok(true)
+}
+
+/// Otherwise normal pinentry's own copy, which is just as wrong, would be taken over again.
+async fn delete_wrong_old(store: &Store, key: &[u8]) {
+    if store.is_taken(key)
+        && let Err(error) = store.delete_old(key).await
+    {
+        tracing::warn!("cannot delete what normal pinentry saved: {error:#}");
+    }
 }

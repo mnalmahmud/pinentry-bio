@@ -44,13 +44,13 @@ class FingerprintOnly(DesktopTest):
         assert noted().count(START) == 4 and not Polkit.calls()
 
     def test_stays_so_after_changing_the_setting(self):
-        save()
+        assert "just use your fingerprint." in save()
         self.needs_a_finger()
         self.set(False)
         self.needs_a_finger()
         forget("n/KEY")
         assert not files()
-        save()
+        assert "just use your fingerprint or login password." in save()
         returns()
         assert len(Polkit.calls()) == 1 and not noted()
 

@@ -57,7 +57,7 @@ pub async fn serve(config: &Config, args: &[OsString], privilege: Privilege) -> 
                 }
             }
             let agent = Agent::new(input, unread);
-            Session::new(agent, &mut output, &mut native, config.enabled, store, programs).run().await
+            Session::new(agent, &mut output, &mut native, config, store, programs).run().await
         } => result,
         why = stopped => Err(why),
     };

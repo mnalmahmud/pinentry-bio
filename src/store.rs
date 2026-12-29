@@ -70,8 +70,26 @@ impl Store {
     /// Deletes an entry, and its name if there is no "never" marker that needs it.
     pub async fn clear(&self, id: &[u8]) -> Result<()> {
         self.delete(id).await?;
+        self.forget_taken(id)?;
         if self.exists(&label(&hash(id))) && !self.is_never(id) {
             self.remove(&[label(&hash(id))])?;
+        }
+        Ok(())
+    }
+
+    /// Whether this was taken over from normal pinentry, and nobody said yet what happens to the
+    /// old copy. Kept in a file, because the person can cancel the first approval.
+    pub fn is_taken(&self, id: &[u8]) -> bool {
+        self.exists(&taken(id))
+    }
+
+    pub fn mark_taken(&self, id: &[u8]) -> Result<()> {
+        self.write(&taken(id), b"")
+    }
+
+    pub fn forget_taken(&self, id: &[u8]) -> Result<()> {
+        if self.is_taken(id) {
+            self.remove(&[taken(id)])?;
         }
         Ok(())
     }
@@ -176,6 +194,10 @@ fn label(hash: &str) -> String {
 #[cfg(unix)]
 fn finger(id: &[u8]) -> String {
     hash(id) + ".finger"
+}
+
+fn taken(id: &[u8]) -> String {
+    hash(id) + ".taken"
 }
 
 fn never(id: &[u8]) -> String {

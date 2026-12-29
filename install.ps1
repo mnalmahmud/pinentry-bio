@@ -23,11 +23,12 @@ if ($Uninstall) {
     exit
 }
 
+# Before it replaces one that works.
+Unblock-File $Binary
+& $Binary --version
+if ($LASTEXITCODE -ne 0) { throw 'It does not start on this Windows. Install the latest updates.' }
 New-Item -ItemType Directory -Force $folder | Out-Null
 Copy-Item -Force $Binary $program
-Unblock-File $program
-& $program --version
-if ($LASTEXITCODE -ne 0) { throw 'It does not start on this Windows. Install the latest updates.' }
 if (-not [Diagnostics.EventLog]::SourceExists('pinentry-bio')) {
     [Diagnostics.EventLog]::CreateEventSource('pinentry-bio', 'Application')
 }

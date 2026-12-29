@@ -1,5 +1,6 @@
 """The desktop keyring, against a fake one that can misbehave."""
 import json
+import signal
 import time
 from pathlib import Path
 
@@ -221,14 +222,38 @@ class OldCopies(KeyringTest):
         Polkit.answers("no")
         types()
         assert "77" in stored()
+        Polkit.answers("yes")
+        assert not self.uses_it("ok")
+
+    def test_stopped_before_the_first_approval(self):
+        Polkit.answers("hang")
+        agent = Agent()
+        agent.send("GETPIN")
+        Polkit.wait_for("unlock 1")
+        agent.process.send_signal(signal.SIGINT)
+        assert agent.process.wait(5) != 0
+        Polkit.wait_for("closed")
+        Polkit.answers("yes")
+        assert not self.uses_it("ok")
+
+    def test_a_wrong_one_is_not_used_again(self):
+        self.put("outdated")
+        agent = Agent(pins=["right"], confirms="cancel")
+        assert agent.getpin() == typed("outdated")
+        agent.ask("SETERROR Bad passphrase")
+        agent.getpin()
+        assert agent.bye().count("CONFIRM") == 1 and "77" not in stored() and not files()
+        Polkit.calls()
+        Agent.declines()
+        assert not Polkit.calls()
 
     def test_a_wrong_one_is_replaced(self):
         self.put("outdated")
-        agent = Agent(pins=["right"], confirms="ok ok")
+        agent = Agent(pins=["right"], confirms="ok")
         assert agent.getpin() == typed("outdated")
         agent.ask("SETERROR Bad passphrase")
         assert agent.getpin() == typed("right")
-        assert agent.bye().count("CONFIRM") == 2 and "77" not in stored()
+        assert agent.bye().count("CONFIRM") == 1 and "77" not in stored()
         returns()
 
     def test_other_keys_and_locked_keyrings_are_left_alone(self):
