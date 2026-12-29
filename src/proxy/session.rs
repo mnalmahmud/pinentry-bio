@@ -8,7 +8,7 @@ use super::{
 use crate::{
     auth::{
         self,
-        request::{Asker, Programs, Request, key_name},
+        request::{Asker, Programs, Request, key_name, origin},
     },
     secret::Secret,
     store::{self, Loaded, Store},
@@ -46,6 +46,10 @@ struct Prompt {
 }
 
 impl Prompt {
+    fn origin(&self) -> Option<String> {
+        origin(&assuan::unescape(&self.description)?)
+    }
+
     fn key_name(&self) -> Option<String> {
         key_name(&assuan::unescape(&self.description)?)
     }
@@ -55,6 +59,8 @@ impl Prompt {
 #[derive(Default)]
 struct Progress {
     tried_saved: bool,
+    /// The agent got the saved passphrase, and has not rejected it so far.
+    returned_saved: bool,
     may_offer: bool,
     rejections: u32,
     /// Typed, and not rejected so far.
@@ -167,6 +173,13 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
         if assuan::is(line, "SETERROR") {
             // Counts even if normal pinentry were to refuse the command.
             self.prompt.is_retry = true;
+            if std::mem::take(&mut self.progress.returned_saved) {
+                self.progress.rejections += 1;
+                if let Some(key) = self.prompt.key.clone() {
+                    tracing::warn!("GnuPG rejected the saved passphrase, so it is deleted");
+                    self.clear(&key).await;
+                }
+            }
             if self.progress.typed.take().is_some() {
                 self.progress.rejections += 1;
             }
@@ -225,6 +238,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
             0 => APPROVAL_LIMIT,
             seconds => seconds.min(APPROVAL_LIMIT),
         });
+        self.prompt.asker.origin = self.prompt.origin();
         let name = self.prompt.key_name();
         let request = Request::new(&self.prompt.asker, name.as_deref());
         let load = async {
@@ -241,10 +255,13 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
         match loaded {
             Ok(Loaded::Passphrase(passphrase)) => {
                 let mut reply = Zeroizing::new(Vec::with_capacity(assuan::MAX_LINE * 2));
-                reply.extend_from_slice(b"S PASSWORD_FROM_CACHE\nD ");
+                // Without the status `PASSWORD_FROM_CACHE`, with which the agent would give up
+                // if it is outdated. So it asks again, and the person can type the new one.
+                reply.extend_from_slice(b"D ");
                 assuan::escape_into(&passphrase, &mut reply);
                 reply.extend_from_slice(b"\nOK\n");
                 self.reply.write_all(&reply).await?;
+                self.progress.returned_saved = true;
                 return Ok(true);
             }
             Ok(Loaded::Unreadable(error)) => {

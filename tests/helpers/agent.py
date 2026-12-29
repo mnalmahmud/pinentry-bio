@@ -48,10 +48,6 @@ def typed(pin):
     return [f"D {pin}\n", "OK\n"]
 
 
-def saved(pin):
-    return ["S PASSWORD_FROM_CACHE\n", *typed(pin)]
-
-
 def fake_answers(folder, pins="", confirms="", user=-1):
     """What fakes/pinentry.py says next: one passphrase on each line, and one decision per word."""
     for name, text in (("pins", pins), ("confirms", confirms), ("log", "")):
@@ -161,7 +157,7 @@ class Agent:
     def returns(cls, pin="right", *arguments, **options):
         """The saved passphrase comes back, and normal pinentry asks nothing."""
         agent = cls(*arguments, pins=["typed"], confirms="cancel", **options)
-        assert (answer := agent.getpin()) == saved(pin), f"{answer}\n{agent.noted()}"
+        assert (answer := agent.getpin()) == typed(pin), f"{answer}\n{agent.noted()}"
         log = agent.bye()
         assert "GETPIN" not in log and "CONFIRM" not in log, log
         return log

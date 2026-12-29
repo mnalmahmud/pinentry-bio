@@ -48,6 +48,8 @@ pub struct Asker {
     program: String,
     folder: Option<String>,
     starter: Option<String>,
+    /// `GnuPG`'s own words if the request is from another computer or a web browser.
+    pub origin: Option<String>,
 }
 
 impl Default for Asker {
@@ -56,6 +58,7 @@ impl Default for Asker {
             program: "GnuPG".into(),
             folder: None,
             starter: None,
+            origin: None,
         }
     }
 }
@@ -68,6 +71,9 @@ impl Display for Asker {
         }
         if let Some(starter) = &self.starter {
             write!(f, ", started by {starter}")?;
+        }
+        if let Some(origin) = &self.origin {
+            write!(f, " ({origin})")?;
         }
         Ok(())
     }
@@ -90,6 +96,7 @@ impl Asker {
             program,
             folder: None,
             starter,
+            origin: None,
         }
     }
 }
@@ -123,11 +130,29 @@ fn shorten(folder: &Path, home: &Path) -> Option<String> {
     Some(format!("\u{2026}{}", clean(end)))
 }
 
+/// `GnuPG` puts a line such as "Note: Request from a remote site." and an empty one before the
+/// description, in any language. What follows can be from the other side, but this line is not.
+fn split_origin(description: &str) -> (Option<&str>, &str) {
+    match description.split_once("\n\n") {
+        Some((note, rest)) if !note.contains('\n') && !rest.is_empty() => (Some(note), rest),
+        _ => (None, description),
+    }
+}
+
+/// Such as "Request from a remote site".
+pub fn origin(description: &[u8]) -> Option<String> {
+    let description = String::from_utf8_lossy(description);
+    let note = split_origin(&description).0?;
+    let note = note.split_once(": ").map_or(note, |(_, note)| note);
+    Some(clean(note.trim_end_matches('.')))
+}
+
 /// The key's name in `GnuPG`'s description. The first line asks for the passphrase, in any
 /// language. Then comes `"Alice <alice@example.org>"`, or for SSH a fingerprint and `(name)`.
 pub fn key_name(description: &[u8]) -> Option<String> {
     let description = String::from_utf8_lossy(description);
-    let lines: Vec<_> = description.lines().skip(1).take(2).map(str::trim).collect();
+    let lines = split_origin(&description).1.lines();
+    let lines: Vec<_> = lines.skip(1).take(2).map(str::trim).collect();
     let named = lines.iter().find_map(|line| {
         let quoted = line
             .strip_prefix('"')
@@ -227,11 +252,32 @@ mod tests {
             program: "git".into(),
             folder: Some("~/work".into()),
             starter: Some("claude".into()),
+            origin: None,
         };
         assert_eq!(
             Request::new(&claude, Some("Alice")).to_string(),
             "git in ~/work, started by claude, wants to use your key Alice"
         );
+        let remote =
+            "Note: Request from a remote site.\n\nPlease:\n\"Alice\"\n255-bit\n".as_bytes();
+        let ssh = Asker {
+            program: "ssh".into(),
+            starter: Some("kitty".into()),
+            origin: origin(remote),
+            ..Asker::default()
+        };
+        assert_eq!(
+            Request::new(&ssh, key_name(remote).as_deref()).to_string(),
+            "ssh, started by kitty (Request from a remote site), wants to use your key Alice"
+        );
+        for local in [
+            "Please:\n\"A\"\n255-bit\n",
+            "Please:\n\"A\"\n\nmore",
+            "One line\n\n",
+            "",
+        ] {
+            assert_eq!(origin(local.as_bytes()), None, "{local}");
+        }
         assert_eq!(
             Request::new(&Asker::default(), None).to_string(),
             "GnuPG wants to use your saved passphrase"

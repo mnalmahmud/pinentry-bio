@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 
 from helpers import desktop, private
-from helpers.agent import CACHE, saved, typed
+from helpers.agent import CACHE, typed
 from helpers.desktop import (APPROVED, Agent, DesktopTest, GnuPG, Polkit, bob, check, damage, delete_files, files,
                              git, program, returns, save, saved_keys, types)
 from helpers.private import fake
@@ -114,7 +114,7 @@ class Saving(DesktopTest):
             assert agent.process.wait(10) == 0
         assert len(files()) == 1
         agent = Agent()
-        assert agent.getpin() in (saved("one"), saved("two"))
+        assert agent.getpin() in (typed("one"), typed("two"))
         agent.bye()
 
 
@@ -140,6 +140,15 @@ class Returning(DesktopTest):
             returns(options=(CACHE, owner))
         assert Polkit.said() == "git commit in /usr/share, started by claude, wants to use your key key"
         assert log.next().endswith(b" key n/KEY to git commit in /usr/share, started by claude")
+
+    def test_the_dialog_and_the_log_say_that_another_computer_asks(self):
+        log = SystemLog(self)
+        agent = Agent()
+        agent.ask("SETDESC Note: Request from a remote site.%0A%0AUnlock%0A%22Alice%22%0A255-bit")
+        assert agent.getpin() == typed("right")
+        agent.bye()
+        assert Polkit.said() == "GnuPG (Request from a remote site) wants to use your key Alice"
+        assert log.next().endswith(b" to GnuPG (Request from a remote site)")
 
     def test_users_that_the_policy_does_not_list_get_its_own_text(self):
         Polkit.answers("stranger")
@@ -187,7 +196,7 @@ class Returning(DesktopTest):
         agent = Agent()
         agent.send("GETPIN")
         agent.process.stdin.close()
-        assert agent.process.stdout.readlines() == saved("right"), agent.noted()
+        assert agent.process.stdout.readlines() == typed("right"), agent.noted()
         assert agent.process.wait(5) == 0
 
     def test_without_a_screen_polkit_is_not_asked(self):
@@ -266,16 +275,29 @@ class WithGnuPG(DesktopTest):
         Polkit.answers("no")
         assert self.gnupg.sign("right") == (True, 1, 0)
 
-    def test_an_outdated_passphrase_fails_once(self):
-        """As after changing it: the old one is cleared, then asked for."""
+    def test_an_outdated_passphrase_is_asked_for_again(self):
+        """As after changing it, for GPG and SSH."""
+        for ssh in (False, True):
+            with self.subTest(ssh=ssh):
+                assert self.gnupg.sign("right", "ok", ssh=ssh) == (True, 1, 1)
+                [entry] = files()
+                content = entry.read_bytes()
+                key = content[content.index(b"s/" if ssh else b"n/"):][:42].decode()
+                entry.unlink()
+                save("outdated", key=key)
+                # GnuPG allows three tries, and ends a third wrong one like a right one.
+                assert self.gnupg.sign("wrong\nwrong", "ok", ssh=ssh) == (False, 2, 0) and not files()
+                save("outdated", key=key)
+                assert self.gnupg.sign("right", "ok", ssh=ssh) == (True, 1, 1)
+                assert self.gnupg.sign(ssh=ssh) == (True, 0, 0)
+                delete_files()
+
+    def test_a_request_through_the_socket_for_other_computers(self):
         assert self.gnupg.sign("right", "ok") == (True, 1, 1)
-        [entry] = files()
-        content = entry.read_bytes()
-        entry.unlink()
-        save("outdated", key=content[content.index(b"n/"):][:42].decode())
-        assert self.gnupg.sign("right", "ok")[0] is False and not files()
-        assert self.gnupg.sign("right", "ok") == (True, 1, 1)
-        assert self.gnupg.sign() == (True, 0, 0)
+        assert self.gnupg.sign(remote=True) == (True, 0, 0)
+        said = Polkit.said()
+        assert said.endswith(" (Request from a remote site) wants to use your key test@example.invalid") \
+            or said.endswith(" (Request from a remote site), wants to use your key test@example.invalid"), said
 
     def test_the_same_key_for_ssh_is_kept_apart(self):
         assert self.gnupg.sign("right", "ok") == (True, 1, 1)

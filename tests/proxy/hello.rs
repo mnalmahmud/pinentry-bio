@@ -47,7 +47,7 @@ impl Hello {
 
     fn saved(&self) {
         let (answer, log, windows) = self.request("", "", "");
-        assert_eq!(answer, "S PASSWORD_FROM_CACHE D right OK");
+        assert_eq!(answer, "D right OK");
         assert!(!log.contains("GETPIN") && !log.contains("CONFIRM"), "{log}");
         assert!(windows.len() == 1 && windows[0] == USE, "{windows:?}");
     }

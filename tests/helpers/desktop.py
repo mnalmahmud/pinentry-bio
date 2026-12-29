@@ -205,11 +205,26 @@ class GnuPG:
         assert not ok or works("sh", "-c", verify, "sh", message, **self.user())
         return ok
 
-    def sign(self, pins="", confirms="", ssh=False):
+    def sign_from_elsewhere(self):
+        """As on a computer that SSH forwards the agent's extra socket to."""
+        there = {**self.env, "GNUPGHOME": str(self.root / "there")}
+        run("mkdir", "-p", "-m", "700", there["GNUPGHOME"], **self.user())
+        self.write("public", run("gpg", "--batch", "--armor", "--export", **self.user()))
+        run("gpgconf", "--launch", "gpg-agent", **self.user())
+        extra = run("gpgconf", "--list-dirs", "agent-extra-socket", **self.user()).strip()
+        socket = Path(run("gpgconf", "--list-dirs", "agent-socket", **as_user(alice, **there)).strip())
+        # A file like this sends GnuPG to another socket.
+        run("sh", "-c", 'printf "%%Assuan%%\nsocket=%s\n" "$1" >"$2"', "sh", extra, socket, **self.user())
+        gpg = ("gpg", "--batch", "--yes", "--no-autostart")
+        run(*gpg, "--import", self.root / "public", **as_user(alice, **there))
+        return works(*gpg, "--output", self.root / "sig", "--detach-sign", self.root / "message",
+                     **as_user(alice, **there))
+
+    def sign(self, pins="", confirms="", ssh=False, remote=False):
         """Whether it worked, and how often a passphrase and a decision were asked for."""
         self.stop()  # empties its cache
         agent.fake_answers(self.root, pins, confirms, alice)
-        ok = (self.sign_with_ssh if ssh else self.sign_with_gpg)()
+        ok = (self.sign_with_ssh if ssh else self.sign_from_elsewhere if remote else self.sign_with_gpg)()
         log = (self.root / "log").read_text()
         assert "SETKEYINFO n/" not in log and "SETKEYINFO s/" not in log and agent.CACHE not in log, log
         return ok, log.count("GETPIN"), log.count("CONFIRM")

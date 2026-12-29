@@ -3,7 +3,7 @@ import signal
 import time
 
 from helpers import desktop
-from helpers.agent import saved, typed, wait_until
+from helpers.agent import typed, wait_until
 from helpers.desktop import Agent, DesktopTest, Polkit, check, drain, files, returns, save, shared, types
 
 folder = shared / "reader"
@@ -42,7 +42,7 @@ class Fingerprint(DesktopTest):
     def accepted(self, steps):
         script.write_text(steps)
         agent = Agent()
-        assert agent.getpin() == saved("right"), steps
+        assert agent.getpin() == typed("right"), steps
         agent.bye()
         wait_until(lambda: "Close 7" in log.read_text())
         return sorted(noted(), key="Close 7".__eq__)  # closing may overlap the release
