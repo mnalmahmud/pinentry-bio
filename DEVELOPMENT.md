@@ -53,7 +53,7 @@ In `tests/system`, `vm.sh` runs `linux.py` in a virtual machine with Fedora and 
 - A program running as you that starts pinentry-bio itself. If you approve, it has your passphrase for good.
 - A program running as you that deletes entries or saves a wrong one. It cannot read any this way.
 - A program that uses `gpg-agent` while that still remembers a passphrase.
-- Passphrases that normal pinentry saved in the keyring before. They stay there until you delete them.
+- Passphrases that normal pinentry saved in the keyring before. They stay there until you delete them, which pinentry-bio offers after it takes one over.
 - A stolen computer, not only its disk: the thief can start it and use its TPM. Disk encryption prevents that.
 - On Windows, a program running as you that asks Hello for our key itself. Hello's window then names our site, but not the program. If you approve, it gets the keys of up to two entries.
 - On Windows, a program running as you that reads our memory just after you approve. Windows does not separate the programs of one user. The same goes for a Mac with System Integrity Protection turned off.

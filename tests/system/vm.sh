@@ -3,8 +3,7 @@
 # of a container image, and an emulated TPM. Needs podman, qemu, swtpm and /dev/kvm, not root.
 set -eu
 cd "$(dirname "$0")/../.."
-name=fedora
-from=registry.fedoraproject.org/fedora:45
+image=pbio-vm-fedora
 get="dnf -y -q install systemd fprintd sudo python3 gnome-keyring e2fsprogs selinux-policy-targeted policycoreutils setools-console libselinux-utils systemd-udev systemd-pam polkit dbus-broker gnupg2 pinentry util-linux util-linux-script passwd shadow-utils python3-dbus procps-ng kernel-core dracut"
 # shellcheck disable=SC2016 # the image's shell expands it
 kernel='dracut -q --no-hostonly --kver "$(ls /lib/modules)" /boot/start-initrd && cp /lib/modules/*/vmlinuz /boot/start-kernel'
@@ -30,18 +29,18 @@ python3 /src/tests/system/linux.py 2>&1 || { echo "linux: FAILED"; journalctl -b
 systemctl poweroff -ff
 EOF
 cat >"$work/Containerfile" <<EOF
-FROM $from
+FROM registry.fedoraproject.org/fedora:45
 RUN { $get && $kernel; } >/tmp/log 2>&1 || { tail /tmp/log; exit 1; }
 COPY src /src
 RUN chmod +x /src/label; cp /src/start /root/.bash_profile; \
  mkdir -p /etc/systemd/system/serial-getty@ttyS0.service.d; \
  printf '[Service]\nExecStart=\nExecStart=-/sbin/agetty --autologin root --keep-baud 115200 - linux\n' >/etc/systemd/system/serial-getty@ttyS0.service.d/auto.conf
 EOF
-old=$(podman images -q "pbio-vm-$name")
-podman build -t "pbio-vm-$name" "$work" >"$work/build" 2>&1 || { tail -20 "$work/build"; exit 1; }
+old=$(podman images -q "$image")
+podman build -t "$image" "$work" >"$work/build" 2>&1 || { tail -20 "$work/build"; exit 1; }
 [ -z "$old" ] || podman rmi "$old" >/dev/null 2>&1 || true # keeps the cached packages
 truncate -s 4G "$work/disk"
-podman unshare sh -c 'files=$(podman image mount "$1") && cp "$files"/boot/start-* "$2" && mkfs.ext4 -q -d "$files" "$2/disk" && podman image unmount "$1" >/dev/null' - "pbio-vm-$name" "$work"
+podman unshare sh -c 'files=$(podman image mount "$1") && cp "$files"/boot/start-* "$2" && mkfs.ext4 -q -d "$files" "$2/disk" && podman image unmount "$1" >/dev/null' - "$image" "$work"
 
 boot() {
     mkdir -p "$work/tpm"
@@ -53,7 +52,7 @@ boot() {
         -kernel "$work/start-kernel" -initrd "$work/start-initrd" -append "root=/dev/vda rw console=ttyS0 quiet lsm=yama,selinux $*" </dev/null
 }
 # Also checks the policy for confined users, whom the machine does not have.
-podman run --rm "pbio-vm-$name" /src/tests/system/selinux.sh
+podman run --rm "$image" /src/tests/system/selinux.sh
 boot selinux=1 enforcing=0 init=/src/label | grep labelled
 boot selinux=1 enforcing=1 systemd.unit=multi-user.target | tee "$work/log"
 grep -q 'linux: passed' "$work/log"

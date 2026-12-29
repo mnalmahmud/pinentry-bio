@@ -180,6 +180,7 @@ jobs:
           7z x -bso0 gnupg.exe "-oC:\Program Files\GnuPG"
           echo "C:\Program Files\GnuPG\bin" >> $env:GITHUB_PATH
       - name: Set up WSL
+        timeout-minutes: 5 # usually one; it once hung for 19
         if: matrix.wsl
         run: |
           wsl --install -d ${{ matrix.wsl }} --no-launch

@@ -85,13 +85,6 @@ class Installing(InstallTest):
         assert mode(policy)[0] == 0o644
         assert "Other programs can't read your saved passphrases" in check(ok=False)  # no Polkit in this test
 
-    def test_an_upgrade_removes_the_old_apparmor_profile(self):
-        profile = Path("/etc/apparmor.d/pinentry-bio")
-        profile.parent.mkdir(exist_ok=True)
-        profile.touch()
-        install(binary)
-        assert not profile.exists()
-
     def test_a_prefix_that_the_policies_would_not_match(self):
         def ask(prefix, ok):  # it gets as far as reading the prefix, and then changes nothing
             return run("sh", repo / "install.sh", "/nowhere", ok=ok, env={**os.environ, "PREFIX": prefix})

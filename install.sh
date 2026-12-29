@@ -132,18 +132,9 @@ is_ours() {
     [ -n "$(group_line)" ] && [ -n "$(find "$state" -prune -type d -user root -group "$group" -perm 1770)" ]
 }
 
-# Versions up to 1.3.2 added this. It would stop newer ones.
-remove_apparmor() {
-    profile=/etc/apparmor.d/pinentry-bio
-    [ -e "$profile" ] || return 0
-    apparmor_parser -R "$profile" 2>/dev/null || true
-    rm -f "$profile"
-}
-
 # An extra layer, so a system that refuses it still gets a working program.
 add_policy() {
     [ "$system" = Linux ] || return 0
-    remove_apparmor
     if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled; then
         module=$(mktemp -d)
         sed "s|/usr/local/bin/pinentry-bio|$target|" "$here/assets/pinentry-bio.cil" >"$module/pinentry-bio.cil"
@@ -164,7 +155,6 @@ add_policy() {
 }
 
 remove_policy() {
-    remove_apparmor
     if command -v semodule >/dev/null 2>&1 && semodule -l 2>/dev/null | grep -qx pinentry-bio; then
         semodule -r pinentry-bio || say "Warning: can't remove the SELinux module"
         [ ! -e "$state" ] || restorecon -RF "$state" || true
@@ -222,7 +212,7 @@ if [ -n "$state" ]; then
     # else prepared it. Going back to a btrfs snapshot leaves an empty folder here, which is
     # safe to replace.
     if [ -L "$state" ] || { [ -e "$state" ] && ! is_ours && ! rmdir "$state" 2>/dev/null; }; then
-        die "$state is not from this version. Nothing was changed.
+        die "$state doesn't look like one install.sh made. Nothing was changed.
 Look inside, then move it away and install again:
     mv $state $state.old"
     fi
