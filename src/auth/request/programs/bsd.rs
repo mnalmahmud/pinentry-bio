@@ -17,7 +17,7 @@ pub fn program(id: u32) -> Option<Program> {
     let mut which = vec![libc::CTL_KERN, libc::KERN_PROC, libc::KERN_PROC_PID, id];
     if cfg!(target_os = "openbsd") {
         // It also wants to know how long one answer is, and how many we take.
-        which.extend([size_of::<Answer>().try_into().ok()?, 1]);
+        which.extend([size_of::<Answer>().try_into().ok()?, 1_i32]);
     }
     let answer = ask(&which, size_of::<Answer>())?;
     Some(Program {
@@ -97,9 +97,9 @@ cfg_select! {
     _ => {
         pub use sockets::client;
 
-        /// Who talks to `gpg-agent`, for requests about which it does not say so: on DragonFly
+        /// Who talks to `gpg-agent`, for requests about which it does not say so: on `DragonFly`
         /// all, and on FreeBSD those for SSH keys. As the system's own `sockstat` finds it.
-        /// shortcut: for FreeBSD only until GnuPG has the patch from
+        /// shortcut: for FreeBSD only until `GnuPG` has the patch from
         /// <https://lists.gnupg.org/pipermail/gnupg-devel/2026-December/036658.html>.
         mod sockets {
             use super::super::only_client;
@@ -164,7 +164,7 @@ cfg_select! {
                     let result = unsafe {
                         libc::sysctlbyname(name.as_ptr(), place, size, ptr::null_mut(), 0)
                     };
-                    (result == 0).then_some(())
+                    (result == 0_i32).then_some(())
                 };
                 let mut size = 0;
                 ask(ptr::null_mut(), &mut size)?;

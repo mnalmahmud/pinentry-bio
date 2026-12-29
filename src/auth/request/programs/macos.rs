@@ -76,15 +76,13 @@ pub fn folder(id: u32) -> Option<PathBuf> {
 /// tells us only which terminal it is. `gpg` takes its own if `GPG_TTY` is not set, and so does
 /// `--check`.
 pub fn around() -> Option<(Vec<u32>, Vec<u32>)> {
-    let terminal = match env::var_os("GPG_TTY").filter(|name| !name.is_empty()) {
-        Some(name) => {
-            let number = fs::metadata(Path::new("/dev").join(name)).ok()?.rdev();
-            u32::try_from(number).ok()?
-        }
-        None => {
-            let own: libc::proc_bsdinfo = info(std::process::id(), libc::PROC_PIDTBSDINFO)?;
-            own.e_tdev
-        }
+    let named = env::var_os("GPG_TTY").filter(|name| !name.is_empty());
+    let terminal = if let Some(name) = named {
+        let number = fs::metadata(Path::new("/dev").join(name)).ok()?.rdev();
+        u32::try_from(number).ok()?
+    } else {
+        let own: libc::proc_bsdinfo = info(std::process::id(), libc::PROC_PIDTBSDINFO)?;
+        own.e_tdev
     };
     // Without a terminal, this is the number for none.
     if terminal == u32::MAX || terminal == 0 {
@@ -97,13 +95,13 @@ pub fn around() -> Option<(Vec<u32>, Vec<u32>)> {
 
 fn list(kind: u32, which: u32) -> Vec<u32> {
     // SAFETY: without a place, the call only says how many bytes it needs.
-    let size = unsafe { libc::proc_listpids(kind, which, ptr::null_mut(), 0) };
-    let count = usize::try_from(size).unwrap_or_default() / size_of::<u32>();
-    let mut found = vec![0_u32; count + 100]; // more can start in between
+    let needed = unsafe { libc::proc_listpids(kind, which, ptr::null_mut(), 0) };
+    let count = |bytes: c_int| usize::try_from(bytes).unwrap_or_default() / size_of::<u32>();
+    let mut found = vec![0_u32; count(needed) + 100]; // more can start in between
     let size = c_int::try_from(size_of_val(&*found)).unwrap_or_default();
     // SAFETY: the call writes at most `size` bytes to `found`.
-    let size = unsafe { libc::proc_listpids(kind, which, found.as_mut_ptr().cast(), size) };
-    found.truncate(usize::try_from(size).unwrap_or_default() / size_of::<u32>());
+    let written = unsafe { libc::proc_listpids(kind, which, found.as_mut_ptr().cast(), size) };
+    found.truncate(count(written));
     found.retain(|id| *id != 0);
     found
 }
