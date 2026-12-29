@@ -37,7 +37,7 @@ def last_noted():
                "@{LogName='Application'; ProviderName='pinentry-bio'}).Message").strip()
 
 
-def flow(where, shell, asker="GnuPG"):
+def flow(where, shell, asker):
     """A new key: save its passphrase, then sign with approval, then refuse."""
     def sign(pins="", confirms="", hello=""):
         shell("gpgconf --kill gpg-agent")
@@ -52,10 +52,10 @@ def flow(where, shell, asker="GnuPG"):
     assert "CONFIRM" in log and "Couldn't save" not in log and windows, (windows, log)
     windows, log = sign()
     print(windows, last_noted(), flush=True)
-    assert len(windows) == 1 and windows[0].startswith(f"{asker} wants to use your key "), windows
+    assert len(windows) == 1 and windows[0].startswith(asker) and " wants to use your key " in windows[0], windows
     assert "test@example.org" in windows[0], windows
     assert "GETPIN" not in log and "CONFIRM" not in log, log
-    assert last_noted().endswith(f" to {asker}")
+    assert f" to {asker}" in last_noted()
     windows, log = sign("right", hello="refuse")
     assert len(windows) == 1 and "GETPIN" in log and "CONFIRM" not in log, (windows, log)
     print(f"{where}: works", flush=True)
@@ -83,7 +83,7 @@ os.environ["GNUPGHOME"] = str(home)
 text = run(program, "--check")
 print(text)
 assert "GnuPG uses pinentry-bio" in text and "✗" not in text, text
-flow("Windows", lambda command: run(*command.split(), cwd=work))
+flow("Windows", lambda command: run(*command.split(), cwd=work), f"{Path(sys.executable).stem} in ")
 run("gpgconf", "--kill", "gpg-agent")
 
 if len(sys.argv) > 1:

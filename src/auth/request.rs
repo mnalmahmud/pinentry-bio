@@ -5,16 +5,27 @@ mod command;
 mod programs;
 mod work;
 
-pub use programs::Programs;
+pub use programs::{asker, over_ssh};
 use std::{
     fmt::{self, Display, Formatter},
-    path::Path,
+    path::{MAIN_SEPARATOR, Path},
 };
 
 /// Never worth naming: what the person ran in them, or what opened them, is.
-const SHELLS: [&str; 7] = ["sh", "bash", "dash", "zsh", "fish", "ksh", "login"];
+const SHELLS: [&str; 10] = [
+    "sh",
+    "bash",
+    "dash",
+    "zsh",
+    "fish",
+    "ksh",
+    "login",
+    "cmd",
+    "powershell",
+    "pwsh",
+];
 /// They start everything on a desktop, so naming them says nothing.
-const DESKTOPS: [&str; 3] = ["systemd", "gnome-shell", "plasmashell"];
+const DESKTOPS: [&str; 4] = ["systemd", "gnome-shell", "plasmashell", "explorer"];
 
 /// Shown as "git commit in ~/work, started by claude, wants to use your key Alice", and below
 /// it "On main: Fix the login".
@@ -135,14 +146,14 @@ fn shorten(folder: &Path, home: &Path) -> Option<String> {
     let inside = inside.filter(|_| home.parent().is_some());
     let path = inside.map_or_else(
         || folder.display().to_string(),
-        |inside| format!("~/{}", inside.display()),
+        |inside| format!("~{MAIN_SEPARATOR}{}", inside.display()),
     );
     let extra = path.chars().count().saturating_sub(FOLDER);
     if extra == 0 {
         return Some(clean(&path));
     }
     let end: String = path.chars().skip(extra).collect();
-    let end = end.find('/').map_or(&*end, |at| &end[at..]);
+    let end = end.find(MAIN_SEPARATOR).map_or(&*end, |at| &end[at..]);
     Some(format!("\u{2026}{}", clean(end)))
 }
 
@@ -212,8 +223,9 @@ mod tests {
                 Some("\u{2026}/projects/customers/example/website/shop"),
             ),
         ] {
-            let found = shorten(Path::new(folder), Path::new("/home/al"));
-            assert_eq!(found.as_deref(), shown);
+            let own = |path: &str| path.replace('/', std::path::MAIN_SEPARATOR_STR);
+            let found = shorten(Path::new(&own(folder)), Path::new(&own("/home/al")));
+            assert_eq!(found, shown.map(own));
         }
         let one = shorten(Path::new(&format!("/{}", "x".repeat(200))), Path::new(""));
         assert_eq!(one.map(|name| name.chars().count()), Some(FOLDER + 1));

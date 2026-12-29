@@ -31,13 +31,13 @@ class RealPolkit(DesktopTest):
         """What the dialog says when a saved passphrase is needed."""
         with git(**env) as owner:
             agent = Agent(pins=["typed"], options=(CACHE, owner))
-        agent.ask("SETDESC Unlock:%0A%22$(user) <a@b.c>%22%0A255-bit key, ID 12AB,%0Acreated today")
-        dialog = subprocess.Popen([sys.executable, "-c", (tests / "fakes/dialog.py").read_text(), str(agent.process.pid)],
-                                  stdout=subprocess.PIPE, text=True, **as_user())
-        self.addCleanup(desktop.stop, dialog)
-        assert dialog.stdout.readline() == "ready\n"
-        assert agent.getpin() == typed("typed")
-        agent.bye_unasked()
+            agent.ask("SETDESC Unlock:%0A%22$(user) <a@b.c>%22%0A255-bit key, ID 12AB,%0Acreated today")
+            dialog = subprocess.Popen([sys.executable, "-c", (tests / "fakes/dialog.py").read_text(), str(agent.process.pid)],
+                                      stdout=subprocess.PIPE, text=True, **as_user())
+            self.addCleanup(desktop.stop, dialog)
+            assert dialog.stdout.readline() == "ready\n"
+            assert agent.getpin() == typed("typed")
+            agent.bye_unasked()
         return ast.literal_eval(dialog.stdout.readline())
 
     def test_the_dialog_names_program_and_key(self):

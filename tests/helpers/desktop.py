@@ -191,19 +191,8 @@ class GnuPG:
         return ok
 
     def sign_with_ssh(self):
-        """As logging in or git's SSH signing does, with the same key and gpg-agent as SSH's agent."""
-        keys = run("gpg", "--batch", "--with-colons", "--with-keygrip", "--list-secret-keys", **self.user())
-        [grip] = [line.split(":")[9] for line in keys.splitlines() if line.startswith("grp:")]
-        self.write("gnupg/sshcontrol", grip + "\n")
-        run("gpgconf", "--launch", "gpg-agent", **self.user())
-        self.env["SSH_AUTH_SOCK"] = run("gpgconf", "--list-dirs", "agent-ssh-socket", **self.user()).strip()
-        self.write("key.pub", run("ssh-add", "-L", **self.user()))
-        message, signature = self.root / "message", self.root / "message.sig"
-        signature.unlink(missing_ok=True)
-        ok = works("ssh-keygen", "-Y", "sign", "-f", self.root / "key.pub", "-n", "test", message, **self.user())
-        verify = 'ssh-keygen -Y check-novalidate -n test -s "$1.sig" < "$1"'
-        assert not ok or works("sh", "-c", verify, "sh", message, **self.user())
-        return ok
+        """As logging in or git's SSH signing does."""
+        return agent.signs_with_ssh(self.root, self.root / "gnupg", **self.user())
 
     def sign_from_elsewhere(self):
         """As on a computer that SSH forwards the agent's extra socket to."""

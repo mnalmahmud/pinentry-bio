@@ -8,7 +8,7 @@ use super::{
 use crate::{
     auth::{
         self,
-        request::{Asker, Programs, Request, key_name, origin},
+        request::{Request, asker, key_name, origin},
     },
     config::Config,
     secret::Secret,
@@ -43,7 +43,8 @@ struct Prompt {
     is_retry: bool,
     is_new_passphrase: bool,
     timeout: u64,
-    asker: Asker,
+    /// What the agent says about the program that asks, if it knows.
+    owner: Vec<u8>,
 }
 
 impl Prompt {
@@ -76,7 +77,7 @@ pub struct Session<'a, R, W> {
     enabled: bool,
     fingerprint_only: bool,
     store: Option<Store>,
-    programs: Programs,
+    over_ssh: bool,
     prompt: Prompt,
     progress: Progress,
     /// The command normal pinentry is working on.
@@ -92,12 +93,8 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
         native: &'a mut Native,
         config: &Config,
         store: Option<Store>,
-        programs: Programs,
+        over_ssh: bool,
     ) -> Self {
-        let prompt = Prompt {
-            asker: programs.asker(b""), // until the agent says who asks, which not all can
-            ..Prompt::default()
-        };
         Self {
             agent,
             reply,
@@ -105,8 +102,8 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
             enabled: config.enabled,
             fingerprint_only: config.fingerprint_only,
             store,
-            programs,
-            prompt,
+            over_ssh,
+            prompt: Prompt::default(),
             progress: Progress::default(),
             command: None,
             data: Vec::new(),
@@ -198,8 +195,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
             self.reply.write_all(b"OK\n").await?;
             return Ok(true);
         } else if let Some((b"owner", owner)) = assuan::option(line) {
-            self.prompt.asker = self.programs.asker(owner);
-            tracing::debug!("asked by {}", self.prompt.asker);
+            self.prompt.owner = owner.to_vec();
         } else if assuan::is(line, "CLEARPASSPHRASE") {
             self.clear(assuan::parts(line).1).await;
             self.reply.write_all(b"OK\n").await?;
@@ -241,7 +237,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
         {
             return Ok(false);
         }
-        if self.programs.over_ssh() {
+        if self.over_ssh {
             tracing::info!("not asking for approval over SSH");
             return Ok(false);
         }
@@ -266,13 +262,15 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
             0 => APPROVAL_LIMIT,
             seconds => seconds.min(APPROVAL_LIMIT),
         });
-        self.prompt.asker.origin = self.prompt.origin();
+        let mut asker = asker(&self.prompt.owner, key);
+        tracing::debug!("asked by {asker}");
+        asker.origin = self.prompt.origin();
         let name = self.prompt.key_name();
-        let request = Request::new(&self.prompt.asker, name.as_deref());
+        let request = Request::new(&asker, name.as_deref());
         let load = async {
             let loaded = store.load(key, &request, limit).await?;
             if matches!(loaded, Loaded::Passphrase(_)) {
-                auth::record(key, &self.prompt.asker)?;
+                auth::record(key, &asker)?;
             }
             Ok(loaded)
         };
@@ -340,7 +338,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
                 self.prompt = Prompt {
                     caching_allowed: self.prompt.caching_allowed,
                     timeout: self.prompt.timeout,
-                    asker: std::mem::take(&mut self.prompt.asker),
+                    owner: std::mem::take(&mut self.prompt.owner),
                     ..Prompt::default()
                 };
                 self.progress = Progress::default();

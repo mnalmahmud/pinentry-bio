@@ -15,7 +15,7 @@ cfg_select! {
 }
 
 use crate::{
-    auth::request::Programs, config::Config, privilege::Privilege, secret::Secret, store::Store,
+    auth::request::over_ssh, config::Config, privilege::Privilege, secret::Secret, store::Store,
 };
 use agent::Agent;
 use anyhow::{Context as _, Result, bail, ensure};
@@ -37,8 +37,8 @@ pub async fn serve(config: &Config, args: &[OsString], privilege: Privilege) -> 
     let (mut output, input, unread) = system::pipes()?;
     let stopped = system::stopped()?;
 
-    let programs = Programs::running();
-    let mut native = match start(config, args, programs.over_ssh()) {
+    let over_ssh = over_ssh();
+    let mut native = match start(config, args, over_ssh) {
         Ok(native) => native,
         Err(error) => {
             output.write_all(NO_PINENTRY).await?;
@@ -57,7 +57,7 @@ pub async fn serve(config: &Config, args: &[OsString], privilege: Privilege) -> 
                 }
             }
             let agent = Agent::new(input, unread);
-            Session::new(agent, &mut output, &mut native, config, store, programs).run().await
+            Session::new(agent, &mut output, &mut native, config, store, over_ssh).run().await
         } => result,
         why = stopped => Err(why),
     };

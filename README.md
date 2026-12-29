@@ -137,7 +137,7 @@ You can turn pinentry-bio off, allow only your fingerprint, choose another passp
 
 Saved passphrases are always encrypted. Other users cannot read them, and neither can your other programs. Every time one is used, the system log says for which key, which program, in which folder, and what started that program.
 
-- **Cancel any approval you didn't expect**, and the passphrase window that opens after it. The program's name, folder and commit message help you notice one, but malware can lie about them. [Not every system](#differences-between-systems) can say who asks.
+- **Cancel any approval you didn't expect**, and the passphrase window that opens after it. The program's name, folder and commit message help you notice one, but malware can lie about them. [Windows](#differences-between-systems) can't always say who asks.
 - **Encrypt your disk.** Without a TPM or a keyring, a thief with your disk could read what you saved. A thief with the whole computer could also use its TPM.
 - **Never add anyone to the `pinentry-bio` group.** Their saved passphrases would lose their protection.
 - **Use a security key**, such as a YubiKey, for the keys that matter most. Malware running as you can still watch or trick you.
@@ -150,8 +150,8 @@ To read the log, run `sudo journalctl -t pinentry-bio`. Without systemd, look in
 
 | | Linux | FreeBSD | OpenBSD | DragonFly BSD | macOS | Windows |
 | --- | --- | --- | --- | --- | --- | --- |
-| Says which program asks, and where | Yes | Yes, but not for SSH keys | Yes | No, only "GnuPG" | Yes | No, only "GnuPG", and which WSL system |
-| Shows git's branch and commit message | Yes | Yes | Yes | No | Yes, except in folders macOS protects, such as Documents | No |
+| Says which program asks, and where | Yes | Yes | Yes | Yes | Yes | Yes, but not for SSH keys, and inside WSL only which system |
+| Shows git's branch and commit message | Yes | Yes | Yes | Yes | Yes, except in folders macOS protects, such as Documents | Yes, but not inside WSL |
 | A chip protects what you saved | With a TPM | With a TPM | No | No | Yes | Windows Hello decides |
 | [Fingerprint only](#fingerprint-only) | Yes | Yes | Yes | Yes | Yes, enforced by the chip | No |
 | Changed fingerprints lock what you saved | No | No | No | No | With fingerprint only | No |

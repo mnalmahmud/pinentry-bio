@@ -46,6 +46,8 @@ for type in pinentry_bio_t pinentry_bio_confined_t; do
     no -s $type -t bin_t -c file -p execute_no_trans
     no -s $type -t user_home_t -c file -p open
     no -s $type -t ssh_home_t -c file -p open
+    no -s $type -t gpg_secret_t -c file -p open
+    no -s $type -t gpg_secret_t -c file -p read
     no -s $type -t shadow_t -c file -p read
     no -s $type -c tcp_socket -p name_connect
 done

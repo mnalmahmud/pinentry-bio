@@ -59,7 +59,7 @@ def quiet(what):
 def check():
     output = run(program, "--check", ok=None, **as_alice)
     print(output, end="", flush=True)
-    assert "✓ SELinux is on" in output and "✓ Other programs can't read" in output
+    assert "✓ GnuPG uses pinentry-bio" in output and "✓ SELinux is on" in output and "✓ Other programs can't read" in output
     return output
 
 
@@ -73,8 +73,7 @@ assert "no account name" in stranger, stranger  # so it asked getent
 quiet("getent")
 saves_and_returns("n/TPM")
 assert "returning the saved passphrase of key n/TPM to python" in run("journalctl", "-b", "-t", "pinentry-bio"), "not logged"
-agent = Agent.declines(key="n/OTHER")
-assert "asked by python" in agent.noted(), agent.noted()
+Agent.declines(key="n/OTHER")
 quiet("TPM")
 
 device.unlink()

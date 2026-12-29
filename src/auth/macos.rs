@@ -1,7 +1,7 @@
 //! macOS's own dialog: Touch ID or the account password. The Mac's security chip shows it, and
 //! only then opens an entry. So as with Windows Hello, whatever is saved stays closed without
 //! approval, whoever has it. `macos.swift` talks to the chip.
-use super::request::Programs;
+use super::request::over_ssh;
 use crate::{report::Report, secret::Secret};
 use anyhow::{Result, anyhow, bail};
 use std::{
@@ -127,7 +127,7 @@ pub async fn check(report: &mut Report, fingerprint_only: bool) {
         let works = fingers().map(|_| "New passphrases will only open with Touch ID");
         report.add("`fingerprint_only` can't work", works);
     }
-    if Programs::running().over_ssh() {
+    if over_ssh() {
         report.note("You're connected over SSH, so you'll type passphrases as usual");
     }
 }

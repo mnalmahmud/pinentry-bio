@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 
 const FAKE: &str = "pinentry = \"FAKE\"";
 const SAVE: &str = "Save your passphrase with Windows Hello";
-/// The number we give could come from WSL, where it means another program.
+/// The number we give could come from WSL, where it means another program. And no `gpg-agent`
+/// started us, whose connections would tell more.
 const USE: &str = "GnuPG wants to use your key key";
 
 struct Hello(tempfile::TempDir);

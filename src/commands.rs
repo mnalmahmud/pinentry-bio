@@ -2,6 +2,7 @@
 use crate::{
     auth::{self, request::clean},
     config::Config,
+    outside,
     privilege::Privilege,
     proxy,
     report::{CANNOT_SAVE, Report, counted, explain},
@@ -11,7 +12,7 @@ use anyhow::{Context as _, Result, bail, ensure};
 use std::{
     collections::HashMap,
     ffi::OsString,
-    io::{ErrorKind, IsTerminal as _, Write as _},
+    io::{IsTerminal as _, Write as _},
     iter,
     path::{Path, PathBuf},
     process::ExitCode,
@@ -113,14 +114,13 @@ fn agent_settings() -> Result<HashMap<String, String>> {
     let system = PathBuf::from(SYSTEM_GNUPG).join("gpg-agent.conf");
     let mut settings = HashMap::new();
     for file in [Some(system), own_settings_file()].into_iter().flatten() {
-        match std::fs::read_to_string(&file) {
-            Ok(text) => settings.extend(parse_settings(&text)),
-            Err(error) if error.kind() == ErrorKind::NotFound => (),
-            // SELinux only lets us read the usual places.
-            Err(error) => {
-                return Err(error).with_context(|| format!("{} can't be read", file.display()));
-            }
+        // This much SELinux allows us. Only another program may read it.
+        if file.try_exists().is_ok_and(|exists| !exists) {
+            continue;
         }
+        let text = outside::read(&file);
+        let text = text.with_context(|| format!("{} can't be read", file.display()))?;
+        settings.extend(parse_settings(&text));
     }
     Ok(settings)
 }

@@ -4,6 +4,7 @@ system it runs on: run it as root in a throwaway machine, after cargo build. Nee
 polkit, gnupg, and Python with dbus. GNOME Keyring and an emulated TPM are used if present."""
 import atexit
 import os
+import re
 import resource
 import shutil
 import signal
@@ -15,7 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from helpers.agent import repo, run, wait_until
 from helpers.machine import (Agent, approve_all, as_alice, env, fake, home, lists_and_forgets, prepare_alice, program, returns_after_a_finger,
-                             saves_and_returns, signs_with_gnupg, state, uid, with_gnome_keyring)
+                             saves_and_returns, signs_with_gnupg, signs_with_ssh, state, uid, with_gnome_keyring)
 from helpers.tpm import Emulator
 
 system = os.uname().sysname
@@ -79,8 +80,7 @@ if tpm:
     os.chmod("/dev/tpm0", 0o600)
     tpm = False
 saves_and_returns("n/FOLDER")
-agent = Agent.declines(key="n/OTHER")
-assert "asked by python" in agent.noted(), agent.noted()
+Agent.declines(key="n/OTHER")
 
 
 def system_log():
@@ -104,9 +104,12 @@ agent.process.wait(10)
 wait_until(lambda: subprocess.run(["ps", "-p", str(pinentry)], stdout=subprocess.DEVNULL).returncode)
 print("stopping a stuck pinentry: works", flush=True)
 signs_with_gnupg()
-if system != "DragonFly":  # which tells GnuPG nothing about the program that asks
-    assert b" in /usr/share" in system_log(), "GnuPG did not say who asks"
+assert re.search(rb"to python\S* in /usr/share", system_log()), "it does not know who asks"
 print("GnuPG: works", flush=True)
+signs_with_ssh()
+# GnuPG does not say it for SSH on FreeBSD, nor ever on DragonFly, so we look for ourselves.
+assert re.search(rb"to python\S* in /usr/lib", system_log()), "it does not know who asks for an SSH key"
+print("SSH keys: works", flush=True)
 rule.unlink()
 restart_polkit()
 returns_after_a_finger("n/FOLDER")

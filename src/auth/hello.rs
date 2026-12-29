@@ -357,9 +357,17 @@ fn in_window<T: Send + 'static>(
     action: impl FnOnce(HWND) -> T + Send + 'static,
 ) -> Result<T> {
     const WIDTH: i32 = 900;
-    const HEIGHT: i32 = 60;
     /// `SS_CENTER | SS_CENTERIMAGE | SS_NOPREFIX | SS_ENDELLIPSIS`
     const ONE_LINE: u32 = 0x1 | 0x200 | 0x80 | 0x4000;
+    /// `SS_CENTER | SS_NOPREFIX`
+    const MORE_LINES: u32 = 0x1 | 0x80;
+    // What git is about to sign comes on a line of its own.
+    let text = &text.replace("\n\n", "\r\n");
+    let (style, height) = if text.contains('\n') {
+        (MORE_LINES, 84_i32)
+    } else {
+        (ONE_LINE, 60_i32)
+    };
     let (class, text, font) = (wide("STATIC"), wide(text), wide("Segoe UI"));
     // SAFETY: the texts live until the window is gone. This thread makes, serves and destroys
     // it. `action` only names it.
@@ -368,11 +376,11 @@ fn in_window<T: Send + 'static>(
             WS_EX_TOPMOST,
             class.as_ptr(),
             text.as_ptr(),
-            WS_POPUP | WS_BORDER | WS_VISIBLE | ONE_LINE,
+            WS_POPUP | WS_BORDER | WS_VISIBLE | style,
             (GetSystemMetrics(SM_CXSCREEN) - WIDTH) / 2,
             GetSystemMetrics(SM_CYSCREEN) / 8,
             WIDTH,
-            HEIGHT,
+            height,
             ptr::null_mut(),
             ptr::null_mut(),
             ptr::null_mut(),

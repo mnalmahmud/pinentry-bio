@@ -44,6 +44,23 @@ def wait_until(condition):
         time.sleep(0.02)
 
 
+def signs_with_ssh(folder, gnupg, **user):
+    """Whether signing `message` works with the only key in `gnupg` and gpg-agent as SSH's agent."""
+    keys = run("gpg", "--batch", "--with-colons", "--with-keygrip", "--list-secret-keys", **user)
+    [grip] = [line.split(":")[9] for line in keys.splitlines() if line.startswith("grp:")]
+    (gnupg / "sshcontrol").write_text(grip + "\n")
+    run("gpgconf", "--launch", "gpg-agent", **user)
+    socket = run("gpgconf", "--list-dirs", "agent-ssh-socket", **user).strip()
+    user["env"] = {**user["env"], "SSH_AUTH_SOCK": socket}
+    (folder / "key.pub").write_text(run("ssh-add", "-L", **user))
+    message, signature = folder / "message", folder / "message.sig"
+    signature.unlink(missing_ok=True)
+    ok = works("ssh-keygen", "-Y", "sign", "-f", folder / "key.pub", "-n", "test", message, **user)
+    verify = 'ssh-keygen -Y check-novalidate -n test -s "$1.sig" < "$1"'
+    assert not ok or works("sh", "-c", verify, "sh", message, **user)
+    return ok
+
+
 def typed(pin):
     return [f"D {pin}\n", "OK\n"]
 

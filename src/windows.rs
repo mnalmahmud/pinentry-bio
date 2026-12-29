@@ -25,7 +25,7 @@ pub fn wide(text: &str) -> Vec<u16> {
 
 /// # Safety
 /// `text` ends in a zero and stays valid during the call.
-unsafe fn from_wide(text: PCWSTR) -> std::ffi::OsString {
+pub unsafe fn from_wide(text: PCWSTR) -> std::ffi::OsString {
     // SAFETY: the caller promises it, and the length is counted up to that zero.
     let text = unsafe {
         let mut length = 0;

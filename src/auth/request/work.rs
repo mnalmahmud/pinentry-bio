@@ -1,6 +1,7 @@
 //! What git is about to sign: its branch and commit message, from the files of the repository.
 use super::clean;
-use std::{ffi::OsString, path::Path, process::Command};
+use crate::outside;
+use std::path::Path;
 
 /// These sign on the branch that is checked out. Others, such as `push`, can be about another.
 const SIGNING: [&str; 7] = [
@@ -52,16 +53,8 @@ fn asks_first(folder: &Path, home: &Path) -> bool {
                 .any(|name| folder.starts_with(home.join(name))))
 }
 
-/// The start of a file. Another program reads it, so that `SELinux` can keep us out of
-/// the person's files, and because it never has our group.
 fn head(file: &Path) -> Option<String> {
-    let mut input = OsString::from("if=");
-    input.push(file);
-    // Not `head`, which cannot count bytes on OpenBSD.
-    let mut command = Command::new("/bin/dd");
-    let command = command.arg(input).args(["bs=4096", "count=1"]);
-    let text = command.output().ok()?.stdout;
-    (!text.is_empty()).then(|| String::from_utf8_lossy(&text).into_owned())
+    outside::read(file).ok().filter(|text| !text.is_empty())
 }
 
 /// Nothing if it starts with a `#`, because it can be one of git's own hints.
@@ -79,7 +72,7 @@ fn cut(text: &str, most: usize) -> String {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;

@@ -107,14 +107,14 @@
 ; Our group's own device file for the TPM, which udev makes at each start.
 (typetransition udev_t device_t chr_file "pinentry-bio-tpm" tpm_device_t)
 
-; Settings in the user's home. SELinux cannot tell gpg-agent.conf, which --check reads,
-; from other files of GnuPG.
+; Settings in the user's home. SELinux cannot tell gpg-agent.conf from GnuPG's secret keys, so
+; we may only see whether it exists, and --check has `dd` read it.
 (allow pinentry_bio_domain home_root_t (dir (getattr search)))
 (allow pinentry_bio_domain user_home_dir_t (dir (getattr search)))
 (allow pinentry_bio_domain config_home_t (dir (getattr search)))
 (allow pinentry_bio_domain config_home_t (file (getattr open read ioctl)))
 (allow pinentry_bio_domain gpg_secret_t (dir (getattr search)))
-(allow pinentry_bio_domain gpg_secret_t (file (getattr open read ioctl)))
+(allow pinentry_bio_domain gpg_secret_t (file (getattr)))
 
 ; The system bus. systemd can hold its socket, and the user's bus socket below.
 (allow pinentry_bio_domain init_t (unix_stream_socket (connectto)))

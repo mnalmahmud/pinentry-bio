@@ -38,7 +38,8 @@ def prepare_alice():
     (home / ".config/pinentry-bio/config.toml").write_text(settings)
     (home / "elsewhere.toml").write_text(settings)
     (home / ".gnupg").chmod(0o700)
-    (home / ".gnupg/gpg-agent.conf").write_text(f"pinentry-program {program}\nmax-cache-ttl 0\ndefault-cache-ttl 0\n")
+    (home / ".gnupg/gpg-agent.conf").write_text(f"pinentry-program {program}\nmax-cache-ttl 0\ndefault-cache-ttl 0\nenable-ssh-support\n")
+    (home / "message").write_text("test\n")
     # systemd can start gpg-agent, without our environment
     script = (tests / "fakes/pinentry.py").read_text().replace('os.environ["FAKE_DIR"]', f'"{fake}"')
     Path("/usr/local/bin").mkdir(parents=True, exist_ok=True)
@@ -72,6 +73,15 @@ def signs_with_gnupg():
         run("gpg", "--batch", "--yes", "-o", "/dev/null", "--clear-sign", home / "elsewhere.toml", **{**as_alice, "cwd": "/usr/share"})
         assert ("GETPIN" in (fake / "log").read_text()) == bool(pins)
     run("gpgconf", "--kill", "all", **as_alice)
+
+
+def signs_with_ssh():
+    """With the key from signs_with_gnupg."""
+    for pins, confirms in (("right", "ok"), ("", "")):
+        fake_answers(fake, pins, confirms, uid)
+        assert agent.signs_with_ssh(home, home / ".gnupg", **{**as_alice, "cwd": "/usr/lib"})
+        run("gpgconf", "--kill", "all", **as_alice)  # it keeps SSH's passphrases for a while
+        assert ("GETPIN" in (fake / "log").read_text()) == bool(pins)
 
 
 def returns_after_a_finger(key):

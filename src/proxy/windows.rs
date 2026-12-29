@@ -50,7 +50,7 @@ pub fn pipes() -> Result<(Output, Input, Unread)> {
     });
     let left = Zeroizing::default();
     let unread = Box::pin(unread(raw_output()?));
-    Ok((Output, Input { receiver, left }, unread))
+    Ok((Output(raw_output()?), Input { receiver, left }, unread))
 }
 
 /// Windows can only be asked, so this asks from time to time.
@@ -121,16 +121,16 @@ impl AsyncRead for Input {
 }
 
 /// Waits while the agent does not read. It always does, because it wants our answers.
-pub struct Output;
+/// Not `stdout()`, which keeps an unwiped copy.
+pub struct Output(File);
 
 impl AsyncWrite for Output {
     fn poll_write(
-        self: Pin<&mut Self>,
+        mut self: Pin<&mut Self>,
         _: &mut task::Context<'_>,
         bytes: &[u8],
     ) -> Poll<io::Result<usize>> {
-        // Not `stdout()`, which keeps an unwiped copy.
-        Poll::Ready(raw_output().and_then(|mut output| output.write(bytes)))
+        Poll::Ready(self.0.write(bytes))
     }
     fn poll_flush(self: Pin<&mut Self>, _: &mut task::Context<'_>) -> Poll<io::Result<()>> {
         Poll::Ready(Ok(()))
