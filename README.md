@@ -47,6 +47,7 @@ You need a working GnuPG.
 
    ```sh
    gpgconf --kill gpg-agent
+   gpgconf --launch gpg-agent
    pinentry-bio --check
    ```
 
@@ -126,6 +127,7 @@ GnuPG can also hold your SSH keys. On Linux, macOS and the BSDs:
 
    ```sh
    export SSH_AUTH_SOCK=$(gpgconf --list-dirs agent-ssh-socket)
+   gpgconf --launch gpg-agent  # ssh can't start it
    ```
 
 3. Run `gpgconf --kill gpg-agent`, open a new terminal and add your key with `ssh-add ~/.ssh/id_ed25519`. GnuPG asks for the key's passphrase, then for a new one to keep it with.
@@ -154,6 +156,7 @@ Saved passphrases are always encrypted. Other users cannot read them, and neithe
 Run `pinentry-bio --check` first. It tells you how to fix most things.
 
 - **No approval window on Linux or a BSD:** your desktop needs a Polkit agent. Most have one. On Sway, Hyprland and similar, start one yourself. On a BSD, start the desktop with `ck-launch-session`.
+- **`ssh` says "Permission denied (publickey)":** `gpg-agent` may not be running, and `ssh` can't start it. Run `gpgconf --launch gpg-agent`.
 - **A Mac over SSH only asks for the passphrase:** this is on purpose, because you may not be at its screen. It notices tmux and mosh too. In `screen` and similar programs, first run `export PINENTRY_USER_DATA=USE_CURSES=1`.
 - **macOS asks about the Keychain after an upgrade:** choose Always Allow.
 - **Everything is gone after going back to a btrfs snapshot:** snapshots leave saved passphrases out on purpose. Install it again and save them again.

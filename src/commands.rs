@@ -138,7 +138,7 @@ fn parse_settings(text: &str) -> impl Iterator<Item = (String, String)> + '_ {
 fn uses_us(settings: &HashMap<String, String>) -> Result<&'static str> {
     let me = std::env::current_exe()?.canonicalize()?;
     let fix = format!(
-        "dd this to {}:\n        pinentry-program {}\n    Then run: gpgconf --kill gpg-agent",
+        "dd this to {}:\n        pinentry-program {}\n    Then run: gpgconf --kill gpg-agent; gpgconf --launch gpg-agent",
         own_settings_file()
             .unwrap_or_else(|| "gpg-agent.conf".into())
             .display(),
@@ -281,7 +281,7 @@ pub async fn forget(wanted: Option<OsString>, privilege: Privilege) -> Result<()
     if !all_gone {
         println!("Your keyring still has encrypted copies, but nothing can open them");
     }
-    println!("To make GnuPG forget too, run: gpgconf --kill gpg-agent");
+    println!("To make GnuPG forget too, run: gpgconf --reload gpg-agent");
     Ok(())
 }
 
