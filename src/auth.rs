@@ -14,6 +14,7 @@ cfg_select! {
         mod fprintd;
         mod polkit;
         use polkit as backend;
+        pub use fprintd::can_ask as can_ask_for_finger;
         pub use polkit::approve;
     }
 }
@@ -25,10 +26,13 @@ use request::Asker;
 /// Notes in the system log that a passphrase is about to be returned. Call it before that,
 /// so that a program which got one by trickery cannot stop the note by killing us.
 pub fn record(key: &[u8], asker: &Asker) -> Result<()> {
-    let text = format!(
+    let mut text = format!(
         "returning the saved passphrase of key {} to {asker}",
         key.escape_ascii()
     );
+    if !asker.chain.is_empty() {
+        text = format!("{text} ({})", asker.chain);
+    }
     write_to_log(&text)
 }
 
@@ -36,23 +40,13 @@ pub fn record(key: &[u8], asker: &Asker) -> Result<()> {
 fn write_to_log(text: &str) -> Result<()> {
     use nix::libc;
     let text = std::ffi::CString::new(text)?;
-    open_log();
-    // SAFETY: both strings end in a zero byte.
-    unsafe { libc::syslog(libc::LOG_NOTICE, c"%s".as_ptr(), text.as_ptr()) };
-    Ok(())
-}
-
-/// Connects to the system log and reads the time zone, which `FreeBSD`'s sandbox would stop.
-#[cfg(unix)]
-pub fn open_log() {
-    use nix::libc;
-    let options = libc::LOG_PID | libc::LOG_NDELAY;
-    // SAFETY: the name ends in a zero byte, and is kept but never freed. A fixed one, because
-    // whoever starts us chooses the default.
+    // SAFETY: the strings end in a zero byte, and the name is kept but never freed. A fixed
+    // one, because whoever starts us chooses the default.
     unsafe {
-        libc::openlog(c"pinentry-bio".as_ptr(), options, libc::LOG_AUTHPRIV);
-        libc::tzset();
+        libc::openlog(c"pinentry-bio".as_ptr(), libc::LOG_PID, libc::LOG_AUTHPRIV);
+        libc::syslog(libc::LOG_NOTICE, c"%s".as_ptr(), text.as_ptr());
     }
+    Ok(())
 }
 
 /// The "Application" part of the event log. Only administrators can empty it.

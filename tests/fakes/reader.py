@@ -71,6 +71,9 @@ class Reader(dbus.service.Object):
     def play(self):
         """Sends one result, and returns whether to go on."""
         if not self.steps or self.steps[0] == "hang": return False
+        if self.steps[0] == "close":  # somebody else's notification, ours by itself, ours by the person
+            for closed in ((8, 2), (7, 1), (7, 2)): shown.NotificationClosed(*closed)
+            return False
         step, sender, path = self.steps.pop(0), self.bus, READER
         if step == "forged": sender, step = self.stranger, "verify-match"
         if step == "elsewhere": path, step = READER[:-1] + "1", "verify-match"
@@ -102,6 +105,12 @@ class Desktop(dbus.service.Object):
     @method(N, "u")
     def CloseNotification(self, id): note("Close", id)
 
+    @method(N, "", "ssss")
+    def GetServerInformation(self): return "fake", "", "", ""
+
+    @dbus.service.signal(N, "uu")
+    def NotificationClosed(self, id, reason): pass
+
 
 kept = []
 if "reader" in parts:
@@ -109,6 +118,7 @@ if "reader" in parts:
     kept += [dbus.service.BusName(F, system), Manager(system, "/net/reactivated/Fprint/Manager"), Reader(system)]
 if "desktop" in parts:
     session = dbus.SessionBus()
-    kept += [dbus.service.BusName(N, session), Desktop(session, "/org/freedesktop/Notifications")]
+    shown = Desktop(session, "/org/freedesktop/Notifications")
+    kept += [dbus.service.BusName(N, session), shown]
 print("ready", flush=True)
 glib.g_main_loop_run(ctypes.c_void_p(glib.g_main_loop_new(None, 0)))

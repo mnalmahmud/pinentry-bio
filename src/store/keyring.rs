@@ -1,6 +1,10 @@
 //! The desktop keyring, through the Secret Service interface. It only ever receives
 //! encrypted passphrases, so the connection itself needs no encryption.
-use crate::bus::{self, CALL_LIMIT};
+use super::is_storable;
+use crate::{
+    bus::{self, CALL_LIMIT},
+    secret::Secret,
+};
 use anyhow::{Context as _, Result, bail, ensure};
 use futures_util::StreamExt as _;
 use std::{collections::HashMap, time::Duration};
@@ -9,10 +13,13 @@ use zbus::{
     Connection, DynamicType, OwnedObjectPath, OwnedVariant, Proxy, Variant,
     wire::DynamicDeserialize,
 };
+use zeroize::Zeroizing;
 
 const SERVICE: &str = "org.freedesktop.secrets";
 const ROOT: &str = "/org/freedesktop/secrets";
 const SCHEMA: &str = "io.github.mnalmahmud.pinentry-bio";
+/// Under which normal pinentry saves passphrases itself, readable for every program.
+const OLD_SCHEMA: &str = "org.gnupg.Passphrase";
 /// How long the person has to unlock the keyring. Shorter in debug builds, for the tests.
 const UNLOCK_LIMIT: Duration = Duration::from_secs(if cfg!(debug_assertions) { 8 } else { 60 });
 
@@ -53,8 +60,7 @@ impl Keyring {
         let Some(item) = self.search(&attributes).await?.into_iter().next() else {
             return Ok(None);
         };
-        let ((_, _, value, _),): (Item,) =
-            call(&self.bus, &item, "Item", "GetSecret", &(&self.session,)).await?;
+        let value = self.secret(&item).await?;
         if value.is_empty() {
             // KDE can report a cancelled unlock as a success and then return nothing.
             // If it is unlocked, it lost the value, as in a crash soon after saving.
@@ -102,8 +108,13 @@ impl Keyring {
     /// Deletes one version or all of them, for one entry or all. Never shows a prompt:
     /// without our key a leftover item is useless. `false` if a prompt would be needed.
     pub async fn delete(&self, entry: Option<&str>, version: Option<&str>) -> Result<bool> {
+        let items = self.search(&attributes(entry, version)).await?;
+        self.delete_items(items).await
+    }
+
+    async fn delete_items(&self, items: Vec<OwnedObjectPath>) -> Result<bool> {
         let mut gone = true;
-        for item in self.search(&attributes(entry, version)).await? {
+        for item in items {
             let (prompt,): (OwnedObjectPath,) =
                 call(&self.bus, &item, "Item", "Delete", &()).await?;
             gone &= prompt.as_str() == "/";
@@ -112,10 +123,49 @@ impl Keyring {
     }
 
     async fn search(&self, attributes: &Attributes<'_>) -> Result<Vec<OwnedObjectPath>> {
-        let (mut unlocked, locked): (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>) =
-            call(&self.bus, ROOT, "Service", "SearchItems", &(attributes,)).await?;
+        let (mut unlocked, locked) = self.search_both(attributes).await?;
         unlocked.extend(locked);
         Ok(unlocked)
+    }
+
+    /// The items that are unlocked, and those that are not.
+    async fn search_both(
+        &self,
+        attributes: &Attributes<'_>,
+    ) -> Result<(Vec<OwnedObjectPath>, Vec<OwnedObjectPath>)> {
+        call(&self.bus, ROOT, "Service", "SearchItems", &(attributes,)).await
+    }
+
+    /// What normal pinentry saved for this key, or for all. Only if that is unlocked, because
+    /// nobody expects a question about it.
+    async fn search_old(&self, id: Option<&str>) -> Result<Vec<OwnedObjectPath>> {
+        let mut attributes = HashMap::from([("xdg:schema", OLD_SCHEMA)]);
+        attributes.extend(id.map(|id| ("keygrip", id)));
+        Ok(self.search_both(&attributes).await?.0)
+    }
+
+    pub async fn count_old(&self, id: Option<&str>) -> Result<usize> {
+        Ok(self.search_old(id).await?.len())
+    }
+
+    pub async fn load_old(&self, id: &str) -> Result<Option<Secret>> {
+        let Some(item) = self.search_old(Some(id)).await?.into_iter().next() else {
+            return Ok(None);
+        };
+        let value = Zeroizing::new(self.secret(&item).await?);
+        Ok(is_storable(&value).then(|| Secret::new(&value)))
+    }
+
+    /// Never shows a prompt. `false` if one would be needed.
+    pub async fn delete_old(&self, id: &str) -> Result<bool> {
+        let items = self.search_old(Some(id)).await?;
+        self.delete_items(items).await
+    }
+
+    async fn secret(&self, item: &OwnedObjectPath) -> Result<Vec<u8>> {
+        let ((_, _, value, _),): (Item,) =
+            call(&self.bus, item, "Item", "GetSecret", &(&self.session,)).await?;
+        Ok(value)
     }
 
     async fn default_collection(&self) -> Result<OwnedObjectPath> {

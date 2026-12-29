@@ -45,8 +45,7 @@ fn look_up() -> Result<Option<Account>, Errno> {
     Ok(account)
 }
 
-/// Without a thread, which the sandbox would not cover. The answer is short enough for the
-/// pipe to hold it until the end.
+/// The answer is short enough for the pipe to hold it until the end.
 fn getent(user: Uid) -> Option<Vec<u8>> {
     let mut child = Command::new("/usr/bin/getent")
         .args(["passwd", &user.to_string()])

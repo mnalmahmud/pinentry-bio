@@ -56,10 +56,6 @@ pub fn stopped() -> Result<impl Future<Output = anyhow::Error>> {
 
 /// So that a terminal pinentry can restore the screen.
 pub fn ask_to_stop(child: &Child) {
-    #[cfg(target_os = "freebsd")] // the sandbox allows no signals, so `Child::kill` fails later on
-    if crate::sandbox::ask_to_stop() {
-        return;
-    }
     if let Some(pid) = child.id().and_then(|id| i32::try_from(id).ok()) {
         let _ = kill(Pid::from_raw(pid), Signal::SIGTERM);
     }

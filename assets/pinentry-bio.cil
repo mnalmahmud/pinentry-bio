@@ -108,7 +108,7 @@
 (typetransition udev_t device_t chr_file "pinentry-bio-tpm" tpm_device_t)
 
 ; Settings in the user's home. SELinux cannot tell gpg-agent.conf, which --check reads,
-; from other files of GnuPG; Landlock closes them again before anything else happens.
+; from other files of GnuPG.
 (allow pinentry_bio_domain home_root_t (dir (getattr search)))
 (allow pinentry_bio_domain user_home_dir_t (dir (getattr search)))
 (allow pinentry_bio_domain config_home_t (dir (getattr search)))

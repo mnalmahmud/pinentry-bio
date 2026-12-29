@@ -2,16 +2,17 @@
 //! made it, and asks the user before any other program may read it. What is in them is
 //! encrypted, and only the Mac's security chip can open it.
 use super::{
-    Loaded, hash, in_thread, is_storable,
+    Loaded, finger, hash, in_thread, is_storable, old_copies,
     unix::{check_private, served_user},
 };
 use crate::{
     auth::{
-        macos::{self, Answer},
+        macos::{self, Answer, Rule},
         request::Request,
     },
     privilege::Privilege,
     report::{CANNOT_SAVE, Report, counted},
+    secret::Secret,
 };
 use anyhow::{Context as _, Result, anyhow, ensure};
 use core_foundation::data::CFData;
@@ -31,26 +32,28 @@ use std::{
     os::{fd::OwnedFd, unix::fs::DirBuilderExt as _},
     time::Duration,
 };
+use zeroize::Zeroizing;
 
 /// Also the name that the user sees in Keychain Access.
 const SERVICE: &str = "pinentry-bio";
+/// Under which pinentry-mac saves passphrases itself.
+const OLD_SERVICE: &str = "GnuPG";
 /// macOS may ask for the Keychain's password, or about an upgraded program.
 const LIMIT: Duration = Duration::from_secs(60);
 /// For the chip's dialog to close when time is up.
 const GRACE: Duration = Duration::from_secs(5);
-/// Without it, the chip would open entries without asking. Nobody can approve in a test.
-const ASKING: bool = !cfg!(test);
 /// `errSecItemNotFound`
 const MISSING: i32 = -25300;
 
 pub struct Store {
-    /// Only for names and "never" markers.
+    /// Only for names, "never" markers and what is known of the fingers.
     pub(super) folder: OwnedFd,
+    fingerprint_only: bool,
 }
 
 impl Store {
     /// macOS keeps entries apart itself and needs no group.
-    pub fn open(privilege: Privilege) -> Result<Self> {
+    pub fn open(privilege: Privilege, fingerprint_only: bool) -> Result<Self> {
         privilege.with_group(|_| ());
         let user = served_user()?;
         ensure!(
@@ -66,7 +69,10 @@ impl Store {
         let folder =
             open(&path, flags, Mode::empty()).with_context(|| format!("it can't open {shown}"))?;
         check_private(&folder, &shown)?;
-        Ok(Self { folder })
+        Ok(Self {
+            folder,
+            fingerprint_only,
+        })
     }
 
     /// For `--check`.
@@ -74,6 +80,25 @@ impl Store {
     pub async fn report(&self, report: &mut Report) {
         report.add(CANNOT_SAVE, self.describe());
         report.works("Only this Mac's security chip can open your saved passphrases");
+        if macos::resists_quantum_computers() {
+            report.works("New ones are also protected from future quantum computers");
+        }
+        if self.fingerprint_only
+            && let Ok(names) = self.names()
+        {
+            let entries = names.iter().filter(|name| !name.contains('.'));
+            let with_password = entries.filter(|name| !names.contains(&format!("{name}.finger")));
+            if let count @ 1.. = with_password.count() {
+                report.note(&format!(
+                    "Your login password still opens {}, from before `fingerprint_only`. To \
+                     change that, use --forget and save again.",
+                    counted(count, "saved passphrase")
+                ));
+            }
+        }
+        if let Ok(old @ [_, ..]) = items(OLD_SERVICE, None).as_deref() {
+            old_copies(report, old.len(), "Keychain");
+        }
     }
 
     fn describe(&self) -> Result<String> {
@@ -87,14 +112,25 @@ impl Store {
     /// Asks nobody, even when the Keychain is locked.
     #[allow(clippy::unused_self, reason = "as on other systems")]
     pub fn contains(&self, id: &[u8]) -> bool {
-        items(Some(&hash(id))).is_ok_and(|names| !names.is_empty())
+        items(SERVICE, Some(&hash(id))).is_ok_and(|names| !names.is_empty())
     }
 
     /// This is what asks the person. An error means "not now": the entry may still be fine.
     pub async fn load(&self, id: &[u8], request: &Request<'_>, limit: Duration) -> Result<Loaded> {
         let name = hash(id);
+        // The chip would refuse, but not say that this is why.
+        if let Ok(before) = self.read(&finger(id))
+            && macos::fingers()? != **before
+        {
+            return Ok(Loaded::Unreadable(anyhow!("your fingerprints changed")));
+        }
         // macOS puts "pinentry-bio is trying to" before it.
-        let reason = format!("{} for {}", request.purpose, request.asker);
+        let reason = format!(
+            "{} for {}{}",
+            request.purpose,
+            request.asker,
+            request.work()
+        );
         let found = with_dialog({
             let name = name.clone();
             move || {
@@ -118,14 +154,57 @@ impl Store {
         })
     }
 
+    /// Whether pinentry-mac saved this key's passphrase itself. Asks nobody.
+    #[allow(
+        clippy::unused_async,
+        clippy::unused_async_trait_impl,
+        reason = "as on other systems"
+    )]
+    pub async fn has_old(&self, id: &[u8]) -> Result<bool> {
+        old_name(id).map_or(Ok(false), |name| {
+            Ok(!items(OLD_SERVICE, Some(name))?.is_empty())
+        })
+    }
+
+    /// macOS asks the person whether we may read it.
+    pub async fn load_old(&self, id: &[u8]) -> Result<Option<Secret>> {
+        if !self.has_old(id).await? {
+            return Ok(None);
+        }
+        let name = old_name(id).unwrap_or_default().to_owned();
+        with_dialog(move || {
+            let item = PasswordOptions::new_generic_password(OLD_SERVICE, &name);
+            let found = present(generic_password(item))?.map(Zeroizing::new);
+            let found = found.filter(|passphrase| is_storable(passphrase));
+            Ok(found.map(|passphrase| Secret::new(&passphrase)))
+        })
+        .await
+    }
+
+    pub async fn delete_old(&self, id: &[u8]) -> Result<()> {
+        let name = old_name(id).unwrap_or_default().to_owned();
+        with_dialog(move || delete(OLD_SERVICE, &name)).await
+    }
+
     pub async fn save(&self, id: &[u8], passphrase: &[u8]) -> Result<()> {
         ensure!(is_storable(passphrase), "this passphrase cannot be stored");
         let name = hash(id);
-        let entry = macos::seal(&name, passphrase, ASKING).context("the security chip failed")?;
+        let rule = if cfg!(test) {
+            Rule::Nobody // who could approve
+        } else if self.fingerprint_only {
+            let fingers = macos::fingers().context("Touch ID can't be used")?;
+            self.write(&finger(id), &fingers)?;
+            Rule::Finger
+        } else {
+            self.remove(&[finger(id)])?; // only a hint here: the chip knows its rule
+            Rule::AnyWay
+        };
+        let sealed = macos::seal(&name, passphrase, rule, true);
+        let entry = sealed.context("the security chip failed")?;
         with_dialog(move || {
             // Never update an item. Another program may have made it, and could then read
             // what we put in it. If one appears in between, adding ours fails.
-            delete(&name)?;
+            delete(SERVICE, &name)?;
             let mut item = ItemAddOptions::new(ItemAddValue::Data {
                 class: ItemClass::generic_password(),
                 data: CFData::from_buffer(&entry),
@@ -138,16 +217,17 @@ impl Store {
 
     /// Keeps a "never" marker, and never shows a dialog.
     pub async fn delete(&self, id: &[u8]) -> Result<()> {
+        self.remove(&[finger(id)])?;
         let name = hash(id);
         with_dialog(move || {
             let _quiet = SecKeychain::disable_user_interaction()?;
-            delete(&name)
+            delete(SERVICE, &name)
         })
         .await
     }
 
     pub fn names(&self) -> Result<Vec<String>> {
-        Ok([self.files()?, items(None)?].concat())
+        Ok([self.files()?, items(SERVICE, None)?].concat())
     }
 
     /// Deletes everything of some keys, or all.
@@ -156,24 +236,31 @@ impl Store {
             .files_of(ids)?
             .into_iter()
             .partition(|name| name.contains('.'));
-        with_dialog(move || entries.iter().try_for_each(|name| delete(name))).await?;
+        with_dialog(move || entries.iter().try_for_each(|name| delete(SERVICE, name))).await?;
         self.remove(&markers)?;
         Ok(true)
     }
 }
 
-fn query() -> ItemSearchOptions {
+/// pinentry-mac leaves out the first two letters, which say what the key is for.
+fn old_name(id: &[u8]) -> Option<&str> {
+    let id = str::from_utf8(id).ok()?;
+    let name = id.strip_prefix("n/").or_else(|| id.strip_prefix("s/"));
+    name.filter(|name| !name.is_empty())
+}
+
+fn query(service: &str) -> ItemSearchOptions {
     let mut query = ItemSearchOptions::new();
     query
         .class(ItemClass::generic_password())
-        .service(SERVICE)
+        .service(service)
         .limit(Limit::All);
     query
 }
 
 /// The names of all entries, or only this one if it exists. Does not read them.
-fn items(only: Option<&str>) -> Result<Vec<String>> {
-    let mut query = query();
+fn items(service: &str, only: Option<&str>) -> Result<Vec<String>> {
+    let mut query = query(service);
     if let Some(name) = only {
         query.account(name);
     }
@@ -184,8 +271,8 @@ fn items(only: Option<&str>) -> Result<Vec<String>> {
         .collect())
 }
 
-fn delete(name: &str) -> Result<()> {
-    present(query().account(name).delete()).context("cannot delete from the Keychain")?;
+fn delete(service: &str, name: &str) -> Result<()> {
+    present(query(service).account(name).delete()).context("cannot delete from the Keychain")?;
     Ok(())
 }
 
@@ -246,6 +333,7 @@ mod tests {
         let folder = tempfile::tempdir()?;
         let store = Store {
             folder: std::fs::File::open(folder.path())?.into(),
+            fingerprint_only: false,
         };
         let id = format!("test/{}", std::process::id());
         let id = id.as_bytes();
@@ -261,7 +349,7 @@ mod tests {
             assert!(matches!(loaded, Loaded::Passphrase(found) if found[..] == *text));
         }
         assert!(store.contains(id) && !store.contains(b"test/other"));
-        assert_eq!(items(Some(&hash(id)))?.len(), 1);
+        assert_eq!(items(SERVICE, Some(&hash(id)))?.len(), 1);
         assert!(store.names()?.contains(&hash(id)));
         assert!(store.save(id, &[b'x'; 256]).await.is_err());
         store.delete(id).await?;
@@ -269,25 +357,54 @@ mod tests {
         Ok(())
     }
 
+    /// With an item like pinentry-mac's, but our own, so that macOS does not ask.
+    #[tokio::test]
+    async fn finds_what_pinentry_mac_saved() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let store = Store {
+            folder: std::fs::File::open(folder.path())?.into(),
+            fingerprint_only: false,
+        };
+        let name = format!("test{}", std::process::id());
+        let (gpg, symmetric) = (format!("n/{name}"), format!("u/{name}"));
+        let mut item = ItemAddOptions::new(ItemAddValue::Data {
+            class: ItemClass::generic_password(),
+            data: CFData::from_buffer(b"right"),
+        });
+        item.set_service(OLD_SERVICE).set_account_name(&name);
+        item.add()?;
+        let found = store.load_old(gpg.as_bytes()).await?;
+        assert!(found.is_some_and(|found| found[..] == *b"right"));
+        assert!(!store.has_old(symmetric.as_bytes()).await?);
+        store.delete_old(gpg.as_bytes()).await?;
+        assert!(!store.has_old(gpg.as_bytes()).await?);
+        Ok(())
+    }
+
     /// As it is really used. Nobody approves here, so the dialog closes after a second.
     #[test]
     fn the_chip_opens_nothing_without_approval() -> Result<()> {
         let second = Duration::from_secs(1);
-        let guarded = macos::seal("name", b"secret", true)?;
+        let guarded = macos::seal("name", b"secret", Rule::AnyWay, true)?;
         assert!(!guarded.windows(6).any(|part| part == b"secret"));
         let answer = macos::open("name", &guarded, "test", second)?;
         assert!(matches!(answer, Answer::Refused));
 
-        let entry = macos::seal("name", b"secret", false)?;
         let open = |name, bytes: &[u8]| macos::open(name, bytes, "test", second);
-        assert!(matches!(open("name", &entry)?, Answer::Opened(text) if text[..] == *b"secret"));
-        assert!(matches!(open("other", &entry)?, Answer::Unreadable(_)));
-        for size in 0..entry.len() {
-            let part = entry.get(..size).unwrap_or_default();
+        // The second is how older versions of macOS and pinentry-bio saved.
+        for quantum in [true, false] {
+            let entry = macos::seal("name", b"secret", Rule::Nobody, quantum)?;
             assert!(
-                matches!(open("name", part)?, Answer::Unreadable(_)),
-                "{size}"
+                matches!(open("name", &entry)?, Answer::Opened(text) if text[..] == *b"secret")
             );
+            assert!(matches!(open("other", &entry)?, Answer::Unreadable(_)));
+            for size in 0..entry.len() {
+                let part = entry.get(..size).unwrap_or_default();
+                assert!(
+                    matches!(open("name", part)?, Answer::Unreadable(_)),
+                    "{size}"
+                );
+            }
         }
         Ok(())
     }

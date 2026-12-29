@@ -112,10 +112,10 @@ class DesktopTest(unittest.TestCase):
 
 
 @contextlib.contextmanager
-def git(uid=alice):
+def git(uid=alice, **env):
     """The gpg of a git that a shell in claude started, as the agent's option for it."""
     claude = subprocess.Popen([sys.executable, "-c", (tests / "fakes/git.py").read_text()],
-                              stdout=subprocess.PIPE, text=True, **as_user(uid))
+                              stdout=subprocess.PIPE, text=True, **as_user(uid, **env))
     pid = int(claude.stdout.readline())
     try:
         yield f"owner={pid}/{uid} host"

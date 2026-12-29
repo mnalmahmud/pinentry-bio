@@ -7,12 +7,10 @@ cfg_select! {
         mod format;
         mod windows;
         use windows as backend;
-        pub use windows::Folder;
     }
     target_os = "macos" => {
         mod keychain;
         mod unix;
-        pub use unix::Folder;
         use keychain as backend;
     }
     _ => {
@@ -22,10 +20,11 @@ cfg_select! {
         mod tpm;
         mod unix;
         use folder as backend;
-        pub use unix::Folder;
     }
 }
 
+#[cfg(unix)]
+use crate::report::{Report, counted};
 use crate::{auth::request::clean, secret::Secret};
 use anyhow::{Error, Result};
 pub use backend::Store;
@@ -54,10 +53,6 @@ pub struct Key {
 
 /// What the backends have in common: a private folder.
 impl Store {
-    pub const fn folder(&self) -> &Folder {
-        &self.folder
-    }
-
     pub fn may_save(&self, id: &[u8]) -> bool {
         backend::is_protected() && !self.is_never(id)
     }
@@ -153,6 +148,17 @@ pub fn is_storable(passphrase: &[u8]) -> bool {
     (1..=MAX_PASSPHRASE).contains(&passphrase.len()) && !passphrase.contains(&0)
 }
 
+/// For `--check`: what normal pinentry saved itself.
+#[cfg(unix)]
+fn old_copies(report: &Report, count: usize, place: &str) {
+    let copies = counted(count, "passphrase");
+    report.note(&format!(
+        "Your {place} still has {copies} that your passphrase window saved there. Other \
+         programs may be able to read that.\n    \
+         To clean up, delete what \"GnuPG\" saved in your {place}'s app."
+    ));
+}
+
 fn hash(bytes: &[u8]) -> String {
     let mut name = String::new();
     for byte in Sha256::digest(bytes) {
@@ -164,6 +170,12 @@ fn hash(bytes: &[u8]) -> String {
 /// The file with the name of the key whose entry has this name.
 fn label(hash: &str) -> String {
     format!("{hash}.name")
+}
+
+/// Exists if only a fingerprint may open the entry. On macOS it holds which fingers those are.
+#[cfg(unix)]
+fn finger(id: &[u8]) -> String {
+    hash(id) + ".finger"
 }
 
 fn never(id: &[u8]) -> String {

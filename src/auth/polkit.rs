@@ -17,20 +17,30 @@ struct Answer {
 }
 
 /// `Ok(false)` means denied, cancelled or timed out.
-pub async fn approve(request: &Request<'_>, limit: Duration) -> Result<bool> {
-    let answer = tokio::time::timeout(limit, ask(request, limit)).await;
+pub async fn approve(
+    request: &Request<'_>,
+    limit: Duration,
+    fingerprint_only: bool,
+) -> Result<bool> {
+    let answer = tokio::time::timeout(limit, ask(request, limit, fingerprint_only)).await;
     answer.unwrap_or(Ok(false))
 }
 
-/// Polkit, or the fingerprint reader if Polkit has no dialog program. `limit` is only shown.
-async fn ask(request: &Request<'_>, limit: Duration) -> Result<bool> {
+/// Polkit, or the fingerprint reader if Polkit has no dialog program, or if its dialog must not
+/// be used because it accepts the password too. `limit` is only shown.
+async fn ask(request: &Request<'_>, limit: Duration, fingerprint_only: bool) -> Result<bool> {
     ensure!(has_display(), "no display to ask on");
-    let answer = authorize(&request.to_string(), true).await?;
-    if !answer.needs_dialog {
-        return Ok(answer.approved);
-    }
-    let verified = fprintd::verify(&request.to_string(), limit).await;
-    verified.context("Polkit has no dialog program, and the fingerprint reader can't be used")
+    let request = request.to_string();
+    let why = if fingerprint_only {
+        "only a fingerprint may approve this"
+    } else {
+        let answer = authorize(&request, true).await?;
+        if !answer.needs_dialog {
+            return Ok(answer.approved);
+        }
+        "Polkit has no dialog program, and the fingerprint reader can't be used"
+    };
+    fprintd::verify(&request, limit).await.context(why)
 }
 
 fn has_display() -> bool {
@@ -39,10 +49,14 @@ fn has_display() -> bool {
 }
 
 /// For `--check`. Asks nobody.
-pub async fn check(report: &mut Report) {
-    let approval = describe(report).await;
+pub async fn check(report: &mut Report, fingerprint_only: bool) {
+    let (broken, approval) = if fingerprint_only {
+        ("`fingerprint_only` can't work", fprintd::can_ask().await)
+    } else {
+        ("Can't ask for your approval", describe(report).await)
+    };
     let can_ask = approval.is_ok();
-    report.add("Can't ask for your approval", approval);
+    report.add(broken, approval);
     if !has_display() {
         report.note("No screen here, so you'll type passphrases as usual");
     }

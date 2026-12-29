@@ -61,9 +61,13 @@ pub enum Answer {
 
 /// For `--check`. Asks nobody.
 #[allow(clippy::unused_async, reason = "as on other systems")]
-pub async fn check(report: &mut Report) {
+pub async fn check(report: &mut Report, fingerprint_only: bool) {
     let works = "Windows Hello can ask for your fingerprint, face or PIN";
     report.add("Windows Hello can't ask you", available().map(|()| works));
+    if fingerprint_only {
+        report
+            .note("`fingerprint_only` does nothing here: Windows Hello always accepts its PIN too");
+    }
 }
 
 pub fn available() -> Result<()> {

@@ -76,15 +76,11 @@ def private_etc():
                            ("group", f"{name}:x:{uid}:"), ("shadow", f"{name}:*:19000:0:99999:7:::")):
             with open(f"{etc}/{file}", "a") as f:
                 f.write(line + "\n")
-    Path(etc, "apparmor.d/pinentry-bio").unlink(missing_ok=True)
     mount("--bind", etc, "/etc")
     subprocess.run(["umount", etc], check=True)
     os.rmdir(etc)
     # Security policies go into the kernel, which is not private. So hide that it has any.
-    apparmor, selinux = "/sys/module/apparmor/parameters/enabled", shutil.which("selinuxenabled")
-    if os.path.exists(apparmor):
-        mount("--bind", "/dev/null", apparmor)
-    if selinux:
+    if selinux := shutil.which("selinuxenabled"):
         mount("--bind", shutil.which("false"), selinux)
 
 

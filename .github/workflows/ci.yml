@@ -79,16 +79,12 @@ jobs:
         run: .github/build-static.sh
       - name: Run integration tests
         run: sudo python3 tests/linux/run.py
-      - name: Run integration tests in VMs # with SELinux on Fedora and AppArmor on Ubuntu, both at once
+      - name: Run integration tests in a VM # Fedora, with SELinux
         if: matrix.arch == 'x86_64'
         run: |
           sudo apt-get install -y podman qemu-system-x86
           sudo chmod 666 /dev/kvm
-          tests/system/vm.sh fedora >/tmp/fedora.log 2>&1 &
-          tests/system/vm.sh ubuntu || failed=ubuntu
-          wait $! || failed="$failed fedora"
-          cat /tmp/fedora.log
-          [ -z "$failed" ] || { echo "failed: $failed"; exit 1; }
+          tests/system/vm.sh
       - name: Build for release
         if: env.RELEASE == 'true'
         run: .github/build-static.sh --release && cp target/release/pinentry-bio .

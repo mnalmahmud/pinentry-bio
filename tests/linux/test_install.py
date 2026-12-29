@@ -80,11 +80,17 @@ class Installing(InstallTest):
         return entry
 
     def test_rights(self):
-        assert "SELinux module" not in self.output and not Path("/etc/apparmor.d/pinentry-bio").exists(), \
-            "changed the real system"
+        assert "SELinux module" not in self.output, "changed the real system"
         assert mode(program) == (0o2755, 0, group()) and mode(state) == (0o1770, 0, group())
         assert mode(policy)[0] == 0o644
         assert "Other programs can't read your saved passphrases" in check(ok=False)  # no Polkit in this test
+
+    def test_an_upgrade_removes_the_old_apparmor_profile(self):
+        profile = Path("/etc/apparmor.d/pinentry-bio")
+        profile.parent.mkdir(exist_ok=True)
+        profile.touch()
+        install()
+        assert not profile.exists()
 
     def test_a_prefix_that_the_policies_would_not_match(self):
         def ask(prefix, ok):  # it gets as far as reading the prefix, and then changes nothing
@@ -166,9 +172,6 @@ class Starting(InstallTest):
             assert f"Gid:\t{alice}\t{alice}\t{alice}\t{alice}\n" in Path(f"/proc/{pid}/status").read_text()
         limits = Path(f"/proc/{agent.process.pid}/limits").read_text()
         assert [line for line in limits.splitlines() if line.startswith("Max core")][0].split()[4:6] == ["0", "0"]
-        if "landlock" in Path("/sys/kernel/security/lsm").read_text():  # sandboxed, with no thread left out
-            status = Path(f"/proc/{agent.process.pid}/status").read_text()
-            assert "NoNewPrivs:\t1" in status and "Threads:\t1\n" in status
         assert not readable(agent.process.pid, alice)
         assert readable(child, alice)  # shows that the line above means something
         environment = Path(f"/proc/{child}/environ").read_text()

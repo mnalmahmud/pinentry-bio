@@ -16,7 +16,8 @@ unsafe extern "C" {
         name_size: isize,
         text: *const c_void,
         text_size: isize,
-        asking: bool,
+        approval: i32,
+        quantum: bool,
         out: *mut c_void,
         out_size: isize,
     ) -> isize;
@@ -30,6 +31,7 @@ unsafe extern "C" {
         out: *mut c_void,
         out_size: isize,
     ) -> isize;
+    fn pinentry_bio_fingers(out: *mut c_void, out_size: isize) -> isize;
     fn pinentry_bio_can_ask(out: *mut c_void, out_size: isize) -> isize;
 }
 
@@ -37,7 +39,20 @@ const REFUSED: isize = -1;
 const FAILED: isize = -2;
 
 /// More than an entry, a passphrase or the text of an error needs.
-const SIZE: isize = 2048;
+const SIZE: isize = 16 * 1024;
+/// How an entry starts that a quantum computer should not open either.
+const QUANTUM_MARK: u8 = 0xff;
+
+/// Who has to approve before the chip opens an entry. It never forgets that.
+#[derive(Clone, Copy)]
+#[repr(i32)]
+pub enum Rule {
+    /// Only for tests and `--check`.
+    Nobody = 0,
+    AnyWay = 1,
+    /// Those added now. Another finger, or one less, and it opens never again.
+    Finger = 2,
+}
 
 pub enum Answer {
     Opened(Secret),
@@ -46,8 +61,9 @@ pub enum Answer {
     Unreadable(anyhow::Error),
 }
 
-/// Encrypts it so that only this Mac's chip can open it. Asks nobody.
-pub fn seal(name: &str, passphrase: &[u8], asking: bool) -> Result<Vec<u8>> {
+/// Encrypts it so that only this Mac's chip can open it. Asks nobody. Before macOS 26, `quantum`
+/// changes nothing.
+pub fn seal(name: &str, passphrase: &[u8], rule: Rule, quantum: bool) -> Result<Vec<u8>> {
     let mut out = buffer();
     // SAFETY: every pointer is valid for the size after it, and only `out` is written to.
     let size = unsafe {
@@ -56,12 +72,18 @@ pub fn seal(name: &str, passphrase: &[u8], asking: bool) -> Result<Vec<u8>> {
             name.len().cast_signed(),
             passphrase.as_ptr().cast(),
             passphrase.len().cast_signed(),
-            asking,
+            rule as i32,
+            quantum,
             out.as_mut_ptr().cast(),
             SIZE,
         )
     };
     result(&out, size).map(<[u8]>::to_vec)
+}
+
+/// Whether new entries have the second protection, for `--check`. Asks nobody.
+pub fn resists_quantum_computers() -> bool {
+    seal("", b"test", Rule::Nobody, true).is_ok_and(|entry| entry.first() == Some(&QUANTUM_MARK))
 }
 
 /// Asks the person, which blocks this thread. An error means "not now".
@@ -89,10 +111,22 @@ pub fn open(name: &str, entry: &[u8], reason: &str, limit: Duration) -> Result<A
     }
 }
 
+/// Which fingers Touch ID knows, in a form that only says whether they changed. Asks nobody.
+pub fn fingers() -> Result<Vec<u8>> {
+    let mut out = buffer();
+    // SAFETY: as above.
+    let size = unsafe { pinentry_bio_fingers(out.as_mut_ptr().cast(), SIZE) };
+    result(&out, size).map(<[u8]>::to_vec)
+}
+
 /// For `--check`. Asks nobody.
 #[allow(clippy::unused_async, reason = "as on other systems")]
-pub async fn check(report: &mut Report) {
+pub async fn check(report: &mut Report, fingerprint_only: bool) {
     report.add("macOS can't ask you", describe());
+    if fingerprint_only {
+        let works = fingers().map(|_| "New passphrases will only open with Touch ID");
+        report.add("`fingerprint_only` can't work", works);
+    }
     if Programs::running().over_ssh() {
         report.note("You're connected over SSH, so you'll type passphrases as usual");
     }

@@ -43,7 +43,10 @@ async fn scan(reader: &Proxy<'_>, request: &str, limit: Duration) -> Result<bool
 /// Whether this try matched.
 async fn wait(results: &mut SignalStream<'_>, notice: &mut Notice<'_>) -> Result<bool> {
     loop {
-        let signal = results.next().await.context("fprintd disconnected")?;
+        let signal = tokio::select! {
+            signal = results.next() => signal.context("fprintd disconnected")?,
+            () = notice.dismissed() => bail!("the notification was closed"),
+        };
         let body = signal.body();
         let (result, done): (&str, bool) = body.deserialize()?;
         match result {
@@ -90,25 +93,44 @@ pub async fn check() -> Result<usize> {
     count_fingers(&find(&bus::system().await?).await?).await
 }
 
+/// Whether `verify` can work, without asking anybody.
+pub async fn can_ask() -> Result<&'static str> {
+    let fingers = check().await;
+    let fingers = fingers.inspect_err(|error| tracing::debug!("fingerprint reader: {error:#}"));
+    ensure!(fingers.is_ok(), "there is no fingerprint reader");
+    ensure!(fingers? > 0, "you haven't added a finger yet");
+    let shown = async { call(&desktop().await?, "GetServerInformation", &()).await }.await;
+    shown.context("no program here shows notifications")?;
+    Ok("Only your fingerprint can approve")
+}
+
 const TOUCH: &str = "Touch the fingerprint reader";
 const AGAIN: &str = "Not recognized. Try again.";
+
+/// Why a notification closed: the person did it.
+const DISMISSED: u32 = 2;
+
+async fn desktop() -> Result<Proxy<'static>> {
+    let bus = bus::session().await?.context("no session bus")?;
+    let name = "org.freedesktop.Notifications";
+    Ok(Proxy::new(&bus, name, "/org/freedesktop/Notifications", name).await?)
+}
 
 /// Tells the person what their finger is for. Closed on drop, also when cancelled.
 struct Notice<'a> {
     request: &'a str,
     desktop: Proxy<'static>,
+    closed: SignalStream<'static>,
     id: u32,
     limit: Duration,
 }
 
 impl<'a> Notice<'a> {
     async fn show(request: &'a str, limit: Duration) -> Result<Self> {
-        let bus = bus::session().await?.context("no session bus")?;
-        let name = "org.freedesktop.Notifications";
-        let path = "/org/freedesktop/Notifications";
-        let desktop = Proxy::new(&bus, name, path, name).await?;
+        let desktop = desktop().await?;
         let mut notice = Self {
             request,
+            closed: desktop.receive_signal("NotificationClosed").await?,
             desktop,
             id: 0,
             limit,
@@ -125,12 +147,16 @@ impl<'a> Notice<'a> {
         ]);
         let expires = i32::try_from(self.limit.as_millis())?;
         let actions: [&str; 0] = [];
+        let text = format!(
+            "{}\n\nTo type the passphrase instead, close this.",
+            self.request
+        );
         let body = (
             "pinentry-bio",
             self.id,
             "fingerprint",
             title,
-            self.request,
+            text,
             &actions[..],
             hints,
             expires,
@@ -138,6 +164,17 @@ impl<'a> Notice<'a> {
         let reply = call(&self.desktop, "Notify", &body).await?;
         self.id = reply.body().deserialize()?;
         Ok(())
+    }
+
+    /// Waits until the person closes it.
+    async fn dismissed(&mut self) {
+        while let Some(signal) = self.closed.next().await {
+            let closed: zbus::Result<(u32, u32)> = signal.body().deserialize();
+            if closed.is_ok_and(|closed| closed == (self.id, DISMISSED)) {
+                return;
+            }
+        }
+        std::future::pending::<()>().await;
     }
 }
 

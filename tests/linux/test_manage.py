@@ -38,8 +38,6 @@ class Check(DesktopTest):
         """It asks nobody and saves nothing."""
         output = self.check("✓ GnuPG uses pinentry-bio", True)
         assert "again for 10 minutes, or up to 2 hours" in output and "default-cache-ttl" not in output
-        if "landlock" in Path("/sys/kernel/security/lsm").read_text():
-            assert "Extra protection is on (Landlock" in output
         assert "• No fingerprint reader" in output and "No screen" not in output
         assert Polkit.calls() == ["io.github.mnalmahmud.pinentry-bio.unlock 0 True"]
         assert not files()
@@ -56,7 +54,7 @@ class Check(DesktopTest):
         self.check("Because of `ignore-cache-for-signing`", False, OURS + "ignore-cache-for-signing\n")
 
     def test_unreadable_gnupg_settings(self):
-        """As when SELinux or AppArmor refuses."""
+        """As when SELinux refuses."""
         self.conf.write_text(OURS)
         self.conf.chmod(0)
         self.run_check(f"✗ Can't tell whether GnuPG uses pinentry-bio, because {self.conf} can't be read", False)

@@ -57,11 +57,14 @@ impl Prompt {
 
 /// What we may do for the current key.
 #[derive(Default)]
+#[expect(clippy::struct_excessive_bools, reason = "each can change alone")]
 struct Progress {
     tried_saved: bool,
     /// The agent got the saved passphrase, and has not rejected it so far.
     returned_saved: bool,
     may_offer: bool,
+    /// The saved passphrase comes from normal pinentry's own copy, in this session.
+    is_adopted: bool,
     rejections: u32,
     /// Typed, and not rejected so far.
     typed: Option<Secret>,
@@ -92,6 +95,10 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
         store: Option<Store>,
         programs: Programs,
     ) -> Self {
+        let prompt = Prompt {
+            asker: programs.asker(b""), // until the agent says who asks, which not all can
+            ..Prompt::default()
+        };
         Self {
             agent,
             reply,
@@ -99,7 +106,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
             enabled,
             store,
             programs,
-            prompt: Prompt::default(),
+            prompt,
             progress: Progress::default(),
             command: None,
             data: Vec::new(),
@@ -121,8 +128,8 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
                     continue;
                 }
                 if assuan::is(&line, "BYE") {
-                    if self.enabled {
-                        self.offer_to_save().await;
+                    if self.enabled && self.offer_to_save().await {
+                        self.offer_to_delete_old().await;
                     }
                     self.native.send(&line).await?;
                     self.close().await;
@@ -221,16 +228,37 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
         let (Some(store), Some(key)) = (&self.store, &self.prompt.key) else {
             return Ok(false);
         };
-        if !store.contains(key) {
+        let is_saved = store.contains(key);
+        if !is_saved {
             self.progress.may_offer = store.may_save(key);
-            return Ok(false);
         }
-        if self.prompt.is_retry || self.progress.tried_saved {
+        if self.prompt.is_retry
+            || self.progress.tried_saved
+            || !is_saved && !self.progress.may_offer
+        {
             return Ok(false);
         }
         if self.programs.over_ssh() {
             tracing::info!("not asking for approval over SSH");
             return Ok(false);
+        }
+        if !is_saved {
+            let name = self.prompt.key_name();
+            let adopted = tokio::select! {
+                adopted = adopt(store, key, name.as_deref()) => adopted,
+                error = self.agent.gone() => return Err(error),
+            };
+            match adopted {
+                Ok(true) => {
+                    self.progress.is_adopted = true;
+                    self.progress.may_offer = false;
+                }
+                Ok(false) => return Ok(false),
+                Err(error) => {
+                    tracing::warn!("cannot use what normal pinentry saved: {error:#}");
+                    return Ok(false);
+                }
+            }
         }
         self.progress.tried_saved = true;
 
@@ -321,15 +349,16 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
         }
     }
 
-    /// The agent accepted the passphrase: it said `BYE` without another `SETERROR`.
-    async fn offer_to_save(&mut self) {
+    /// The agent accepted the passphrase: it said `BYE` without another `SETERROR`. Returns
+    /// whether it is newly saved.
+    async fn offer_to_save(&mut self) -> bool {
         let (Some(store), Some(key), Some(typed)) =
             (&self.store, &self.prompt.key, self.progress.typed.take())
         else {
-            return;
+            return self.progress.is_adopted && self.progress.returned_saved;
         };
         if !self.progress.may_offer || self.progress.rejections >= MAX_REJECTIONS {
-            return;
+            return false;
         }
         let name = self.prompt.key_name();
         let result = match question::ask(self.native, name.as_deref()).await {
@@ -338,16 +367,40 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
                 if saved.is_err() {
                     let _ = question::tell_not_saved(self.native).await;
                 }
-                saved.map(|()| true)
+                saved.map(|()| Choice::Save)
             }
-            Ok(Choice::Never) => store.save_never(key).await.map(|()| true),
-            Ok(Choice::NotNow) => Ok(false),
-            Err(error) => Err(error),
+            Ok(Choice::Never) => store.save_never(key).await.map(|()| Choice::Never),
+            other => other,
         };
         match result {
-            Ok(true) => store.remember(key, name.as_deref()),
-            Ok(false) => {}
-            Err(error) => tracing::error!("passphrase not saved: {error:#}"),
+            Ok(Choice::NotNow) => false,
+            Ok(choice) => {
+                store.remember(key, name.as_deref());
+                choice == Choice::Save
+            }
+            Err(error) => {
+                tracing::error!("passphrase not saved: {error:#}");
+                false
+            }
+        }
+    }
+
+    /// Normal pinentry's own copy gives less protection, and ours works now.
+    async fn offer_to_delete_old(&mut self) {
+        let (Some(store), Some(key)) = (&self.store, &self.prompt.key) else {
+            return;
+        };
+        let name = self.prompt.key_name();
+        let result = async {
+            if store.has_old(key).await?
+                && question::may_delete_old(self.native, name.as_deref()).await?
+            {
+                store.delete_old(key).await?;
+            }
+            anyhow::Ok(())
+        };
+        if let Err(error) = result.await {
+            tracing::warn!("cannot delete what normal pinentry saved: {error:#}");
         }
     }
 
@@ -361,4 +414,15 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
         })
         .await;
     }
+}
+
+/// Takes over what normal pinentry saved itself, so that it is protected and needs approval as
+/// if it had been saved here. `false` if there is nothing.
+async fn adopt(store: &Store, key: &[u8], name: Option<&str>) -> Result<bool> {
+    let Some(old) = store.load_old(key).await? else {
+        return Ok(false);
+    };
+    store.save(key, &old).await?;
+    store.remember(key, name);
+    Ok(true)
 }

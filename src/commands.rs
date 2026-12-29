@@ -5,7 +5,6 @@ use crate::{
     privilege::Privilege,
     proxy,
     report::{CANNOT_SAVE, Report, counted, explain},
-    sandbox,
     store::{Key, Store},
 };
 use anyhow::{Context as _, Result, bail, ensure};
@@ -28,10 +27,9 @@ pub async fn check(config: Result<Config>, privilege: Privilege) -> ExitCode {
         report.note("pinentry-bio is turned off in config.toml");
     }
 
-    // These need files that are out of reach inside the sandbox.
     let agent = agent_settings().map(|settings| (uses_us(&settings), reuse(&settings)));
     let pinentry = proxy::try_pinentry(&config).await;
-    let store = Store::open(privilege);
+    let store = Store::open(privilege, config.fingerprint_only);
 
     match agent {
         Ok((agent, reuse)) => {
@@ -52,14 +50,25 @@ pub async fn check(config: Result<Config>, privilege: Privilege) -> ExitCode {
         "Your passphrase window doesn't open",
         pinentry.map(|()| format!("Your passphrase window works ({})", config.pinentry)),
     );
-    // From here on as in normal use, which also shows that the rest works inside it.
-    sandbox::check(store.as_ref().ok().map(Store::folder), &report);
+    #[cfg(target_os = "linux")]
+    report_selinux(&report);
     match store {
         Ok(store) => store.report(&mut report).await,
         Err(error) => report.add(CANNOT_SAVE, Err::<&str, _>(error)),
     }
-    auth::check(&mut report).await;
+    auth::check(&mut report, config.fingerprint_only).await;
     report.finish()
+}
+
+/// Says nothing where it is off, which is fine.
+#[cfg(target_os = "linux")]
+fn report_selinux(report: &Report) {
+    let label = std::fs::read_to_string("/proc/self/attr/current").unwrap_or_default();
+    if label.contains(":pinentry_bio") {
+        report.works("SELinux is on");
+    } else if label.contains(':') {
+        report.note("SELinux protection is missing. Run install.sh again.");
+    }
 }
 
 const IN_WSL: &str = "If you use GnuPG in WSL, add this to ~/.gnupg/gpg-agent.conf there:\n        pinentry-program /mnt/c/Program Files/pinentry-bio/pinentry-bio.exe";
@@ -107,7 +116,7 @@ fn agent_settings() -> Result<HashMap<String, String>> {
         match std::fs::read_to_string(&file) {
             Ok(text) => settings.extend(parse_settings(&text)),
             Err(error) if error.kind() == ErrorKind::NotFound => (),
-            // SELinux and AppArmor only let us read the usual places.
+            // SELinux only lets us read the usual places.
             Err(error) => {
                 return Err(error).with_context(|| format!("{} can't be read", file.display()));
             }
@@ -196,8 +205,7 @@ fn duration(seconds: u64) -> String {
 }
 
 pub fn list(privilege: Privilege) -> Result<()> {
-    let store = Store::open(privilege)?;
-    let _ = sandbox::start(Some(store.folder()), None);
+    let store = Store::open(privilege, false)?;
     let keys = store.keys()?;
     if keys.is_empty() {
         println!("Nothing is saved");
@@ -233,14 +241,13 @@ fn table<'a>(keys: impl Iterator<Item = &'a Key> + Clone) -> String {
 }
 
 pub async fn forget(wanted: Option<OsString>, privilege: Privilege) -> Result<()> {
-    let store = Store::open(privilege)?;
+    let store = Store::open(privilege, false)?;
     let keys = store.keys()?;
     let ids = wanted
         .map(|wanted| identifiers(&wanted.to_string_lossy(), &keys))
         .transpose()?;
     let ids = ids.as_deref();
     let files = store.files_of(ids)?;
-    let _ = sandbox::start(Some(store.folder()), None);
     if files.is_empty() {
         let which = ids.map_or("", |_| " for this key");
         println!("Nothing is saved{which}");

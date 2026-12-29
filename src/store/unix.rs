@@ -16,8 +16,6 @@ use std::{
 };
 use zeroize::Zeroizing;
 
-pub type Folder = OwnedFd;
-
 impl Store {
     pub(super) fn exists(&self, name: &str) -> bool {
         fstatat(&self.folder, name, AtFlags::AT_SYMLINK_NOFOLLOW).is_ok()

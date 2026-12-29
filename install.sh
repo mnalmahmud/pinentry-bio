@@ -132,11 +132,18 @@ is_ours() {
     [ -n "$(group_line)" ] && [ -n "$(find "$state" -prune -type d -user root -group "$group" -perm 1770)" ]
 }
 
-profile=/etc/apparmor.d/pinentry-bio
+# Versions up to 1.3.2 added this. It would stop newer ones.
+remove_apparmor() {
+    profile=/etc/apparmor.d/pinentry-bio
+    [ -e "$profile" ] || return 0
+    apparmor_parser -R "$profile" 2>/dev/null || true
+    rm -f "$profile"
+}
 
-# Both are extra layers, so a system that refuses one still gets a working program.
+# An extra layer, so a system that refuses it still gets a working program.
 add_policy() {
     [ "$system" = Linux ] || return 0
+    remove_apparmor
     if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled; then
         module=$(mktemp -d)
         sed "s|/usr/local/bin/pinentry-bio|$target|" "$here/assets/pinentry-bio.cil" >"$module/pinentry-bio.cil"
@@ -154,21 +161,10 @@ add_policy() {
         fi
         rm -rf "$module"
     fi
-    if grep -q Y /sys/module/apparmor/parameters/enabled 2>/dev/null && command -v apparmor_parser >/dev/null 2>&1; then
-        mkdir -p /etc/apparmor.d
-        sed "s|/usr/local/bin/pinentry-bio|$target|" "$here/assets/pinentry-bio.apparmor" >"$profile"
-        apparmor_parser -r "$profile" || {
-            rm -f "$profile"
-            say "Warning: this system doesn't accept our AppArmor profile, so it goes on without that protection"
-        }
-    fi
 }
 
 remove_policy() {
-    if [ -e "$profile" ]; then
-        apparmor_parser -R "$profile" 2>/dev/null || true
-        rm -f "$profile"
-    fi
+    remove_apparmor
     if command -v semodule >/dev/null 2>&1 && semodule -l 2>/dev/null | grep -qx pinentry-bio; then
         semodule -r pinentry-bio || say "Warning: can't remove the SELinux module"
         [ ! -e "$state" ] || restorecon -RF "$state" || true

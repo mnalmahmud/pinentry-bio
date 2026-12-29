@@ -1,7 +1,9 @@
 //! What the dialogs say: which program wants which key. This helps to notice a
 //! request that was not expected, but proves nothing. A program can take any name, and can
 //! start us itself with any description.
+mod command;
 mod programs;
+mod work;
 
 pub use programs::Programs;
 use std::{
@@ -14,7 +16,8 @@ const SHELLS: [&str; 7] = ["sh", "bash", "dash", "zsh", "fish", "ksh", "login"];
 /// They start everything on a desktop, so naming them says nothing.
 const DESKTOPS: [&str; 3] = ["systemd", "gnome-shell", "plasmashell"];
 
-/// Shown as "git commit in ~/work, started by claude, wants to use your key Alice".
+/// Shown as "git commit in ~/work, started by claude, wants to use your key Alice", and below
+/// it "On main: Fix the login".
 pub struct Request<'a> {
     pub asker: &'a Asker,
     /// What it wants, such as "use your key Alice".
@@ -29,6 +32,12 @@ impl<'a> Request<'a> {
         );
         Self { asker, purpose }
     }
+
+    /// Last and on its own line, because a dialog may not have room for all.
+    pub fn work(&self) -> String {
+        let work = self.asker.work.as_ref();
+        work.map_or_default(|work| format!("\n\n{work}"))
+    }
 }
 
 impl Display for Request<'_> {
@@ -38,7 +47,8 @@ impl Display for Request<'_> {
         } else {
             ""
         };
-        write!(f, "{}{comma} wants to {}", self.asker, self.purpose)
+        write!(f, "{}{comma} wants to {}", self.asker, self.purpose)?;
+        f.write_str(&self.work())
     }
 }
 
@@ -50,6 +60,11 @@ pub struct Asker {
     starter: Option<String>,
     /// `GnuPG`'s own words if the request is from another computer or a web browser.
     pub origin: Option<String>,
+    /// Every program from the one that asked back to the first, such as "gpg < git < zsh". Only
+    /// for the log: a dialog has no room for it.
+    pub chain: String,
+    /// What git is about to sign. Only for the dialog: the log keeps no commit messages.
+    work: Option<String>,
 }
 
 impl Default for Asker {
@@ -59,6 +74,8 @@ impl Default for Asker {
             folder: None,
             starter: None,
             origin: None,
+            chain: String::new(),
+            work: None,
         }
     }
 }
@@ -94,9 +111,8 @@ impl Asker {
             .filter(|name| !DESKTOPS.contains(&&**name));
         Self {
             program,
-            folder: None,
             starter,
-            origin: None,
+            ..Self::default()
         }
     }
 }
@@ -253,10 +269,12 @@ mod tests {
             folder: Some("~/work".into()),
             starter: Some("claude".into()),
             origin: None,
+            chain: "gpg < git < claude".into(),
+            work: Some("On main: Fix it".into()),
         };
         assert_eq!(
             Request::new(&claude, Some("Alice")).to_string(),
-            "git in ~/work, started by claude, wants to use your key Alice"
+            "git in ~/work, started by claude, wants to use your key Alice\n\nOn main: Fix it"
         );
         let remote =
             "Note: Request from a remote site.\n\nPlease:\n\"Alice\"\n255-bit\n".as_bytes();

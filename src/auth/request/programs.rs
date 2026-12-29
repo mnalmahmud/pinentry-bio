@@ -1,6 +1,11 @@
 //! The programs that run, and how to find the one that asks.
-use super::{Asker, clean, is_helper, shorten};
-use std::{collections::HashMap, env, fs, iter, path::PathBuf, process::Command};
+use super::{Asker, clean, command, is_helper, shorten, work};
+use std::{
+    collections::HashMap,
+    env, fs, iter,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 #[derive(Clone, Debug, PartialEq)]
 struct Program {
@@ -17,31 +22,14 @@ pub struct Programs {
     list: HashMap<u32, Program>,
     /// Where the helpers were started, as shown to the person.
     folders: HashMap<u32, String>,
-    /// What each git was told to do. Unknown on Linux, as above.
-    commands: HashMap<u32, &'static str>,
+    /// What git, gpg and ssh were told to do. Unknown on Linux, as above.
+    commands: HashMap<u32, String>,
+    /// What git wants each helper to sign, as shown to the person.
+    work: HashMap<u32, String>,
 }
 
-/// The commands of git that can need a key. No other word of its command line is ever shown,
-/// because it could be a secret.
-const GIT: [&str; 13] = [
-    "am",
-    "cherry-pick",
-    "clone",
-    "commit",
-    "fetch",
-    "merge",
-    "pull",
-    "push",
-    "rebase",
-    "remote",
-    "revert",
-    "submodule",
-    "tag",
-];
-
 impl Programs {
-    /// Call it before opening the store and before the sandbox, which lets us see neither
-    /// list nor folders. The program that asks waits for us, so it is included.
+    /// The program that asks waits for us, so it is included.
     pub fn running() -> Self {
         let list = list();
         let home = env::home_dir().unwrap_or_default();
@@ -49,12 +37,27 @@ impl Programs {
             target_os = "linux" => own_helpers(),
             _ => list.iter().filter(|(_, it)| is_helper(&it.name)).map(|(id, _)| *id),
         };
-        let folders = helpers.filter_map(|id| Some((id, shorten(&folder_of(id)?, &home)?)));
-        Self {
-            folders: folders.collect(),
-            commands: git_commands(&list),
+        let folders: Vec<_> = helpers
+            .filter_map(|id| Some((id, folder_of(id)?)))
+            .collect();
+        let mut programs = Self {
+            commands: commands(&list),
             list,
+            ..Self::default()
+        };
+        for (id, folder) in folders {
+            let started_by_git = programs.names(id).nth(1).is_some_and(|name| name == "git");
+            if started_by_git
+                && let Some(command) = programs.detail(id, "git")
+                && let Some(work) = work::describe(&folder, &home, &command)
+            {
+                programs.work.insert(id, work);
+            }
+            if let Some(folder) = shorten(&folder, &home) {
+                programs.folders.insert(id, folder);
+            }
         }
+        programs
     }
 
     fn find(&self, id: u32) -> Option<Program> {
@@ -80,26 +83,33 @@ impl Programs {
         self.chain(id).map(|(_, name)| name)
     }
 
-    /// What the nearest git was told to do, such as "commit".
-    fn git_command(&self, id: u32) -> Option<&'static str> {
-        let (git, _) = self.chain(id).find(|(_, name)| name == "git")?;
-        if cfg!(target_os = "linux") {
-            let line = fs::read(format!("/proc/{git}/cmdline")).ok()?;
-            return git_command(String::from_utf8_lossy(&line).split('\0'));
+    /// What the nearest program with this name was told to do, such as "commit" for git.
+    fn detail(&self, id: u32, program: &str) -> Option<String> {
+        if !command::KNOWN.contains(&program) {
+            return None;
         }
-        self.commands.get(&git).copied()
+        let (found, _) = self.chain(id).find(|(_, name)| name == program)?;
+        if cfg!(target_os = "linux") {
+            let line = fs::read(format!("/proc/{found}/cmdline")).ok()?;
+            return command::detail(program, String::from_utf8_lossy(&line).split('\0'), true);
+        }
+        self.commands.get(&found).cloned()
     }
 
     /// `owner` is `GnuPG`'s option: a process number, `/`, and more.
     pub fn asker(&self, owner: &[u8]) -> Asker {
         let id = owner.split(|byte| *byte == b'/').next();
         let id: Option<u32> = id.and_then(|id| std::str::from_utf8(id).ok()?.parse().ok());
-        let mut asker = Asker::new(id.into_iter().flat_map(|id| self.names(id)));
+        let names: Vec<_> = id.into_iter().flat_map(|id| self.names(id)).collect();
+        let mut asker = Asker::new(names.iter().cloned());
+        asker.chain = names.join(" < ");
         asker.folder = id.and_then(|id| self.folders.get(&id).cloned());
-        if asker.program == "git"
-            && let Some(command) = id.and_then(|id| self.git_command(id))
-        {
-            asker.program = format!("git {command}");
+        if cfg!(windows) {
+            asker.folder = env::current_dir().ok().and_then(|folder| wsl(&folder));
+        }
+        if let Some(detail) = id.and_then(|id| self.detail(id, &asker.program)) {
+            asker.program = format!("{} {detail}", asker.program);
+            asker.work = id.and_then(|id| self.work.get(&id).cloned());
         }
         asker
     }
@@ -155,38 +165,41 @@ fn list() -> HashMap<u32, Program> {
     list.lines().filter_map(parse_ps).collect()
 }
 
-/// Asks the system once more, and only if a git runs. Not in `list`, because on macOS a name
-/// can have spaces, so nothing can come after it.
-fn git_commands(list: &HashMap<u32, Program>) -> HashMap<u32, &'static str> {
-    let gits = list.iter().filter(|(_, program)| program.name == "git");
-    let gits: Vec<_> = gits.map(|(id, _)| id.to_string()).collect();
-    if gits.is_empty() {
+/// Such as "Ubuntu", if WSL started us: Windows sees its folders as `\\wsl.localhost\Ubuntu`.
+/// A folder of Windows itself says nothing.
+fn wsl(folder: &Path) -> Option<String> {
+    let path = folder
+        .to_str()?
+        .trim_start_matches(r"\\?\UNC")
+        .trim_start_matches('\\');
+    let mut parts = path.split('\\');
+    let server = parts.next()?.to_ascii_lowercase();
+    let system = parts.next().filter(|name| !name.is_empty())?;
+    ["wsl.localhost", "wsl$"]
+        .contains(&&*server)
+        .then(|| clean(system))
+}
+
+/// Asks the system once more, and only if such a program runs. Not in `list`, because on macOS
+/// a name can have spaces, so nothing can come after it.
+fn commands(list: &HashMap<u32, Program>) -> HashMap<u32, String> {
+    let known = |program: &Program| command::KNOWN.contains(&&*program.name);
+    let running = list.iter().filter(|(_, program)| known(program));
+    let running: Vec<_> = running.map(|(id, _)| id.to_string()).collect();
+    if running.is_empty() {
         return HashMap::new();
     }
     let lines = Command::new("/bin/ps")
-        .args(["-ww", "-o", "pid=", "-o", "args=", "-p", &gits.join(",")])
+        .args(["-ww", "-o", "pid=", "-o", "args=", "-p", &running.join(",")])
         .output();
     let lines = lines.map_or_default(|lines| lines.stdout);
     let lines = String::from_utf8_lossy(&lines);
     let commands = lines.lines().filter_map(|line| {
         let mut words = line.split_whitespace();
-        Some((words.next()?.parse().ok()?, git_command(words)?))
+        let id = words.next()?.parse().ok()?;
+        Some((id, command::detail(&list.get(&id)?.name, words, false)?))
     });
     commands.collect()
-}
-
-/// From git's command line: its own name, options, then what to do.
-fn git_command<'a>(mut words: impl Iterator<Item = &'a str>) -> Option<&'static str> {
-    words.next();
-    loop {
-        match words.next()? {
-            "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace" | "--config-env" => {
-                words.next();
-            }
-            option if option.starts_with('-') => {}
-            word => return GIT.into_iter().find(|command| *command == word),
-        }
-    }
 }
 
 /// Only this user's, because the system hides the folders of all others.
@@ -311,25 +324,6 @@ mod tests {
         assert_eq!(parse_ps("x"), None);
     }
 
-    #[test]
-    fn shows_only_known_git_commands() {
-        for (line, command) in [
-            ("git commit -m secret", Some("commit")),
-            (
-                "/usr/bin/git -C tag -c a.b=c --no-pager rebase -i",
-                Some("rebase"),
-            ),
-            ("git --git-dir=/x tag -s v1", Some("tag")),
-            ("git secret commit", None),
-            ("git -c a.b=secret word commit", None),
-            ("git -c", None),
-            ("git", None),
-            ("", None),
-        ] {
-            assert_eq!(git_command(line.split(' ')), command, "{line}");
-        }
-    }
-
     /// With real programs, as `ps` or Linux itself reports them.
     #[cfg(unix)]
     #[test]
@@ -372,8 +366,9 @@ mod tests {
             started.wait()?;
         }
         assert_eq!(commit.program, "git commit");
+        assert!(commit.chain.starts_with("git < "), "{}", commit.chain);
         assert_ne!(ours, Asker::default());
-        assert_eq!(theirs.folder, shorten(&work, std::path::Path::new("/none")));
+        assert_eq!(theirs.folder, shorten(&work, Path::new("/none")));
         assert!(theirs.folder.is_some() && ours.folder.is_none());
         assert_eq!(
             (theirs.program, theirs.starter),
@@ -383,6 +378,24 @@ mod tests {
             assert_eq!(programs.asker(unclear.as_bytes()), Asker::default());
         }
         Ok(())
+    }
+
+    #[test]
+    fn names_the_wsl_system() {
+        for (folder, system) in [
+            (
+                r"\\wsl.localhost\Ubuntu-24.04\home\al",
+                Some("Ubuntu-24.04"),
+            ),
+            (r"\\wsl.localhost\Debian\", Some("Debian")),
+            (r"\\WSL$\Arch<x>", Some("Arch(x)")),
+            (r"\\?\UNC\wsl.localhost\Debian", Some("Debian")),
+            (r"\\server\share\x", None),
+            (r"\\wsl.localhost\", None),
+            (r"C:\wsl.localhost\x", None),
+        ] {
+            assert_eq!(wsl(Path::new(folder)).as_deref(), system, "{folder}");
+        }
     }
 
     #[test]

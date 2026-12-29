@@ -1,5 +1,5 @@
-"""Four processes: "claude" starts "sh", which starts "git commit" in /usr/share, which starts
-"gpg". Prints the last one's number."""
+"""Four processes: "claude" starts "sh", which starts "git commit" in /usr/share or $WORK,
+which starts "gpg". Prints the last one's number."""
 import os, sys, time
 
 is_git = sys.argv[1:] == ["commit"]
@@ -9,7 +9,7 @@ for name in ("git", "gpg") if is_git else ("claude", "sh", "git"):
         os.execv(sys.executable, ["git", "-c", code, "commit"])
     open("/proc/self/comm", "w").write(name)
     if name == "sh":
-        os.chdir("/usr/share")
+        os.chdir(os.environ.get("WORK", "/usr/share"))
     if name != "gpg" and os.fork():
         os.wait()
         os._exit(0)

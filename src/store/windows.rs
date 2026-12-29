@@ -28,8 +28,6 @@ use std::{
     time::Duration,
 };
 
-pub type Folder = PathBuf;
-
 /// The number of our key in Hello. Useless without the person.
 const HELLO: &str = "hello.key";
 /// For each question while saving.
@@ -47,7 +45,7 @@ pub struct Store {
 }
 
 impl Store {
-    pub fn open(_: Privilege) -> Result<Self> {
+    pub fn open(_: Privilege, _fingerprint_only: bool) -> Result<Self> {
         let folder = folder(&FOLDERID_LocalAppData)?.join("pinentry-bio");
         fs::create_dir_all(&folder)
             .with_context(|| format!("cannot create {}", folder.display()))?;
@@ -93,6 +91,19 @@ impl Store {
             Answer::Refused => Ok(Loaded::Refused),
             Answer::Gone => unreadable(anyhow::anyhow!("its key was deleted from Windows Hello")),
         }
+    }
+
+    /// Windows' pinentries save nothing themselves.
+    pub async fn has_old(&self, _: &[u8]) -> Result<bool> {
+        Ok(false)
+    }
+
+    pub async fn load_old(&self, _: &[u8]) -> Result<Option<Secret>> {
+        Ok(None)
+    }
+
+    pub async fn delete_old(&self, _: &[u8]) -> Result<()> {
+        Ok(())
     }
 
     /// Asks once, and the first time more often: see `new_key`.

@@ -5,6 +5,8 @@ Unlock your GPG and SSH keys with a fingerprint or your login password, instead 
 You type a passphrase once and choose **Save**. The next time GnuPG needs it, you see who is asking and approve it:
 
 > git commit in ~/work/shop, started by code, wants to use your key Alice
+>
+> On main: Fix the login page
 
 If you refuse, or anything goes wrong, you type the passphrase as usual.
 
@@ -16,6 +18,8 @@ If you refuse, or anything goes wrong, you type the passphrase as usual.
 | DragonFly BSD | Fingerprint or login password | Desktop keyring, else a protected folder |
 | macOS on Apple silicon | Touch ID, Apple Watch or login password | The Mac's security chip |
 | Windows 11 24H2 or newer, and WSL | Windows Hello: fingerprint, face or PIN | Windows Hello |
+
+Not everything works on every system: see [the differences](#differences-between-systems).
 
 ## Install
 
@@ -103,6 +107,15 @@ Add your finger in your desktop's settings or with `fprintd-enroll`. If you are 
 | Fedora | `sudo dnf install fprintd-pam && sudo authselect enable-feature with-fingerprint` |
 | Others | See [fprint in the Arch Wiki](https://wiki.archlinux.org/title/Fprint) |
 
+### Fingerprint only
+
+Your login password also approves, so whoever knows it can use your keys. To allow only your fingerprint, set `fingerprint_only = true` in the [settings](#settings). If the reader breaks, you type the key's own passphrase.
+
+- What you save while this is on stays that way, even if somebody changes the setting. To undo it, use `--forget`.
+- **On a Mac**, the security chip itself refuses the password, and the Apple Watch. After you add or remove a finger, you type each passphrase once and save it again. For what you saved before turning this on, use `--forget` and save it again.
+- **On Linux and the BSDs**, a notification asks for your finger. Close it to type the passphrase instead. This is weaker than on a Mac: whoever knows your password can usually add a finger too.
+- **On Windows** this does nothing, because Windows Hello always accepts its PIN too.
+
 ### SSH keys
 
 GnuPG can also hold your SSH keys. On Linux, macOS and the BSDs:
@@ -118,13 +131,13 @@ GnuPG can also hold your SSH keys. On Linux, macOS and the BSDs:
 
 ### Settings
 
-You can turn pinentry-bio off, choose another passphrase window or get more logs. Copy [config.toml](assets/config.toml) to `~/.config/pinentry-bio/config.toml`, or on Windows to `%APPDATA%\pinentry-bio\config.toml`, and change it there.
+You can turn pinentry-bio off, allow only your fingerprint, choose another passphrase window or get more logs. Copy [config.toml](assets/config.toml) to `~/.config/pinentry-bio/config.toml`, or on Windows to `%APPDATA%\pinentry-bio\config.toml`, and change it there.
 
 ## Security
 
-Saved passphrases are always encrypted. Other users cannot read them, and neither can your other programs. Every time one is used, the system log says for which key, which program, and in which folder.
+Saved passphrases are always encrypted. Other users cannot read them, and neither can your other programs. Every time one is used, the system log says for which key, which program, in which folder, and what started that program.
 
-- **Cancel any approval you didn't expect**, and the passphrase window that opens after it. The program's name and folder help you notice one, but malware can lie about them. On Windows and DragonFly BSD, and for SSH keys on FreeBSD, it says just "GnuPG".
+- **Cancel any approval you didn't expect**, and the passphrase window that opens after it. The program's name, folder and commit message help you notice one, but malware can lie about them. [Not every system](#differences-between-systems) can say who asks.
 - **Encrypt your disk.** Without a TPM or a keyring, a thief with your disk could read what you saved. A thief with the whole computer could also use its TPM.
 - **Never add anyone to the `pinentry-bio` group.** Their saved passphrases would lose their protection.
 - **Use a security key**, such as a YubiKey, for the keys that matter most. Malware running as you can still watch or trick you.
@@ -132,6 +145,23 @@ Saved passphrases are always encrypted. Other users cannot read them, and neithe
 To read the log, run `sudo journalctl -t pinentry-bio`. Without systemd, look in `/var/log/auth.log`, `authlog` or `secure`. On a Mac, run `/usr/bin/log show --last 1d --predicate 'eventMessage CONTAINS "returning the saved passphrase"'`. On Windows, open Event Viewer > Windows Logs > Application.
 
 [DEVELOPMENT.md](DEVELOPMENT.md#what-it-cannot-stop) lists everything it cannot stop.
+
+## Differences between systems
+
+| | Linux | FreeBSD | OpenBSD | DragonFly BSD | macOS | Windows |
+| --- | --- | --- | --- | --- | --- | --- |
+| Says which program asks, and where | Yes | Yes, but not for SSH keys | Yes | No, only "GnuPG" | Yes | No, only "GnuPG", and which WSL system |
+| Shows git's branch and commit message | Yes | Yes | Yes | No | Yes, except in folders macOS protects, such as Documents | No |
+| A chip protects what you saved | With a TPM | With a TPM | No | No | Yes | Windows Hello decides |
+| [Fingerprint only](#fingerprint-only) | Yes | Yes | Yes | Yes | Yes, enforced by the chip | No |
+| Changed fingerprints lock what you saved | No | No | No | No | With fingerprint only | No |
+| Protected from future quantum computers | Yes | Yes | Yes | Yes | From macOS 26 | Yes |
+| [Uses passphrases saved before](#passphrases-saved-before) | Yes | Yes | Yes | Yes | Yes | Nothing to use |
+| Keeps even other programs of root out | With SELinux | No | No | No | No | No |
+
+## Passphrases saved before
+
+If your passphrase window already saved a passphrase in your desktop keyring or, with pinentry-mac, in your Keychain, you don't need to type it again. The first time you approve it, pinentry-bio takes it over and asks whether to delete that old copy, which other programs may be able to read. On a Mac, macOS first asks whether pinentry-bio may read it. `pinentry-bio --check` says how many are left.
 
 ## Problems
 

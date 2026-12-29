@@ -1,9 +1,10 @@
 //! One file per entry. The key that opens it, or the passphrase itself, may be elsewhere.
 use super::{
-    Loaded,
+    Loaded, finger,
     format::{self, Entry, Owner, Sealed, Storage},
     hash,
     keyring::{self, Keyring},
+    old_copies,
     tpm::Tpm,
     unix::{check_private, permissions, served_user},
 };
@@ -42,13 +43,14 @@ pub const fn is_protected() -> bool {
 
 pub struct Store {
     pub(super) folder: OwnedFd,
+    fingerprint_only: bool,
     owner: Owner,
     tpm: Tpm,
 }
 
 impl Store {
     /// The folder and the TPM stay open, so our group is not needed again.
-    pub fn open(privilege: Privilege) -> Result<Self> {
+    pub fn open(privilege: Privilege, fingerprint_only: bool) -> Result<Self> {
         // Before our group is active, but it must be given up also if this fails.
         let user = served_user();
         // `DragonFly` lists the active group too, as if this user were in it.
@@ -60,7 +62,12 @@ impl Store {
             };
             let folder = open_own(group, &groups?, &owner)?;
             let tpm = Tpm::open();
-            Ok(Self { folder, owner, tpm })
+            Ok(Self {
+                folder,
+                fingerprint_only,
+                owner,
+                tpm,
+            })
         })
     }
 
@@ -74,6 +81,12 @@ impl Store {
             } else {
                 report.add("Can't use the TPM chip", result);
             }
+        }
+        let old = Keyring::connect(false).await.ok().flatten();
+        if let Some(keyring) = old
+            && let Ok(count @ 1..) = keyring.count_old(None).await
+        {
+            old_copies(report, count, "keyring");
         }
         if !matches!(tpm, Tpm::Ready(_)) {
             report.add(
@@ -90,7 +103,9 @@ impl Store {
     /// Asks the person first, and may then show the keyring's unlock dialog. An error means
     /// "not now": the entry may still be fine.
     pub async fn load(&self, id: &[u8], request: &Request<'_>, limit: Duration) -> Result<Loaded> {
-        if !auth::approve(request, limit).await? {
+        // Also as it was when this was saved: other programs can change the settings.
+        let fingerprint_only = self.fingerprint_only || self.exists(&finger(id));
+        if !auth::approve(request, limit, fingerprint_only).await? {
             return Ok(Loaded::Refused);
         }
         let unreadable = |error| Ok(Loaded::Unreadable(error));
@@ -121,6 +136,29 @@ impl Store {
         passphrase.map_or_else(unreadable, |passphrase| Ok(Loaded::Passphrase(passphrase)))
     }
 
+    /// Whether normal pinentry saved this key's passphrase itself, where every program can read it.
+    pub async fn has_old(&self, id: &[u8]) -> Result<bool> {
+        let (Some(keyring), Ok(id)) = (Keyring::connect(false).await?, str::from_utf8(id)) else {
+            return Ok(false);
+        };
+        Ok(keyring.count_old(Some(id)).await? > 0)
+    }
+
+    pub async fn load_old(&self, id: &[u8]) -> Result<Option<Secret>> {
+        match (Keyring::connect(false).await?, str::from_utf8(id)) {
+            (Some(keyring), Ok(id)) => keyring.load_old(id).await,
+            _ => Ok(None),
+        }
+    }
+
+    pub async fn delete_old(&self, id: &[u8]) -> Result<()> {
+        if let Some(keyring) = Keyring::connect(false).await? {
+            let gone = keyring.delete_old(str::from_utf8(id)?).await?;
+            ensure!(gone, "the keyring wants to ask first");
+        }
+        Ok(())
+    }
+
     /// The version of this entry's keyring item, if it has one.
     fn keyring_version(&self, id: &[u8]) -> Option<String> {
         let file = self.read(&hash(id)).ok()?;
@@ -133,6 +171,10 @@ impl Store {
     pub async fn save(&self, id: &[u8], passphrase: &[u8]) -> Result<()> {
         let name = hash(id);
         let old = self.keyring_version(id);
+        if self.fingerprint_only {
+            auth::can_ask_for_finger().await?;
+            self.write(&finger(id), b"")?;
+        }
         let key = format::new_key()?;
         let seal = |storage, stored: &[u8]| {
             format::seal(&self.owner, id, passphrase, &key, storage, stored)
@@ -154,6 +196,10 @@ impl Store {
         } else {
             self.write_whole(&name, seal(Storage::Folder, &*key)?)?;
         }
+        // Only now, so that the entry before this one never opened with less.
+        if !self.fingerprint_only {
+            self.remove(&[finger(id)])?;
+        }
         if let Some(old) = old
             && let Ok(Some(keyring)) = Keyring::connect(false).await
         {
@@ -172,6 +218,7 @@ impl Store {
     pub async fn delete(&self, id: &[u8]) -> Result<()> {
         let in_keyring = self.keyring_version(id).is_some();
         self.remove_entry(id)?;
+        self.remove(&[finger(id)])?;
         // Without the file, a leftover item is useless, so failing here is no error.
         if in_keyring && let Ok(Some(keyring)) = Keyring::connect(false).await {
             let _ = keyring.delete(Some(&hash(id)), None).await;
@@ -252,7 +299,5 @@ fn open_own(group: Option<Gid>, groups: &[Gid], user: &Owner) -> Result<OwnedFd>
     let own = openat(&parent, name.as_str(), flags, Mode::empty())
         .with_context(|| format!("it can't open {path}"))?;
     check_private(&own, &path)?;
-    #[cfg(target_os = "openbsd")]
-    crate::sandbox::allow(path.as_ref())?;
     Ok(own)
 }

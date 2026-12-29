@@ -2,13 +2,13 @@
 import signal
 import time
 
-from helpers import desktop
+from helpers import desktop, private
 from helpers.agent import typed, wait_until
-from helpers.desktop import Agent, DesktopTest, Polkit, check, drain, files, returns, save, shared, types
+from helpers.desktop import Agent, DesktopTest, Polkit, check, drain, files, forget, returns, save, shared, types
 
 folder = shared / "reader"
 script, log = folder / "script", folder / "log"
-REQUEST = "GnuPG wants to use your key key"
+REQUEST = "GnuPG wants to use your key key  To type the passphrase instead, close this."
 TOUCH = f"Notify 0 Touch the fingerprint reader: {REQUEST}"
 AGAIN = f"Notify 7 Not recognized. Try again.: {REQUEST}"
 START, STOP = "VerifyStart any", "VerifyStop"
@@ -22,6 +22,63 @@ def setUpModule():
 
 def noted():
     return drain(log).splitlines()
+
+
+class FingerprintOnly(DesktopTest):
+    """Polkit would approve in all of these, but it also accepts the password."""
+
+    def setUp(self):
+        super().setUp()
+        script.write_text("verify-match")
+        settings = private.config.read_text()
+        self.addCleanup(private.config.write_text, settings)
+        self.set = lambda on: private.config.write_text(settings + f"fingerprint_only = {on}\n".lower())
+        self.set(True)
+        noted()
+
+    def needs_a_finger(self):
+        script.write_text("verify-no-match " * 3)
+        types()
+        script.write_text("verify-match")
+        returns()
+        assert noted().count(START) == 4 and not Polkit.calls()
+
+    def test_stays_so_after_changing_the_setting(self):
+        save()
+        self.needs_a_finger()
+        self.set(False)
+        self.needs_a_finger()
+        forget("n/KEY")
+        assert not files()
+        save()
+        returns()
+        assert len(Polkit.calls()) == 1 and not noted()
+
+    def test_also_for_what_was_saved_before(self):
+        self.set(False)
+        save()
+        self.set(True)
+        self.needs_a_finger()
+
+    def test_closing_the_notification(self):
+        save()
+        script.write_text("close")
+        start = time.monotonic()
+        agent = types()
+        assert time.monotonic() - start < 5 and "the notification was closed" in agent.noted()
+        assert STOP in noted() and files()
+
+    def test_without_a_finger_nothing_is_saved(self):
+        for steps, why in (("NoSuchDevice", "there is no fingerprint reader"), ("NoEnrolledPrints", "you haven't added a finger yet")):
+            script.write_text(steps)
+            save(fails=True)
+            assert not files()
+            assert f"✗ `fingerprint_only` can't work, because {why}\n" in check()
+
+    def test_check(self):
+        assert "✓ Only your fingerprint can approve\n" in check()
+        assert "no program here shows notifications" in check(DBUS_SESSION_BUS_ADDRESS="")
+        assert not Polkit.calls() and not noted()
 
 
 class Fingerprint(DesktopTest):

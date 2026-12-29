@@ -11,6 +11,8 @@ use tracing::level_filters::LevelFilter;
 pub struct Config {
     pub enabled: bool,
     pub pinentry: String,
+    /// The login password no longer approves. No effect on Windows, where the PIN always does.
+    pub fingerprint_only: bool,
     #[serde(deserialize_with = "level")]
     pub log_level: LevelFilter,
     /// These are the defaults, because the user's settings cannot be read. They may have
@@ -34,6 +36,7 @@ impl Default for Config {
                 "pinentry"
             }
             .into(),
+            fingerprint_only: false,
             log_level: LevelFilter::ERROR,
             is_broken: false,
         }

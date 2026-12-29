@@ -24,10 +24,7 @@ pub enum Choice {
 
 pub async fn ask(native: &mut Native, key: Option<&str>) -> Result<Choice> {
     let flavor = command(native, b"GETINFO flavor\n").await?.1;
-    let what = key.map_or_else(
-        || "this passphrase".into(),
-        |key| format!("the passphrase for {key}").replace('%', "%25"),
-    );
+    let what = passphrase_of(key);
     let text = format!("SETDESC Save {what}?%0ANext time, just use {APPROVAL}.\n");
     let text = text.as_bytes();
     // GNOME's pinentry ignores the third button.
@@ -56,6 +53,29 @@ pub async fn ask(native: &mut Native, key: Option<&str>) -> Result<Choice> {
     })
 }
 
+/// After normal pinentry's own copy came to us. `false` also if nobody answers.
+pub async fn may_delete_old(native: &mut Native, key: Option<&str>) -> Result<bool> {
+    let what = passphrase_of(key);
+    let place = if cfg!(target_os = "macos") {
+        "Keychain"
+    } else {
+        "keyring"
+    };
+    let text = format!(
+        "SETDESC Delete the old copy of {what}?%0AThis window once saved it in your {place}, where \
+         other programs may read it. pinentry-bio now keeps its own protected copy.\n"
+    );
+    show(native, text.as_bytes(), b"_Delete", b"_Keep", None).await?;
+    Ok(confirm(native).await? == Answer::Ok)
+}
+
+fn passphrase_of(key: Option<&str>) -> String {
+    key.map_or_else(
+        || "this passphrase".into(),
+        |key| format!("the passphrase for {key}").replace('%', "%25"),
+    )
+}
+
 /// Our own errors go to a log that nobody sees.
 pub async fn tell_not_saved(native: &mut Native) -> Result<()> {
     let text =
@@ -80,7 +100,7 @@ async fn show(
     }
     let limit = format!("SETTIMEOUT {}\n", LIMIT.as_secs());
     command(native, limit.as_bytes()).await?;
-    command(native, b"SETTITLE Save passphrase\n").await?;
+    command(native, b"SETTITLE pinentry-bio\n").await?;
     command(native, text).await?;
     command(native, &button(b"SETOK ", ok)).await?;
     command(native, &button(b"SETCANCEL ", cancel)).await?;

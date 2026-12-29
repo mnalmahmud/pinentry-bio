@@ -1,24 +1,13 @@
 #!/bin/sh
 # Runs linux.py in a throwaway virtual machine, with the system's own kernel, the files
-# of a container image, and an emulated TPM. The kernel matters: some do not enforce
-# AppArmor's D-Bus rules. Needs podman, qemu, swtpm and /dev/kvm, not root.
-# Usage: vm.sh fedora|ubuntu
+# of a container image, and an emulated TPM. Needs podman, qemu, swtpm and /dev/kvm, not root.
 set -eu
 cd "$(dirname "$0")/../.."
-name=$1
-common="systemd fprintd sudo python3 gnome-keyring e2fsprogs"
-case $name in
-    fedora)
-        from=registry.fedoraproject.org/fedora:45 lsm=selinux
-        get="dnf -y -q install $common selinux-policy-targeted policycoreutils setools-console libselinux-utils systemd-udev systemd-pam polkit dbus-broker gnupg2 pinentry util-linux util-linux-script passwd shadow-utils python3-dbus procps-ng kernel-core dracut"
-        # shellcheck disable=SC2016 # the image's shell expands it
-        kernel='dracut -q --no-hostonly --kver "$(ls /lib/modules)" /boot/start-initrd && cp /lib/modules/*/vmlinuz /boot/start-kernel' ;;
-    ubuntu)
-        from=docker.io/library/ubuntu:26.04 lsm=apparmor
-        kernel='cp /boot/initrd.img-* /boot/start-initrd && cp /boot/vmlinuz-* /boot/start-kernel'
-        get="apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends $common apparmor systemd-sysv udev polkitd dbus dbus-user-session libpam-systemd gnupg pinentry-curses python3-dbus procps linux-image-virtual initramfs-tools" ;;
-    *) echo "unknown: $name" >&2; exit 2 ;;
-esac
+name=fedora
+from=registry.fedoraproject.org/fedora:45
+get="dnf -y -q install systemd fprintd sudo python3 gnome-keyring e2fsprogs selinux-policy-targeted policycoreutils setools-console libselinux-utils systemd-udev systemd-pam polkit dbus-broker gnupg2 pinentry util-linux util-linux-script passwd shadow-utils python3-dbus procps-ng kernel-core dracut"
+# shellcheck disable=SC2016 # the image's shell expands it
+kernel='dracut -q --no-hostonly --kver "$(ls /lib/modules)" /boot/start-initrd && cp /lib/modules/*/vmlinuz /boot/start-kernel'
 work=$(mktemp -d "${TMPDIR:-/tmp}/pbio-vm.XXXXXX")
 trap 'kill $(cat "$work/tpm.pid" 2>/dev/null) 2>/dev/null || true; rm -rf "$work"' EXIT
 
@@ -61,12 +50,10 @@ boot() {
     timeout "${LIMIT:-400}" qemu-system-x86_64 -enable-kvm -cpu host -smp 2 -m 2G -nic none -display none -no-reboot \
         -serial stdio -monitor none -drive "file=$work/disk,format=raw,if=virtio,cache=unsafe" \
         -chardev "socket,id=tpm,path=$work/tpm.sock" -tpmdev emulator,id=tpm,chardev=tpm -device tpm-crb,tpmdev=tpm \
-        -kernel "$work/start-kernel" -initrd "$work/start-initrd" -append "root=/dev/vda rw console=ttyS0 quiet lsm=landlock,yama,$lsm $*" </dev/null
+        -kernel "$work/start-kernel" -initrd "$work/start-initrd" -append "root=/dev/vda rw console=ttyS0 quiet lsm=yama,selinux $*" </dev/null
 }
-if [ "$lsm" = selinux ]; then
-    # Also checks the policy for confined users, whom the machine does not have.
-    podman run --rm "pbio-vm-$name" /src/tests/system/selinux.sh
-    boot selinux=1 enforcing=0 init=/src/label | grep labelled
-fi
-boot selinux=1 enforcing=1 apparmor=1 systemd.unit=multi-user.target | tee "$work/log"
+# Also checks the policy for confined users, whom the machine does not have.
+podman run --rm "pbio-vm-$name" /src/tests/system/selinux.sh
+boot selinux=1 enforcing=0 init=/src/label | grep labelled
+boot selinux=1 enforcing=1 systemd.unit=multi-user.target | tee "$work/log"
 grep -q 'linux: passed' "$work/log"

@@ -31,6 +31,10 @@ class Agent(agent.Agent):
         self.ask("SETTIMEOUT 3")
 
 
+def check(program=installed):
+    return run(program, "--check", "--config", config, ok=None, env=env)
+
+
 def in_keychain(key):
     account = hashlib.sha256(key.encode()).hexdigest()
     return account in run("security", "find-generic-password", "-s", "pinentry-bio", "-a", account, ok=None)
@@ -39,14 +43,16 @@ def in_keychain(key):
 # As built it lacks the Hardened Runtime, so it saves nothing.
 Agent.types(built, key="n/MAC")
 assert not in_keychain("n/MAC")
-assert "✗ Can't save passphrases, because pinentry-bio isn't fully installed" in run(built, "--check", "--config", config, ok=None, env=env)
+assert "✗ Can't save passphrases, because pinentry-bio isn't fully installed" in check(built)
 
 print(run("sudo", installer, built), end="")
 run("codesign", "--verify", "--strict", installed)
-output = run(installed, "--check", "--config", config, ok=None, env=env)
+output = check()
 print(output, end="")
 assert "✓ Your login Keychain works, with 0 saved passphrases" in output
 assert "✓ Only this Mac's security chip can open your saved passphrases" in output, output
+if int(run("sw_vers", "-productVersion").split(".")[0]) >= 26:
+    assert "✓ New ones are also protected from future quantum computers" in output, output
 
 # Another program cannot run its code inside the installed one, except on Macs without this
 # protection, such as GitHub's.
@@ -96,9 +102,21 @@ output = ask_over_ssh(real)
 assert output.count("Typed-in-the-terminal") == 1, output
 print("SSH: asks in the terminal")
 
+# GitHub's Macs have no Touch ID. Then nothing is saved, instead of accepting the password.
+if "Touch ID or" not in check():
+    settings = config.read_text()
+    config.write_text(settings + "fingerprint_only = true\n")
+    output = check()
+    assert "✗ `fingerprint_only` can't work" in output, output
+    assert "Your login password still opens 1 saved passphrase" in output, output
+    Agent.save(key="n/FINGER", fails=True)
+    assert not in_keychain("n/FINGER")
+    config.write_text(settings)
+    print("fingerprint_only: saves nothing without Touch ID")
+
 # Upgrading keeps it.
 run("sudo", installer, built)
-assert "works, with 1 saved passphrase\n" in run(installed, "--check", "--config", config, ok=None, env=env)
+assert "works, with 1 saved passphrase\n" in check()
 
 never = Agent(key="n/NEVER", pins=["right"], confirms="third")
 never.getpin()

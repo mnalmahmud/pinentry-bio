@@ -1,7 +1,9 @@
 """The real Polkit: its dialog names the program and the key. Only the dialog program is ours."""
 import ast
+import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 from helpers import desktop
@@ -25,9 +27,9 @@ class RealPolkit(DesktopTest):
         self.addCleanup(desktop.stop, polkit)
         wait_until(lambda: works(*PING))
 
-    def shown(self):
+    def shown(self, **env):
         """What the dialog says when a saved passphrase is needed."""
-        with git() as owner:
+        with git(**env) as owner:
             agent = Agent(pins=["typed"], options=(CACHE, owner))
         agent.ask("SETDESC Unlock:%0A%22$(user) <a@b.c>%22%0A255-bit key, ID 12AB,%0Acreated today")
         dialog = subprocess.Popen([sys.executable, "-c", (tests / "fakes/dialog.py").read_text(), str(agent.process.pid)],
@@ -44,6 +46,13 @@ class RealPolkit(DesktopTest):
         self.start()
         save()
         assert self.shown() == "git commit in /usr/share, started by claude, wants to use your key $(user) (a@b.c)"
+        with tempfile.TemporaryDirectory() as work:
+            os.chmod(work, 0o755)
+            Path(work, ".git").mkdir()
+            Path(work, ".git/HEAD").write_text("ref: refs/heads/main\n")
+            Path(work, ".git/COMMIT_EDITMSG").write_text("Fix $(user) <b>\n")
+            first, second = self.shown(WORK=work).split("\n\n")
+        assert first.startswith("git commit in /tmp/") and second == "On main: Fix $(user) (b)"
 
     def test_someone_who_came_after_the_installation_gets_the_policys_text(self):
         text = policy.read_text()

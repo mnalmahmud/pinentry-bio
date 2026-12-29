@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 
 from helpers import desktop, private
-from helpers.agent import CACHE, typed
+from helpers.agent import CACHE, run, typed
 from helpers.desktop import (APPROVED, Agent, DesktopTest, GnuPG, Polkit, bob, check, damage, delete_files, files,
                              git, program, returns, save, saved_keys, types)
 from helpers.private import fake
@@ -139,7 +139,7 @@ class Returning(DesktopTest):
         with git() as owner:
             returns(options=(CACHE, owner))
         assert Polkit.said() == "git commit in /usr/share, started by claude, wants to use your key key"
-        assert log.next().endswith(b" key n/KEY to git commit in /usr/share, started by claude")
+        assert b" key n/KEY to git commit in /usr/share, started by claude (gpg < git < sh < claude < " in log.next()
 
     def test_the_dialog_and_the_log_say_that_another_computer_asks(self):
         log = SystemLog(self)
@@ -298,6 +298,30 @@ class WithGnuPG(DesktopTest):
         said = Polkit.said()
         assert said.endswith(" (Request from a remote site) wants to use your key test@example.invalid") \
             or said.endswith(" (Request from a remote site), wants to use your key test@example.invalid"), said
+
+    def test_the_dialog_names_the_branch_and_the_commit(self):
+        """With the real git, which writes them down before it signs."""
+        assert self.gnupg.sign("right", "ok") == (True, 1, 1)
+        shop, extra = self.gnupg.root / "shop", self.gnupg.root / "extra"
+        options = ("user.name=Alice", "user.email=a@b.c", "user.signingkey=test@example.invalid")
+        git = ["git", *(word for option in options for word in ("-c", option)), "-C"]
+        run("git", "init", "--quiet", "--initial-branch=main", shop, **self.gnupg.user())
+
+        def said(folder, *arguments):
+            self.gnupg.stop()
+            run(*git, folder, *arguments, **self.gnupg.user())
+            assert Polkit.calls() == [APPROVED]
+            first, _, work = Polkit.said().partition("\n\n")
+            assert first.startswith(f"git {arguments[0]} in {folder}"), first
+            return work
+
+        commit = ("commit", "-S", "--quiet", "--allow-empty", "-m")
+        assert said(shop, *commit, "Fix the <login>\n\nMore about it") == "On main: Fix the (login)"
+        run(*git, shop, "worktree", "add", "--quiet", "-b", "other", extra, **self.gnupg.user())
+        assert said(extra, *commit, "Try it") == "On other: Try it"
+        assert said(shop, "tag", "-s", "v1", "-m", "Version 1") == "On main"
+        run(*git, shop, "checkout", "--quiet", "--detach", **self.gnupg.user())
+        assert said(shop, *commit, "Between") == "Commit message: Between"
 
     def test_the_same_key_for_ssh_is_kept_apart(self):
         assert self.gnupg.sign("right", "ok") == (True, 1, 1)

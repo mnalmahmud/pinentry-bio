@@ -15,8 +15,7 @@ cfg_select! {
 }
 
 use crate::{
-    auth::request::Programs, config::Config, privilege::Privilege, sandbox, secret::Secret,
-    store::Store,
+    auth::request::Programs, config::Config, privilege::Privilege, secret::Secret, store::Store,
 };
 use agent::Agent;
 use anyhow::{Context as _, Result, bail, ensure};
@@ -38,7 +37,6 @@ pub async fn serve(config: &Config, args: &[OsString], privilege: Privilege) -> 
     let (mut output, input, unread) = system::pipes()?;
     let stopped = system::stopped()?;
 
-    // The sandbox hides the other programs, and OpenBSD starts none once the folder is open.
     let programs = Programs::running();
     let mut native = match start(config, args, programs.over_ssh()) {
         Ok(native) => native,
@@ -49,10 +47,6 @@ pub async fn serve(config: &Config, args: &[OsString], privilege: Privilege) -> 
     };
     // After starting pinentry, which must not see the folder or our group.
     let store = open_store(config, privilege);
-    match sandbox::start(store.as_ref().map(Store::folder), native.child.id()) {
-        Ok(on) => tracing::debug!("{on}"),
-        Err(error) => tracing::info!("no sandbox: {error:#}"),
-    }
     let result = tokio::select! {
         result = async {
             match greeting(&mut native).await {
@@ -77,7 +71,7 @@ fn open_store(config: &Config, privilege: Privilege) -> Option<Store> {
         privilege.with_group(|_| ());
         return None;
     }
-    Store::open(privilege)
+    Store::open(privilege, config.fingerprint_only)
         .inspect_err(|error| tracing::warn!("nothing will be saved: {error:#}"))
         .ok()
 }

@@ -4,6 +4,7 @@ import time
 from pathlib import Path
 
 from helpers import desktop
+from helpers.agent import typed
 from helpers.desktop import (Agent, DesktopTest, GnuPG, Polkit, check, drain, files, forget, returns, save, shared,
                              storage, types)
 
@@ -183,3 +184,66 @@ class Clearing(KeyringTest):
         mode.write_text("asks-to-delete")
         assert "still has encrypted copies" in forget()
         assert not files() and len(stored()) == 1 and "Prompt" not in drain(log)
+
+
+class OldCopies(KeyringTest):
+    """What normal pinentry saved itself, before pinentry-bio."""
+
+    def setUp(self):
+        super().setUp()
+        self.put("right")
+
+    def put(self, passphrase, key="n/KEY"):
+        attributes = {"xdg:schema": "org.gnupg.Passphrase", "stored-by": "GnuPG Pinentry", "keygrip": key}
+        items.write_text(json.dumps({"77": {"attributes": attributes, "value": passphrase.encode().hex()}}))
+
+    def uses_it(self, answer):
+        """Whether the old copy is still there afterwards."""
+        Polkit.calls()
+        agent = Agent(pins=["typed"], confirms=answer)
+        assert agent.getpin() == typed("right"), agent.noted()
+        log = agent.bye()
+        assert "GETPIN" not in log and log.count("CONFIRM") == 1 and "Delete the old copy of" in log, log
+        assert len(files()) == 1 and Polkit.calls() == [desktop.APPROVED]
+        return "77" in stored()
+
+    def test_is_used_after_approval_and_can_be_deleted(self):
+        assert "still has 1 passphrase that your passphrase window saved" in check()
+        assert not self.uses_it("ok")
+        assert "passphrase window saved" not in check()
+        returns()
+
+    def test_can_be_kept_and_is_not_asked_about_again(self):
+        assert self.uses_it("cancel")
+        returns()
+
+    def test_without_approval_it_is_neither_returned_nor_deleted(self):
+        Polkit.answers("no")
+        types()
+        assert "77" in stored()
+
+    def test_a_wrong_one_is_replaced(self):
+        self.put("outdated")
+        agent = Agent(pins=["right"], confirms="ok ok")
+        assert agent.getpin() == typed("outdated")
+        agent.ask("SETERROR Bad passphrase")
+        assert agent.getpin() == typed("right")
+        assert agent.bye().count("CONFIRM") == 2 and "77" not in stored()
+        returns()
+
+    def test_other_keys_and_locked_keyrings_are_left_alone(self):
+        self.put("right", key="n/OTHER")
+        Agent.declines()
+        self.put("right")
+        mode.write_text("locked")
+        Agent.declines()
+        assert "77" in stored() and not files() and not drain(log)
+
+    def test_never_still_means_never(self):
+        mode.write_text("locked")
+        agent = Agent(pins=["typed"], confirms="third")
+        agent.getpin()
+        agent.bye()
+        mode.write_text("open")
+        types()
+        assert "77" in stored() and not Polkit.calls()

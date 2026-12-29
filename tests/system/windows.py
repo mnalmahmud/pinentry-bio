@@ -37,7 +37,7 @@ def last_noted():
                "@{LogName='Application'; ProviderName='pinentry-bio'}).Message").strip()
 
 
-def flow(where, shell):
+def flow(where, shell, asker="GnuPG"):
     """A new key: save its passphrase, then sign with approval, then refuse."""
     def sign(pins="", confirms="", hello=""):
         shell("gpgconf --kill gpg-agent")
@@ -52,10 +52,10 @@ def flow(where, shell):
     assert "CONFIRM" in log and "Couldn't save" not in log and windows, (windows, log)
     windows, log = sign()
     print(windows, last_noted(), flush=True)
-    assert len(windows) == 1 and windows[0].startswith("GnuPG wants to use your key "), windows
+    assert len(windows) == 1 and windows[0].startswith(f"{asker} wants to use your key "), windows
     assert "test@example.org" in windows[0], windows
     assert "GETPIN" not in log and "CONFIRM" not in log, log
-    assert "returning the saved passphrase of key " in last_noted()
+    assert last_noted().endswith(f" to {asker}")
     windows, log = sign("right", hello="refuse")
     assert len(windows) == 1 and "GETPIN" in log and "CONFIRM" not in log, (windows, log)
     print(f"{where}: works", flush=True)
@@ -92,13 +92,13 @@ if len(sys.argv) > 1:
     run(*inside, f"mkdir -m 700 -p ~/.gnupg; echo '{line}' >~/.gnupg/gpg-agent.conf; echo test >~/message")
     # Here systemd starts the agent, without our environment.
     run(*inside, "systemctl --user import-environment WSLENV FAKE_DIR HELLO_DIR")
-    flow("WSL", lambda command: run(*inside, "cd; " + command))
+    flow("WSL", lambda command: run(*inside, "cd; " + command), f"GnuPG in {sys.argv[1]}")
     # Without systemd, the agent outlives the terminal it came from, and must still reach Windows.
     run(*inside, "systemctl --user mask --now gpg-agent.socket gpg-agent.service; gpgconf --kill gpg-agent; "
                  "gpgconf --launch gpg-agent")
     (work / "hello").write_text("")
     print(run(*inside, "ps -eo ppid,args | grep '[g]pg-agent'; cd; gpg --batch --yes -o signed --sign message"))
-    assert "wants to use your key" in take("hello.log")
+    assert f"GnuPG in {sys.argv[1]} wants to use your key" in take("hello.log")
     print("WSL, after closing the terminal: works", flush=True)
 
 installer("-Uninstall")
