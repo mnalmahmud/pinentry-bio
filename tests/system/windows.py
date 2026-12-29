@@ -67,15 +67,15 @@ def flow(where, shell, asker):
 assert not entries.exists(), "run this on a throwaway computer"
 kind = "aarch64" if platform.machine() == "ARM64" else "x86_64"
 os.environ["PINENTRY_BIO_URL"] = make_release(f"windows-{kind}", Path("target/debug/pinentry-bio.exe"), kind="zip")
-# As in `irm ... | iex`. The terminal must stay as it was.
-text = run("powershell", "-ExecutionPolicy", "Bypass", "-Command",
+# As in `irm ... | iex`, where Windows allows no script files. The terminal must stay as it was.
+text = run("powershell", "-ExecutionPolicy", "Restricted", "-Command",
            "Get-Content -Raw install.ps1 | iex; \"$ErrorActionPreference, still open\"")
 print(text, end="")
 assert "Downloading" in text and "Continue, still open" in text and program.exists(), text
 assert not folder.with_name("pinentry-bio-download").exists()
 sums = Path(url2pathname(urlparse(os.environ["PINENTRY_BIO_URL"]).path), "SHA256SUMS")
 sums.write_text("wrong")
-text = run("powershell", "-ExecutionPolicy", "Bypass", "-Command", "Get-Content -Raw install.ps1 | iex", ok=False)
+text = run("powershell", "-ExecutionPolicy", "Restricted", "-Command", "Get-Content -Raw install.ps1 | iex", ok=False)
 assert "The download is damaged" in text, text
 installer("-Binary", "target\\debug\\pinentry-bio.exe")  # upgrade
 # What WSL's service starts only takes Windows' own libraries, so one beside it is not enough.

@@ -44,11 +44,14 @@ param([switch]$Uninstall, [string]$Binary)
             foreach ($file in 'SHA256SUMS', "$name.zip") {
                 (New-Object Net.WebClient).DownloadFile("$url/$file", "$download\$file")
             }
-            $hash = (Get-FileHash "$download\$name.zip").Hash
+            # Not Get-FileHash and Expand-Archive: those are scripts, which Windows blocks by default.
+            $bytes = [IO.File]::ReadAllBytes("$download\$name.zip")
+            $hash = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($bytes)) -replace '-'
             if ((Get-Content "$download\SHA256SUMS") -notcontains "$hash  $name.zip") {
                 throw 'The download is damaged. Nothing was changed.'
             }
-            Expand-Archive "$download\$name.zip" $download
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            [IO.Compression.ZipFile]::ExtractToDirectory("$download\$name.zip", $download)
             $Binary = "$download\$name\pinentry-bio.exe"
         }
 
