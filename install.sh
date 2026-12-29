@@ -258,7 +258,7 @@ version_of() { "$1" --version | awk '{ print $NF }'; }
 version=$(version_of "$binary")
 [ -n "$version" ] || die "$binary can't start"
 old=
-[ ! -x "$target" ] || old=$(version_of "$target")
+[ ! -x "$target" ] || old=$(version_of "$target" 2>/dev/null)
 
 if [ "$system$policies" = Linux/usr/local/share/polkit-1/actions ]; then
     polkit=$(pkaction --version 2>/dev/null | awk '{ print int($NF) }')

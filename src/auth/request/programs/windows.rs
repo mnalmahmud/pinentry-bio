@@ -1,6 +1,7 @@
 //! Windows' programs. `GnuPG` does not say there which one asks, but we can find it.
 use super::{Program, only_client};
 use std::{
+    cell::RefCell,
     ffi::{OsString, c_void},
     os::windows::{
         ffi::OsStringExt as _,
@@ -8,12 +9,15 @@ use std::{
     },
     path::PathBuf,
     ptr, slice,
+    time::{Duration, Instant},
 };
 use windows_sys::{
     Wdk::System::Threading::{NtQueryInformationProcess, ProcessBasicInformation},
     Win32::{
         Foundation::{FILETIME, INVALID_HANDLE_VALUE, LocalFree},
-        NetworkManagement::IpHelper::{GetExtendedTcpTable, TCP_TABLE_OWNER_PID_CONNECTIONS},
+        NetworkManagement::IpHelper::{
+            GetExtendedTcpTable, MIB_TCP_STATE_ESTAB, TCP_TABLE_OWNER_PID_CONNECTIONS,
+        },
         Networking::WinSock::AF_INET,
         System::{
             Diagnostics::{
@@ -32,25 +36,47 @@ use windows_sys::{
     },
 };
 
-pub fn program(id: u32) -> Option<Program> {
-    // SAFETY: the list is ours to close, unless there is none. The entry says how long it is,
-    // and has a name that ends in a zero.
-    let found = unsafe {
+thread_local! {
+    /// All programs, and since when we know them. Windows only lists all at once, and one
+    /// request needs several.
+    static PROGRAMS: RefCell<Option<(Instant, Vec<PROCESSENTRY32W>)>> = const { RefCell::new(None) };
+}
+
+fn find(id: u32) -> Option<PROCESSENTRY32W> {
+    const FRESH: Duration = Duration::from_secs(1);
+    PROGRAMS.with_borrow_mut(|known| {
+        if !matches!(known, Some((since, _)) if since.elapsed() < FRESH) {
+            *known = Some((Instant::now(), programs()?));
+        }
+        let (_, programs) = known.as_ref()?;
+        programs.iter().find(|it| it.th32ProcessID == id).copied()
+    })
+}
+
+fn programs() -> Option<Vec<PROCESSENTRY32W>> {
+    let mut entry = PROCESSENTRY32W {
+        dwSize: size_of::<PROCESSENTRY32W>().try_into().ok()?,
+        ..Default::default()
+    };
+    let mut programs = Vec::new();
+    // SAFETY: the list is ours to close, unless there is none. The entry says how long it is.
+    unsafe {
         let list = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if list == INVALID_HANDLE_VALUE {
             return None;
         }
         let list = OwnedHandle::from_raw_handle(list);
-        let mut entry = PROCESSENTRY32W {
-            dwSize: size_of::<PROCESSENTRY32W>().try_into().ok()?,
-            ..Default::default()
-        };
         let mut more = Process32FirstW(list.as_raw_handle(), &raw mut entry);
-        while more != 0_i32 && entry.th32ProcessID != id {
+        while more != 0_i32 {
+            programs.push(entry);
             more = Process32NextW(list.as_raw_handle(), &raw mut entry);
         }
-        (more != 0_i32).then_some(entry)?
-    };
+    }
+    Some(programs)
+}
+
+pub fn program(id: u32) -> Option<Program> {
+    let found = find(id)?;
     let name = found.szExeFile.split(|letter| *letter == 0).next()?;
     let name = PathBuf::from(OsString::from_wide(name));
     // Windows gives the number of a program that ended to a new one, which started nobody here.
@@ -98,7 +124,11 @@ pub fn client() -> Option<u32> {
     let list = connections()?;
     // State, then address and port of this end and of the other one, then the program.
     let rows = list.get(1..)?.as_chunks::<6>().0;
-    let ours = rows.iter().filter(|[.., id]| *id == agent);
+    // Not those that are closing: whoever is waiting for us has not hung up.
+    let open = MIB_TCP_STATE_ESTAB.cast_unsigned();
+    let ours = rows
+        .iter()
+        .filter(|[state, .., id]| *id == agent && *state == open);
     let peers: Vec<_> = ours
         .flat_map(|[_, address, port, their_address, their_port, _]| {
             rows.iter().filter_map(move |[_, a, b, c, d, id]| {

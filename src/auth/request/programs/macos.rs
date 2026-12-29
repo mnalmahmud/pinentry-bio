@@ -6,8 +6,6 @@ use std::{env, fs, mem, os::unix::fs::MetadataExt as _, path::Path, path::PathBu
 /// From `<sys/proc_info.h>`.
 const PROC_ALL_PIDS: u32 = 1;
 const PROC_TTY_ONLY: u32 = 3;
-/// The longest command line that macOS allows.
-const MOST: usize = 1 << 20;
 
 pub fn program(id: u32) -> Option<Program> {
     let short = short(id)?;
@@ -37,21 +35,18 @@ fn short(id: u32) -> Option<Program> {
 /// them is the program's environment, which is none of our business.
 pub fn words(id: u32) -> Option<Vec<String>> {
     let mut which = [libc::CTL_KERN, libc::KERN_PROCARGS2, id.try_into().ok()?];
-    let mut answer = zeroize::Zeroizing::new(vec![0; MOST]);
-    let mut size = answer.len();
-    let place = answer.as_mut_ptr().cast();
-    // SAFETY: the call reads 3 numbers and writes at most `size` bytes to `answer`.
-    let result = unsafe {
-        libc::sysctl(
-            which.as_mut_ptr(),
-            3,
-            place,
-            &raw mut size,
-            ptr::null_mut(),
-            0,
-        )
+    let mut ask = |place: *mut c_void, size: &mut usize| {
+        // SAFETY: the call reads 3 numbers, and writes at most `size` bytes to `place`. Without
+        // a place, it only says how many it needs.
+        let result =
+            unsafe { libc::sysctl(which.as_mut_ptr(), 3, place, size, ptr::null_mut(), 0) };
+        (result == 0_i32).then_some(())
     };
-    (result == 0).then(|| parse(answer.get(..size)?))?
+    let mut size = 0;
+    ask(ptr::null_mut(), &mut size)?;
+    let mut answer = zeroize::Zeroizing::new(vec![0; size]);
+    ask(answer.as_mut_ptr().cast(), &mut size)?;
+    parse(answer.get(..size)?)
 }
 
 fn parse(answer: &[u8]) -> Option<Vec<String>> {

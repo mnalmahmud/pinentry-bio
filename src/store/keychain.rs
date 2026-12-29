@@ -39,8 +39,8 @@ const LIMIT: Duration = Duration::from_secs(60);
 const GRACE: Duration = Duration::from_secs(5);
 /// From Swift: there is no such item.
 const MISSING: isize = -4;
-/// Enough for the names of 16,000 entries.
-const SIZE: usize = 1 << 20;
+/// Enough for the names of 16,000 entries, or for anything about one of them.
+const SIZES: (usize, usize) = (1 << 20, 16 * 1024);
 
 unsafe extern "C" {
     fn pinentry_bio_keychain(
@@ -285,7 +285,9 @@ fn items(service: &CStr, only: Option<&str>) -> Result<Vec<String>> {
     let names = found
         .iter()
         .flat_map(|names| names.split(|byte| *byte == 0));
+    // We make none without a name.
     Ok(names
+        .filter(|name| !name.is_empty())
         .map(|name| String::from_utf8_lossy(name).into_owned())
         .collect())
 }
@@ -304,7 +306,8 @@ fn keychain(
     entry: &[u8],
 ) -> Result<Option<Zeroizing<Vec<u8>>>> {
     let name = name.map(CString::new).transpose()?;
-    let mut out = Zeroizing::new(vec![0; SIZE]);
+    let room = if name.is_none() { SIZES.0 } else { SIZES.1 };
+    let mut out = Zeroizing::new(vec![0; room]);
     // SAFETY: the texts end with a zero, the other pointers are valid for the size after them,
     // and only `out` is written to.
     let size = unsafe {
@@ -315,7 +318,7 @@ fn keychain(
             entry.as_ptr().cast(),
             entry.len().cast_signed(),
             out.as_mut_ptr().cast(),
-            SIZE.cast_signed(),
+            room.cast_signed(),
         )
     };
     if size == MISSING {
@@ -423,6 +426,13 @@ mod tests {
         assert!(!store.has_old(symmetric.as_bytes()).await?);
         store.delete_old(gpg.as_bytes()).await?;
         assert!(!store.has_old(gpg.as_bytes()).await?);
+
+        // One that another program made without a name is none of ours.
+        let service = c"pinentry-bio-test";
+        keychain(Action::Add, service, None, b"x")?;
+        let names = items(service, None);
+        keychain(Action::Delete, service, None, &[])?;
+        assert_eq!(names?, Vec::<String>::new());
         Ok(())
     }
 
