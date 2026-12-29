@@ -75,12 +75,10 @@ impl Store {
     pub async fn report(&self, report: &mut Report) {
         report.works("Other programs can't read your saved passphrases");
         let tpm = &self.tpm;
-        if let Some(result) = tpm.check().await {
-            if matches!(tpm, Tpm::Denied) {
-                report.problem("Can't use the TPM chip. Install pinentry-bio again.");
-            } else {
-                report.add("Can't use the TPM chip", result);
-            }
+        if matches!(tpm, Tpm::Denied) {
+            report.problem("Can't use the TPM chip. Install pinentry-bio again.");
+        } else if let Some(result) = tpm.check().await {
+            report.add("Can't use the TPM chip", result);
         }
         let old = Keyring::connect(false).await.ok().flatten();
         if let Some(keyring) = old

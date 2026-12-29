@@ -83,11 +83,10 @@ impl Tpm {
         Ok(key.unwrap_or_else(|| Err(anyhow!("it needs a TPM that we cannot use"))))
     }
 
-    /// For `--check`. Leaves nothing behind in the TPM. `None` if there is none.
+    /// For `--check`. Leaves nothing behind in the TPM. `None` if there is none that we may use.
     pub async fn check(&self) -> Option<Result<String>> {
         match self {
-            Self::Absent => None,
-            Self::Denied => Some(Err(anyhow!("no permission"))),
+            Self::Absent | Self::Denied => None,
             Self::Failed(_) | Self::Ready(_) => Some(self.try_out().await),
         }
     }

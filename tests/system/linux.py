@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from helpers.agent import repo, run
+from helpers.agent import repo, run, wait_until
 from helpers.machine import (Agent, approve_all, as_alice, env, home, lists_and_forgets, prepare_alice, program,
                              returns_after_a_finger, saves_and_returns, signs_with_gnupg, state, uid, with_gnome_keyring)
 
@@ -40,9 +40,7 @@ prepare_alice()
 run("restorecon", "-R", home, "/usr/local/bin")
 env.update(XDG_RUNTIME_DIR=f"/run/user/{uid}", DBUS_SESSION_BUS_ADDRESS=f"unix:path=/run/user/{uid}/bus")
 bus = Path(f"/run/user/{uid}/bus")
-for _ in range(100):
-    if bus.exists(): break
-    time.sleep(0.1)
+wait_until(bus.exists)
 
 start = time.monotonic()
 print(run("sh", repo / "install.sh", repo / "pinentry-bio"), end="")

@@ -7,7 +7,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from .agent import repo, tests, works
+from .agent import repo, run, tests, works
 
 binary = repo / "target/debug/pinentry-bio"
 state = Path("/var/lib/pinentry-bio")
@@ -21,6 +21,10 @@ alice, bob = 4001, 4002
 def as_user(uid=alice, **env):
     """How to start a program as this user."""
     return {"user": uid, "group": uid, "extra_groups": [], "cwd": "/", "env": {**os.environ, **env}}
+
+
+def check(uid=alice, ok=None, prefix=(), **env):
+    return run(*prefix, program, "--check", ok=ok, **as_user(uid, **{"FAKE_DIR": "/tmp", **env}))
 
 
 def install():

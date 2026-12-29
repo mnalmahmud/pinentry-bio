@@ -61,8 +61,9 @@ if tpm:
     os.symlink(chip.terminal, "/dev/tpm0")
     atexit.register(chip.close)
 # As people do it, with the system's own tool for downloads if there is no curl.
-name = {"FreeBSD": "freebsd15", "OpenBSD": "openbsd8.0", "DragonFly": "dragonflybsd6.4"}[system]
-release = make_release(f"{name}-x86_64", binary, installer, repo / "assets")
+# With the name that CI gives the archive, so that the installer must look for the same one.
+[name] = re.findall(rf"name: ({system.lower()}\S+)", (repo / ".github/workflows/ci.yml").read_text())
+release = make_release(name, binary, installer, repo / "assets")
 print(install_from_pipe(release), end="", flush=True)
 
 

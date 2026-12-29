@@ -97,22 +97,22 @@ async fn run(options: Options, privilege: Privilege) -> ExitCode {
         return commands::check(Config::load(config), privilege).await;
     }
     let result = if options.list {
-        commands::list(privilege).inspect_err(|error| eprintln!("pinentry-bio: {error:#}"))
+        commands::list(privilege)
     } else if let Some(key) = options.forget {
-        commands::forget(key, privilege)
-            .await
-            .inspect_err(|error| eprintln!("pinentry-bio: {error:#}"))
+        commands::forget(key, privilege).await
     } else {
         let config = configure(config);
-        proxy::serve(&config, &options.others, privilege)
-            .await
-            .inspect_err(|error| tracing::error!("{error:#}"))
+        if let Err(error) = proxy::serve(&config, &options.others, privilege).await {
+            tracing::error!("{error:#}");
+            return ExitCode::FAILURE;
+        }
+        Ok(())
     };
-    if result.is_ok() {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
+    if let Err(error) = result {
+        eprintln!("pinentry-bio: {error:#}");
+        return ExitCode::FAILURE;
     }
+    ExitCode::SUCCESS
 }
 
 /// Loads the configuration and starts logging. An invalid one must not stop pinentry.

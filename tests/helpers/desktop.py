@@ -9,7 +9,7 @@ from pathlib import Path
 
 from . import agent, private
 from .agent import in_terminal, run, tests, wait_until, works
-from .private import alice, as_user, bob, program, state
+from .private import alice, as_user, bob, check, program, state
 
 shared = Path("/usr/local/share")  # where the fakes get their answers and note what they were asked
 SYSTEM_BUS, SESSION_BUS = "/run/dbus/system_bus_socket", "/run/dbus/session"
@@ -145,10 +145,6 @@ def storage(uid=alice):
 def damage(entry):
     content = entry.read_bytes()
     entry.write_bytes(content[:-1] + bytes([content[-1] ^ 1]))
-
-
-def check(uid=alice, ok=None, **env):
-    return run(program, "--check", ok=ok, **as_user(uid, **{"FAKE_DIR": "/tmp", **env}))
 
 
 def forget(*arguments, uid=alice, **options):

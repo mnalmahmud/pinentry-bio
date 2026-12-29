@@ -9,7 +9,7 @@ from pathlib import Path
 
 from helpers import agent, private
 from helpers.agent import repo, run
-from helpers.private import alice, as_user, binary, bob, config, mode, mount, policies, program, readable, state
+from helpers.private import alice, as_user, binary, bob, check, config, mode, mount, policies, program, readable, state
 
 carol = 64003  # only getent knows this one
 own, elsewhere = state / str(alice), Path("/var/lib/elsewhere")
@@ -49,10 +49,6 @@ class Agent(agent.Agent):
         """What it wrote to its log."""
         self.bye()
         return self.noted()
-
-
-def check(uid=alice, ok=None, prefix=(), **env):
-    return run(*prefix, program, "--check", ok=ok, **as_user(uid, **{"FAKE_DIR": "/tmp", **env}))
 
 
 class InstallTest(unittest.TestCase):
