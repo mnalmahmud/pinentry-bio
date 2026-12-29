@@ -18,10 +18,10 @@ else
 fi
 
 # The systems' own TPM library loads its parts while running, which a static program cannot.
-version=4.1.7
+version=4.2.3
 cd /tmp
 curl -sfLO "https://github.com/tpm2-software/tpm2-tss/releases/download/$version/tpm2-tss-$version.tar.gz"
-echo "d54293e9dab7f6457783c229ed63737912cfed22443aa52534af3498a70f45c3  tpm2-tss-$version.tar.gz" >checksum
+echo "8c383fca3ccc1c37c4103ecc7b10e8bfad5663bd4968237d02e9fd8367c8dae5  tpm2-tss-$version.tar.gz" >checksum
 sha256sum -c checksum
 tar -xzf "tpm2-tss-$version.tar.gz"
 cd "tpm2-tss-$version"
