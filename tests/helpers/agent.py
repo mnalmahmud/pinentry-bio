@@ -1,6 +1,9 @@
 """Stands in for gpg-agent, on every Unix system. Also starts other programs, also on Windows."""
+import hashlib
 import os
+import shutil
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 
@@ -24,6 +27,25 @@ def run(*command, ok=True, **options):
     result = attempt(*command, **options)
     assert ok is None or (result.returncode == 0) == ok, f"{command}: {result.returncode}\n{result.stdout}"
     return result.stdout
+
+
+def make_release(system, *files, kind="gztar"):
+    """A folder like a release on GitHub, with one archive, as the address for the installer."""
+    folder = Path(tempfile.mkdtemp(prefix="pbio-release-"))
+    name = f"pinentry-bio-{system}"
+    (folder / name).mkdir()
+    for file in files:
+        shutil.copytree(file, folder / name / file.name) if file.is_dir() else shutil.copy(file, folder / name)
+    archive = Path(shutil.make_archive(str(folder / name), kind, folder, name))
+    (folder / "SHA256SUMS").write_bytes(f"{hashlib.sha256(archive.read_bytes()).hexdigest()}  {archive.name}\n".encode())
+    folder.chmod(0o755)
+    return folder.as_uri()
+
+
+def install_from_pipe(url, *arguments, ok=True):
+    """As in `curl ... | sh`, from a release that make_release made."""
+    with open(repo / "install.sh") as script:
+        return run("sh", "-s", "--", *arguments, ok=ok, stdin=script, cwd="/", env={**os.environ, "PINENTRY_BIO_URL": url})
 
 
 def in_terminal(*command, answer="yes", ok=True, **options):

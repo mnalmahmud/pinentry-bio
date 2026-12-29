@@ -68,7 +68,7 @@ fn report_selinux(report: &Report) {
     if label.contains(":pinentry_bio") {
         report.works("SELinux is on");
     } else if label.contains(':') {
-        report.note("SELinux protection is missing. Run install.sh again.");
+        report.note("SELinux protection is missing. Install pinentry-bio again.");
     }
 }
 

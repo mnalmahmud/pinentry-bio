@@ -23,24 +23,19 @@ Not everything works on every system: see [the differences](#differences-between
 
 ## Install
 
-You need a working GnuPG. Download the archive for your system from the [releases](https://github.com/mnalmahmud/pinentry-bio/releases) and unpack it. `aarch64` is for ARM computers, including Macs, and `x86_64` for all others.
+You need a working GnuPG.
 
 ### Linux, macOS and the BSDs
 
-1. Install what it needs:
+1. On a Mac, run `brew install pinentry-mac`. On FreeBSD and DragonFly BSD, run `sudo pkg install polkit dbus`. On OpenBSD, run `doas pkg_add polkit dbus`. Linux needs nothing.
 
-   | System | Command |
-   | --- | --- |
-   | Linux | Nothing |
-   | macOS | `brew install pinentry-mac` |
-   | FreeBSD, DragonFly BSD | `sudo pkg install polkit dbus` |
-   | OpenBSD | `doas pkg_add polkit dbus` |
-
-2. In the unpacked folder, run the installer (with `doas` on OpenBSD):
+2. Install pinentry-bio. It asks for your password to finish:
 
    ```sh
-   sudo ./install.sh
+   curl -fsSL https://github.com/mnalmahmud/pinentry-bio/releases/latest/download/install.sh | sh
    ```
+
+   Without `curl`, start the line with `wget -qO-` on Linux, `fetch -o -` on FreeBSD and DragonFly BSD, or `ftp -o -` on OpenBSD.
 
 3. Add this line to `~/.gnupg/gpg-agent.conf`:
 
@@ -57,14 +52,14 @@ You need a working GnuPG. Download the archive for your system from the [release
 
 ### Windows and WSL
 
-1. Install the latest Windows updates. pinentry-bio needs the one from February 2026 or a newer one. Then set up a PIN, fingerprint or face in Settings > Accounts > Sign-in options.
+1. Install the latest Windows updates, from February 2026 or newer. Set up a PIN, fingerprint or face in Settings > Accounts > Sign-in options.
 
 2. Install [Gpg4win](https://www.gpg4win.org), even if you only use GnuPG in WSL. The window you type passphrases in comes from it.
 
-3. Open a terminal as administrator in the unpacked folder and run the installer:
+3. Open a terminal as administrator and install pinentry-bio:
 
    ```powershell
-   powershell -ExecutionPolicy Bypass -File install.ps1
+   irm https://github.com/mnalmahmud/pinentry-bio/releases/latest/download/install.ps1 | iex
    ```
 
 4. Add one line to `gpg-agent.conf`:
@@ -81,6 +76,12 @@ You need a working GnuPG. Download the archive for your system from the [release
    ```
 
 The first time you save a passphrase, Windows Hello asks three times, to make a key and test it. After that, it asks once.
+
+Rather not run a script from the internet? [Install it by hand](#installing-by-hand).
+
+## Upgrade
+
+Run the install command again. Your saved passphrases and settings stay. To hear about new versions, choose Watch > Custom > Releases on GitHub.
 
 ## Use
 
@@ -129,22 +130,53 @@ GnuPG can also hold your SSH keys. On Linux, macOS and the BSDs:
 
 3. Run `gpgconf --kill gpg-agent`, open a new terminal and add your key with `ssh-add ~/.ssh/id_ed25519`. GnuPG asks for the key's passphrase, then for a new one to keep it with.
 
+### Passphrases saved before
+
+If your passphrase window already saved a passphrase in your desktop keyring or, with pinentry-mac, in your Keychain, you don't need to type it again. The first time you approve it, pinentry-bio takes it over and asks whether to delete that old copy, which other programs may be able to read. On a Mac, macOS first asks whether pinentry-bio may read it. `pinentry-bio --check` says how many are left.
+
 ### Settings
 
 You can turn pinentry-bio off, allow only your fingerprint, choose another passphrase window or get more logs. Copy [config.toml](assets/config.toml) to `~/.config/pinentry-bio/config.toml`, or on Windows to `%APPDATA%\pinentry-bio\config.toml`, and change it there.
 
 ## Security
 
-Saved passphrases are always encrypted. Other users cannot read them, and neither can your other programs. Every time one is used, the system log says for which key, which program, in which folder, and what started that program.
+Saved passphrases are always encrypted. Other users cannot read them, and neither can your other programs. Every time one is used, the [system log](#reading-the-log) says who asked for which key.
 
 - **Cancel any approval you didn't expect**, and the passphrase window that opens after it. The program's name, folder and commit message help you notice one, but malware can lie about them. [Windows](#differences-between-systems) can't always say who asks.
 - **Encrypt your disk.** Without a TPM or a keyring, a thief with your disk could read what you saved. A thief with the whole computer could also use its TPM.
 - **Never add anyone to the `pinentry-bio` group.** Their saved passphrases would lose their protection.
 - **Use a security key**, such as a YubiKey, for the keys that matter most. Malware running as you can still watch or trick you.
 
-To read the log, run `sudo journalctl -t pinentry-bio`. Without systemd, look in `/var/log/auth.log`, `authlog` or `secure`. On a Mac, run `/usr/bin/log show --last 1d --predicate 'eventMessage CONTAINS "returning the saved passphrase"'`. On Windows, open Event Viewer > Windows Logs > Application.
-
 [DEVELOPMENT.md](DEVELOPMENT.md#what-it-cannot-stop) lists everything it cannot stop.
+
+## Problems
+
+Run `pinentry-bio --check` first. It tells you how to fix most things.
+
+- **No approval window on Linux or a BSD:** your desktop needs a Polkit agent. Most have one. On Sway, Hyprland and similar, start one yourself. On a BSD, start the desktop with `ck-launch-session`.
+- **A Mac over SSH only asks for the passphrase:** this is on purpose, because you may not be at its screen. It notices tmux and mosh too. In `screen` and similar programs, first run `export PINENTRY_USER_DATA=USE_CURSES=1`.
+- **macOS asks about the Keychain after an upgrade:** choose Always Allow.
+- **Everything is gone after going back to a btrfs snapshot:** snapshots leave saved passphrases out on purpose. Install it again and save them again.
+
+Still stuck? [Open an issue](https://github.com/mnalmahmud/pinentry-bio/issues) with what `--check` says. Report a security problem [privately](https://github.com/mnalmahmud/pinentry-bio/security/advisories/new).
+
+## Uninstall
+
+On Linux, macOS and the BSDs, this removes the program and keeps what you saved:
+
+```sh
+curl -fsSL https://github.com/mnalmahmud/pinentry-bio/releases/latest/download/install.sh | sh -s -- --uninstall
+```
+
+With `--purge` instead, it also deletes the saved passphrases of **all users**, but on a Mac only yours.
+
+On Windows, as administrator. To delete what you saved too, first run `--forget`:
+
+```powershell
+& ([scriptblock]::Create((irm https://github.com/mnalmahmud/pinentry-bio/releases/latest/download/install.ps1))) -Uninstall
+```
+
+Then remove the `pinentry-program` line from `gpg-agent.conf`, or GnuPG will stop working.
 
 ## Differences between systems
 
@@ -159,32 +191,26 @@ To read the log, run `sudo journalctl -t pinentry-bio`. Without systemd, look in
 | [Uses passphrases saved before](#passphrases-saved-before) | Yes | Yes | Yes | Yes | Yes | Nothing to use |
 | Keeps even other programs of root out | With SELinux | No | No | No | No | No |
 
-## Passphrases saved before
+## Reading the log
 
-If your passphrase window already saved a passphrase in your desktop keyring or, with pinentry-mac, in your Keychain, you don't need to type it again. The first time you approve it, pinentry-bio takes it over and asks whether to delete that old copy, which other programs may be able to read. On a Mac, macOS first asks whether pinentry-bio may read it. `pinentry-bio --check` says how many are left.
+Every time a saved passphrase is used, the system log says for which key, which program, in which folder, and what started that program.
 
-## Problems
+| System | To read it |
+| --- | --- |
+| Linux with systemd | `sudo journalctl -t pinentry-bio` |
+| Other Linux, and the BSDs | Look in `/var/log/auth.log`, `authlog` or `secure` |
+| macOS | `/usr/bin/log show --last 1d --predicate 'eventMessage CONTAINS "returning the saved passphrase"'` |
+| Windows | Event Viewer > Windows Logs > Application |
 
-Run `pinentry-bio --check` first. It tells you how to fix most things.
+## Installing by hand
 
-- **No approval window on Linux or a BSD:** your desktop needs a Polkit agent. Most have one. On Sway, Hyprland and similar, start one yourself. On a BSD, start the desktop with `ck-launch-session`.
-- **A Mac over SSH only asks for the passphrase:** this is on purpose, because you may not be at its screen. It notices tmux and mosh too. In `screen` and similar programs, first run `export PINENTRY_USER_DATA=USE_CURSES=1`.
-- **macOS refuses to open it:** run `xattr -dr com.apple.quarantine .` in the unpacked folder.
-- **macOS asks about the Keychain after an upgrade:** choose Always Allow.
-- **Everything is gone after going back to a btrfs snapshot:** snapshots leave saved passphrases out on purpose. Run the installer and save them again.
+The install command downloads the newest release, compares it with `SHA256SUMS` and runs the installer inside. To do the same yourself:
 
-Still stuck? [Open an issue](https://github.com/mnalmahmud/pinentry-bio/issues) with what `--check` says. Report a security problem [privately](https://github.com/mnalmahmud/pinentry-bio/security/advisories/new).
+1. Download the archive for your system from the [releases](https://github.com/mnalmahmud/pinentry-bio/releases). `aarch64` is for ARM computers, including Macs, and `x86_64` for all others.
+2. Compare its checksum with `SHA256SUMS`, and unpack it.
+3. In the unpacked folder, run `sudo ./install.sh`, with `doas` on OpenBSD. On Windows, in a terminal opened as administrator, run `powershell -ExecutionPolicy Bypass -File install.ps1`.
 
-## Uninstall
-
-| To | Linux, macOS and the BSDs | Windows, as administrator |
-| --- | --- | --- |
-| Remove the program, keep what is saved | `sudo ./install.sh --uninstall` | `powershell -ExecutionPolicy Bypass -File install.ps1 -Uninstall` |
-| Remove everything | `sudo ./install.sh --purge` | First run `--forget`, then uninstall |
-
-`--purge` deletes the saved passphrases of **all users**, but on a Mac only yours.
-
-Then remove the `pinentry-program` line from `gpg-agent.conf`, or GnuPG will stop working.
+If macOS refuses to open it, run `xattr -dr com.apple.quarantine .` in that folder first.
 
 ## Build it yourself
 

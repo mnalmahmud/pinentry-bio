@@ -45,7 +45,7 @@ Agent.types(built, key="n/MAC")
 assert not in_keychain("n/MAC")
 assert "✗ Can't save passphrases, because pinentry-bio isn't fully installed" in check(built)
 
-print(run("sudo", installer, built), end="")
+print(agent.install_from_pipe(agent.make_release("macos-aarch64", built, installer, repo / "assets")), end="")
 run("codesign", "--verify", "--strict", installed)
 output = check()
 print(output, end="")

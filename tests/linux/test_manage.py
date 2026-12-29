@@ -68,7 +68,7 @@ class Check(DesktopTest):
         self.check("✗ GnuPG uses /bin/true instead of pinentry-bio.", False, "pinentry-program /bin/true\n")
 
     def test_polkits_answers(self):
-        self.check("which program wants which key, run install.sh again", True, answer="stranger")
+        self.check("which program wants which key, install pinentry-bio again", True, answer="stranger")
         self.check("approves every use without asking", False, answer="always")
         self.check("always refuses", False, answer="no")
         self.check("isn't fully installed. Install Polkit", False, answer="error")

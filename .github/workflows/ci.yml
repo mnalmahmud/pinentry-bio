@@ -290,11 +290,14 @@ jobs:
         run: |
           mise exec -- cargo metadata --format-version 1 --locked | python3 .github/licenses.py >THIRD-PARTY-LICENSES.txt
           cat .github/licenses-static.txt >>THIRD-PARTY-LICENSES.txt
-      - name: Upload licenses
+      - name: Upload what is the same for all systems
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: licenses
-          path: THIRD-PARTY-LICENSES.txt
+          name: common
+          path: |
+            THIRD-PARTY-LICENSES.txt
+            install.sh
+            install.ps1
           if-no-files-found: error
 
   publish:
@@ -315,6 +318,7 @@ jobs:
         run: |
           sha256sum pinentry-bio-*.tar.gz pinentry-bio-*.zip >SHA256SUMS
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "$GITHUB_REF_NAME" --notes "" \
-              pinentry-bio-*.tar.gz pinentry-bio-*.zip SHA256SUMS THIRD-PARTY-LICENSES.txt
+              pinentry-bio-*.tar.gz pinentry-bio-*.zip SHA256SUMS THIRD-PARTY-LICENSES.txt \
+              install.sh install.ps1
         env:
           GH_TOKEN: ${{ github.token }}

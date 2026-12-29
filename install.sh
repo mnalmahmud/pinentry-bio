@@ -1,5 +1,6 @@
 #!/bin/sh
-# Installs or removes pinentry-bio. Run it as root.
+# Installs, upgrades or removes pinentry-bio. In an unpacked release, run it as root. On its
+# own, as in `curl … | sh`, it first downloads the newest release.
 set -eu
 umask 022
 PATH=/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/sbin:/usr/local/bin
@@ -9,6 +10,8 @@ prefix=${PREFIX:-/usr/local}
 target=${prefix%/}/bin/pinentry-bio
 config=/etc/pinentry-bio/config.toml
 here=$(cd "$(dirname "$0")" && pwd)
+url=${PINENTRY_BIO_URL:-https://github.com/mnalmahmud/pinentry-bio/releases/latest/download}
+system=$(uname -s)
 
 usage() {
     cat <<EOF
@@ -18,6 +21,7 @@ Usage: install.sh [BINARY]        install, or upgrade and keep what is saved
                                   or on macOS only yours
 
 PREFIX sets where to install (now $prefix).
+PINENTRY_BIO_URL sets where to download from (now $url).
 EOF
 }
 say() { printf '%s\n' "$*"; }
@@ -33,12 +37,61 @@ case ${1-} in
     *) binary=${1-} ;;
 esac
 [ $# -le 1 ] || { usage >&2; exit 2; }
+
+get() { # name; into the folder $work
+    if command -v curl >/dev/null 2>&1; then curl -fsSL --proto-redir =https -o "$work/$1" "$url/$1"
+    elif command -v wget >/dev/null 2>&1; then wget -qO "$work/$1" "$url/$1"
+    elif command -v fetch >/dev/null 2>&1; then fetch -qo "$work/$1" "$url/$1"
+    elif [ "$system" = OpenBSD ]; then ftp -Vo "$work/$1" "$url/$1"
+    else die "this needs curl or wget"
+    fi || die "can't download $url/$1"
+}
+
+checksum() {
+    if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d ' ' -f 1
+    elif command -v sha256 >/dev/null 2>&1; then sha256 -q "$1"
+    else shasum -a 256 "$1" | cut -d ' ' -f 1
+    fi
+}
+
+# From a pipe there is no such file. All in one `if`, so that half a script does nothing.
+if [ ! -f "$0" ] || [ ! -d "$here/assets" ]; then
+    case "$system $(uname -m)" in
+        Linux\ x86_64) name=linux-x86_64 ;;
+        Linux\ aarch64) name=linux-aarch64 ;;
+        Darwin\ arm64) name=macos-aarch64 ;;
+        FreeBSD\ amd64) name=freebsd$(uname -r | cut -d . -f 1)-x86_64 ;;
+        OpenBSD\ amd64) name=openbsd$(uname -r)-x86_64 ;;
+        DragonFly\ x86_64) name=dragonflybsd$(uname -r | cut -d - -f 1)-x86_64 ;;
+        *) die "there is no download for $system on $(uname -m)" ;;
+    esac
+    name=pinentry-bio-$name
+    if [ "$(id -u)" = 0 ]; then as_root=
+    elif command -v sudo >/dev/null 2>&1; then as_root=sudo
+    elif command -v doas >/dev/null 2>&1; then as_root=doas
+    else die "this needs sudo or doas, or must run as root"
+    fi
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
+    say "Downloading $name"
+    get SHA256SUMS
+    get "$name.tar.gz"
+    expected=$(awk -v name="$name.tar.gz" '$2 == name { print $1 }' "$work/SHA256SUMS")
+    [ -n "$expected" ] && [ "$(checksum "$work/$name.tar.gz")" = "$expected" ] ||
+        die "the download is damaged. Nothing was changed."
+    tar -xzf "$work/$name.tar.gz" -C "$work"
+    # Its questions need the terminal, not the rest of this script.
+    input=/dev/null
+    if (: </dev/tty) 2>/dev/null; then input=/dev/tty; fi
+    $as_root env PREFIX="$prefix" sh "$work/$name/install.sh" "$@" <"$input"
+    exit
+fi
+
 [ "$(id -u)" = 0 ] || die "this must run as root, for example with sudo"
 case $target in /*) ;; *) die "PREFIX must be a full path" ;; esac
 # It goes into the policies below, which would not match it otherwise.
 case $target in *[!A-Za-z0-9/._-]* | *//*) die "PREFIX can only have letters, digits, and single / . _ -" ;; esac
 
-system=$(uname -s)
 case $system in
     Linux) state=/var/lib/pinentry-bio policies=/usr/share ;;
     FreeBSD | OpenBSD | DragonFly) state=/var/db/pinentry-bio policies=/usr/local/share ;;
@@ -166,7 +219,7 @@ if [ "$action" != install ]; then
     # Only the user's own program can reach their Keychain.
     if [ "$action$system" = purgeDarwin ] && [ "${SUDO_USER:-root}" != root ] && [ -x "$target" ]; then
         sudo -H -u "$SUDO_USER" "$target" --forget ||
-            die "nothing was removed. To remove only the program: install.sh --uninstall"
+            die "nothing was removed. To remove only the program, use --uninstall"
         whose="every other user's"
     fi
     disarm_old
@@ -187,7 +240,7 @@ if [ "$action" != install ]; then
             say "Removed the settings"
         fi
     elif [ -n "$state" ] && [ -d "$state" ]; then
-        say "Your saved passphrases are still in $state. To delete them: install.sh --purge"
+        say "Your saved passphrases are still in $state. To delete them, run this again with --purge"
     fi
     [ "$system" != Darwin ] ||
         say "Saved passphrases are still in $whose Keychain. To delete them, search for pinentry-bio in Keychain Access."
@@ -201,11 +254,15 @@ if [ -z "$binary" ]; then
     done
 fi
 [ -f "$binary" ] || die "there is no program to install. Run cargo build --release first."
-"$binary" --version >/dev/null || die "$binary can't start"
+version_of() { "$1" --version | awk '{ print $NF }'; }
+version=$(version_of "$binary")
+[ -n "$version" ] || die "$binary can't start"
+old=
+[ ! -x "$target" ] || old=$(version_of "$target")
 
 if [ "$system$policies" = Linux/usr/local/share/polkit-1/actions ]; then
-    version=$(pkaction --version 2>/dev/null | awk '{ print int($NF) }')
-    [ "${version:-0}" -ge 126 ] || die "/usr can't be changed here, so this needs Polkit 126 or newer. Nothing was changed."
+    polkit=$(pkaction --version 2>/dev/null | awk '{ print int($NF) }')
+    [ "${polkit:-0}" -ge 126 ] || die "/usr can't be changed here, so this needs Polkit 126 or newer. Nothing was changed."
 fi
 if [ -n "$state" ]; then
     # Refuse anything unexpected, before changing anything: a wrong owner may mean someone
@@ -266,5 +323,10 @@ if [ ! -e "$config" ]; then
 fi
 
 # Not run from here: root has neither the user's desktop nor their GNUPGHOME.
-say "Installed. Next, run this as your normal user:"
+case $old in
+    '') say "Installed pinentry-bio $version" ;;
+    "$version") say "Installed pinentry-bio $version again. You already had this version." ;;
+    *) say "Upgraded pinentry-bio from $old to $version" ;;
+esac
+say "Next, run this as your normal user:"
 say "    $target --check"

@@ -77,7 +77,7 @@ impl Store {
         let tpm = &self.tpm;
         if let Some(result) = tpm.check().await {
             if matches!(tpm, Tpm::Denied) {
-                report.problem("Can't use the TPM chip. Run install.sh again.");
+                report.problem("Can't use the TPM chip. Install pinentry-bio again.");
             } else {
                 report.add("Can't use the TPM chip", result);
             }
@@ -268,7 +268,7 @@ fn open_own(group: Option<Gid>, groups: &[Gid], user: &Owner) -> Result<OwnedFd>
         if is_nosuid() {
             "the disk it is on has the nosuid option. Install it on another one."
         } else {
-            "pinentry-bio isn't fully installed. Run install.sh again."
+            "pinentry-bio isn't fully installed. Install it again."
         }
     })?;
     let member = Group::from_gid(group)?.is_some_and(|group| group.mem.contains(&user.name));
@@ -283,7 +283,7 @@ fn open_own(group: Option<Gid>, groups: &[Gid], user: &Owner) -> Result<OwnedFd>
     let stat = fstat(&parent)?;
     ensure!(
         stat.st_uid == 0 && stat.st_gid == group.as_raw() && permissions(&stat) == 0o1770,
-        "{PARENT} has an unsafe owner or permissions. Run install.sh again."
+        "{PARENT} has an unsafe owner or permissions. Install pinentry-bio again."
     );
 
     let name = user.uid.to_string();

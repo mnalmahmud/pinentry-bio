@@ -50,7 +50,7 @@ class NoTpm(TpmTest):
         system_device = Path("/dev/tpmrm0")
         system_device.touch()
         self.addCleanup(system_device.unlink)
-        assert "✗ Can't use the TPM chip. Run install.sh again." in check()
+        assert "✗ Can't use the TPM chip. Install pinentry-bio again." in check()
 
 
 class WithoutStandardKey(TpmTest):
@@ -118,7 +118,7 @@ class WithoutStandardKey(TpmTest):
     def test_no_permission_is_like_no_tpm_but_reported(self):
         save("sealed")
         self.tpm.allow(False)
-        assert "✗ Can't use the TPM chip. Run install.sh again." in check()
+        assert "✗ Can't use the TPM chip. Install pinentry-bio again." in check()
         save()  # over the entry that cannot be read
         assert storage() == 3
         self.tpm.allow(True)

@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from helpers.agent import repo, run, wait_until
+from helpers.agent import install_from_pipe, make_release, repo, run, wait_until
 from helpers.machine import (Agent, approve_all, as_alice, env, fake, home, lists_and_forgets, prepare_alice, program, returns_after_a_finger,
                              saves_and_returns, signs_with_gnupg, signs_with_ssh, state, uid, with_gnome_keyring)
 from helpers.tpm import Emulator
@@ -60,7 +60,10 @@ if tpm:
     chip = Emulator()
     os.symlink(chip.terminal, "/dev/tpm0")
     atexit.register(chip.close)
-print(run("sh", installer, binary), end="", flush=True)
+# As people do it, with the system's own tool for downloads if there is no curl.
+name = {"FreeBSD": "freebsd15", "OpenBSD": "openbsd8.0", "DragonFly": "dragonflybsd6.4"}[system]
+release = make_release(f"{name}-x86_64", binary, installer, repo / "assets")
+print(install_from_pipe(release), end="", flush=True)
 
 
 def check():

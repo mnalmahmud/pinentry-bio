@@ -86,7 +86,7 @@ async fn describe(report: &Report) -> Result<&'static str> {
         "a Polkit rule on this computer always refuses"
     );
     if !answer.may_say_what {
-        report.note("To see which program wants which key, run install.sh again");
+        report.note("To see which program wants which key, install pinentry-bio again");
     }
     Ok("Your system can ask for your approval")
 }
@@ -123,7 +123,7 @@ async fn authorize(request: &str, allow_dialog: bool) -> Result<Answer> {
         tracing::debug!("Polkit: {error}");
         anyhow!(
             "Polkit isn't running or pinentry-bio isn't fully installed. Install Polkit, then \
-             run install.sh again."
+             install pinentry-bio again."
         )
     })?;
     let body = reply.body();

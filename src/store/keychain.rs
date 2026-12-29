@@ -58,7 +58,7 @@ impl Store {
         let user = served_user()?;
         ensure!(
             is_hardened(),
-            "pinentry-bio isn't fully installed. Run install.sh again."
+            "pinentry-bio isn't fully installed. Install it again."
         );
         let path = user.home.join("Library/Application Support/pinentry-bio");
         let shown = path.display().to_string();

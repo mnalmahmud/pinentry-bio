@@ -134,6 +134,27 @@ class Installing(InstallTest):
         install("--purge")
         assert not other.exists()
 
+    def test_downloading_a_release(self):
+        install("--purge")
+        url = agent.make_release(f"linux-{os.uname().machine}", binary, repo / "install.sh", repo / "assets")
+        assert "Installed pinentry-bio " in agent.install_from_pipe(url)
+        assert mode(program)[0] == 0o2755 and mode(state)[0] == 0o1770
+        assert "You already had this version" in agent.install_from_pipe(url)
+        program.write_text("#!/bin/sh\necho pinentry-bio 0.9\n")
+        assert "Upgraded pinentry-bio from 0.9 to " in agent.install_from_pipe(url)
+        agent.install_from_pipe(url, "--uninstall")
+        assert not program.exists() and state.exists()
+        folder = Path(url.removeprefix("file://"))
+        [archive] = folder.glob("*.tar.gz")
+        with open(archive, "ab") as file:
+            file.write(b"x")
+        assert "the download is damaged" in agent.install_from_pipe(url, ok=False)
+        (folder / "SHA256SUMS").write_text("")
+        assert "the download is damaged" in agent.install_from_pipe(url, ok=False)
+        archive.unlink()
+        assert "can't download" in agent.install_from_pipe(url, ok=False) and not program.exists()
+        assert not [path for path in Path("/tmp").glob("tmp.*") if (path / "SHA256SUMS").exists()]
+
     def test_an_empty_folder_is_taken_over(self):
         """As after going back to a btrfs snapshot."""
         install("--purge")
