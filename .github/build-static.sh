@@ -1,6 +1,6 @@
 #!/bin/sh
-# Builds the static program for all Linux or FreeBSD systems into target/debug, and with
-# --release also into target/release. On Linux it needs docker. On FreeBSD it changes the
+# Builds the static program for all Linux or FreeBSD systems into target/debug, or with
+# --release into target/release. On Linux it needs docker. On FreeBSD it changes the
 # computer, so run it as root in a throwaway one, with curl, gmake, llvm, mise and pkgconf.
 # Usage: .github/build-static.sh [--release]
 set -eu
@@ -45,12 +45,10 @@ export CARGO_TARGET_DIR=/tmp/target PKG_CONFIG_PATH=/opt/tss/lib/pkgconfig PKG_C
 export RUSTFLAGS="-C target-feature=+crt-static"
 mise trust -q
 # The target is named, so that the flags are not for build tools.
-mise exec -- cargo build --locked --target "$target"
-[ "${1-}" != --release ] || mise exec -- cargo build --locked --target "$target" --release
-for folder in debug release; do
-    [ -f "/tmp/target/$target/$folder/pinentry-bio" ] || continue
-    if readelf -d "/tmp/target/$target/$folder/pinentry-bio" | grep NEEDED; then exit 1; fi # not static
-    mkdir -p "target/$folder"
-    cp "/tmp/target/$target/$folder/pinentry-bio" "target/$folder/"
-    [ "$(uname)" = FreeBSD ] || chown -R "$(stat -c %u:%g Cargo.toml)" target
-done
+mise exec -- cargo build --locked --target "$target" "$@"
+folder=debug
+[ "${1-}" != --release ] || folder=release
+if readelf -d "/tmp/target/$target/$folder/pinentry-bio" | grep NEEDED; then exit 1; fi # not static
+mkdir -p "target/$folder"
+cp "/tmp/target/$target/$folder/pinentry-bio" "target/$folder/"
+[ "$(uname)" = FreeBSD ] || chown -R "$(stat -c %u:%g Cargo.toml)" target
