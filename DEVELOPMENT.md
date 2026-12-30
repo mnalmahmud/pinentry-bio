@@ -34,21 +34,6 @@ On Windows, only `lint`, `audit`, `test` and `build` work, and `tests/system/win
 
 In `tests/system`, `vm.sh` runs `linux.py` in a virtual machine with Fedora and SELinux. It needs podman, qemu, swtpm and `/dev/kvm`. Run the others only in a throwaway computer.
 
-## What it cannot stop
-
-- Root.
-- A program running as you that shows a fake pinentry or approval dialog, or watches you type. With your login password it can approve by itself. On X11 every program can watch you type; Wayland prevents that.
-- A program running as you that starts pinentry-bio itself. If you approve, it has your passphrase for good.
-- A program running as you that deletes entries or saves a wrong one. It cannot read any this way.
-- A program that uses `gpg-agent` while that still remembers a passphrase.
-- Passphrases that normal pinentry saved in the keyring before. They stay there until you delete them, which pinentry-bio offers after it takes one over.
-- A stolen computer, not only its disk: the thief can start it and use its TPM. Disk encryption prevents that.
-- On Windows, a program running as you that asks Hello for our key itself. Hello's window then names our site, but not the program. If you approve, it gets the keys of up to two entries.
-- On Windows, a program running as you that reads our memory just after you approve. Windows does not separate the programs of one user. The same goes for a Mac with System Integrity Protection turned off.
-- Old copies of deleted entries in backups and snapshots of `/var/lib/pinentry-bio`, or `/var/db/pinentry-bio` on the BSDs. Only on btrfs does the installer keep them out of system snapshots.
-
-What limits the damage is the line in the system log before each returned passphrase, which other programs of the user cannot prevent. Without systemd it is in `/var/log/auth.log`, `authlog` or `secure`.
-
 ## Behaviour that surprises
 
 - The dialog shows the commit message only for `git commit`: other commands of git sign before they write it down. It shows no branch or message if `GIT_DIR` or `--git-dir` names the repository, nor on a Mac in `Desktop`, `Documents`, `Downloads`, `Library` or on another disk, where macOS would ask whether we may look. The system log leaves both out.

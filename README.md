@@ -151,7 +151,7 @@ Saved passphrases are always encrypted. Other users cannot read them, and neithe
 - **Never add anyone to the `pinentry-bio` group.** Their saved passphrases would lose their protection.
 - **Use a security key**, such as a YubiKey, for the keys that matter most. Malware running as you can still watch or trick you.
 
-[DEVELOPMENT.md](DEVELOPMENT.md#what-it-cannot-stop) lists everything it cannot stop.
+[SECURITY.md](SECURITY.md#what-it-cannot-stop) lists everything it cannot stop.
 
 ## Problems
 
