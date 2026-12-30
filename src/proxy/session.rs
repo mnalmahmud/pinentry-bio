@@ -209,7 +209,8 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
                     }
                 }
                 Pending::Typed(_) => self.progress.rejections += 1,
-                Pending::None => {}
+                // Too long to save. `GnuPG` can then allow fewer tries than usual.
+                Pending::None => self.progress.rejections = MAX_REJECTIONS,
             }
         } else if assuan::option(line) == Some((b"allow-external-password-cache", b"")) {
             self.prompt.caching_allowed = true;

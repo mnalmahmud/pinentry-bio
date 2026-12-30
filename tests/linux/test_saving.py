@@ -318,6 +318,10 @@ class WithGnuPG(DesktopTest):
         Polkit.answers("no")
         assert self.gnupg.sign("right") == (True, 1, 0)
 
+    def test_a_wrong_one_after_a_too_long_one_is_not_saved(self):
+        """GnuPG then ends the second failure like a success."""
+        assert self.gnupg.sign("x" * 256 + "\nwrong", "ok") == (False, 2, 0) and not files()
+
     def test_an_outdated_passphrase_is_asked_for_again(self):
         """As after changing it, for GPG and SSH."""
         for ssh in (False, True):
