@@ -7,12 +7,12 @@ depends = ["lint", "lint-windows", "test", "test-linux", "shellcheck", "arbitre"
 
 [tasks.build]
 description = "Build all binaries"
-run = "cargo build --locked"
+run = "cargo build --locked --quiet"
 
 # OpenBSD and DragonFly have no mise: the `bsd` job in ci.yml repeats what `test` and `lint` do.
 [tasks.test]
 description = "Run tests"
-run = "cargo test --locked"
+run = "cargo test --locked --quiet"
 
 [tasks.test-linux]
 description = "Run the Linux tests, or only those that are named"
