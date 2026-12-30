@@ -344,7 +344,10 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
         }
         match &*command {
             b"SETKEYINFO" => {
-                let key = (!value.is_empty() && value != b"--clear").then(|| value.to_vec());
+                // `u/` is for a passphrase without a key, such as that of a file. `GnuPG` hands it
+                // on unchecked, so we never learn whether it was right.
+                let has_key = !value.is_empty() && value != b"--clear" && !value.starts_with(b"u/");
+                let key = has_key.then(|| value.to_vec());
                 if key != self.prompt.key {
                     self.prompt.key = key;
                     self.progress = Progress::default();

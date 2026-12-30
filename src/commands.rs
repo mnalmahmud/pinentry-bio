@@ -308,7 +308,7 @@ fn is_keygrip(text: &str) -> bool {
 }
 
 /// What `GnuPG` puts before the keygrip, depending on what the passphrase is for.
-const KINDS: [&str; 3] = ["n/", "u/", "s/"];
+const KINDS: [&str; 2] = ["n/", "s/"];
 
 /// `wanted` is a keygrip, part of a name or a whole identifier.
 fn identifiers(wanted: &str, keys: &[Key]) -> Result<Vec<String>> {
@@ -377,7 +377,7 @@ mod tests {
             key("s/B", "\u{e4}lice@laptop", true),
         ];
         assert_eq!(identifiers("s/Sab", &keys)?, ["s/Sab"]);
-        assert_eq!(identifiers(&"a".repeat(40), &[])?[1], format!("u/{grip}"));
+        assert_eq!(identifiers(&"a".repeat(40), &[])?[1], format!("s/{grip}"));
         assert_eq!(identifiers("LICE", &keys)?.len(), 2);
         assert_eq!(identifiers("\u{c4}lice", &keys)?, ["s/B"]);
         assert_eq!(identifiers("<alice@example.org>", &keys)?.len(), 1);

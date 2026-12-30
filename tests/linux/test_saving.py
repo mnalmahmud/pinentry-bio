@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 
 from helpers import desktop, private
-from helpers.agent import CACHE, run, typed
+from helpers.agent import CACHE, fake_answers, run, typed
 from helpers.desktop import (APPROVED, Agent, DesktopTest, GnuPG, Polkit, bob, check, damage, delete_files, files,
                              git, program, returns, save, saved_keys, types)
 from helpers.private import fake
@@ -321,6 +321,18 @@ class WithGnuPG(DesktopTest):
     def test_a_wrong_one_after_a_too_long_one_is_not_saved(self):
         """GnuPG then ends the second failure like a success."""
         assert self.gnupg.sign("x" * 256 + "\nwrong", "ok") == (False, 2, 0) and not files()
+
+    def test_what_gnupg_does_not_check_first_is_not_offered(self):
+        """It only passes on the passphrase of a file without a key, right or wrong."""
+        secret, user = self.gnupg.root / "secret", self.gnupg.user()
+        run("gpg", "--batch", "--pinentry-mode", "loopback", "--passphrase", "right", "--output", secret,
+            "--symmetric", self.gnupg.root / "message", **user)
+        for pin in ("wrong", "right"):
+            self.gnupg.stop()
+            fake_answers(self.gnupg.root, pin, "ok", desktop.alice)
+            run("gpg", "--batch", "--decrypt", secret, ok=pin == "right", **user)
+            log = (self.gnupg.root / "log").read_text()
+            assert "GETPIN" in log and "CONFIRM" not in log and not files(), log
 
     def test_an_outdated_passphrase_is_asked_for_again(self):
         """As after changing it, for GPG and SSH."""

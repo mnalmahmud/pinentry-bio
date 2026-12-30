@@ -93,10 +93,10 @@ class Saved(DesktopTest):
         agent.bye()
 
     def fill(self):
-        for key in ("n/KEY", f"n/{GRIP}", f"u/{GRIP}"):
+        for key in ("n/KEY", f"n/{GRIP}"):
             save(key=key)
         self.never(f"s/{GRIP}")
-        assert len(files()) == 4
+        assert len(files()) == 3
 
     def test_nothing_saved(self):
         assert forget() == saved_keys() == "Nothing is saved\n"
@@ -105,8 +105,8 @@ class Saved(DesktopTest):
         self.fill()
         assert "terminal" in run(program, "--forget", ok=False, **as_user())
         for answer in ("no", "", "y"):
-            assert "3 saved passphrases and 1 \"Never" in forget(answer=answer, ok=False)
-        assert len(files()) == 4
+            assert "2 saved passphrases and 1 \"Never" in forget(answer=answer, ok=False)
+        assert len(files()) == 3
 
     def test_one_key(self):
         """In every form by its keygrip, or by one full identifier."""
@@ -114,8 +114,8 @@ class Saved(DesktopTest):
         for key in ("alice", GRIP[1:], GRIP + "0", ""):
             assert "nothing saved has that name or keygrip" in forget(key, ok=False)
         assert "Nothing is saved for this key" in forget("F" * 40)
-        assert len(files()) == 4
-        assert "2 saved passphrases and 1 \"Never" in forget(GRIP.lower())
+        assert len(files()) == 3
+        assert "1 saved passphrase and 1 \"Never" in forget(GRIP.lower())
         assert len(files()) == 1
         assert "This deletes 1 saved passphrase. Your GPG keys stay." in forget("n/KEY")
         assert not files()
@@ -129,15 +129,14 @@ class Saved(DesktopTest):
             f"key   GPG   yes    {GRIP}\n"
             "key   GPG   yes    n/KEY\n"
             f"key   SSH   never  {GRIP}\n"
-            f"key   GPG   yes    {GRIP}\n"
         )
         assert "root is never served" in saved_keys(uid=0, ok=False)
 
     def test_forget_by_name(self):
         self.fill()
         output = forget("KE", answer="no", ok=False)
-        assert "This deletes 3 saved passphrases and 1 \"Never" in output and f"key   SSH   never  {GRIP}" in output
-        assert len(files()) == 4
+        assert "This deletes 2 saved passphrases and 1 \"Never" in output and f"key   SSH   never  {GRIP}" in output
+        assert len(files()) == 3
         forget("KE")
         assert not files() and not files(names=True)
 
