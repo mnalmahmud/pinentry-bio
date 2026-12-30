@@ -1,0 +1,17 @@
+# Remove a # to change a setting.
+# To change them only for yourself, copy this file to ~/.config/pinentry-bio/config.toml,
+# or on Windows to %APPDATA%\pinentry-bio\config.toml.
+
+# false turns pinentry-bio off.
+# enabled = true
+
+# The window you type passphrases in. On a Mac, the default is "pinentry-mac".
+# pinentry = "pinentry"
+
+# true means that only your fingerprint approves, not your login password. What you save while
+# this is on stays that way, even if this is changed later. To undo that, use --forget.
+# On a Mac, --forget and save again what you saved before. No effect on Windows.
+# fingerprint_only = false
+
+# What the system log gets besides each use: off, error, warn, info or debug
+# log_level = "error"

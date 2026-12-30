@@ -1,0 +1,165 @@
+//! "Save this passphrase?", asked through the normal pinentry already running.
+use super::{Native, assuan};
+use anyhow::{Context as _, Result, ensure};
+use std::time::Duration;
+use tokio::time::{Instant, timeout};
+
+const LIMIT: Duration = Duration::from_secs(60);
+/// For normal pinentry to notice that time is up.
+const GRACE: Duration = Duration::from_secs(5);
+const CANCELED: u32 = 99;
+const NOT_CONFIRMED: u32 = 114;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Choice {
+    Save,
+    NotNow,
+    Never,
+}
+
+pub async fn ask(native: &mut Native, key: Option<&str>, fingerprint_only: bool) -> Result<Choice> {
+    let approval = if cfg!(windows) {
+        "Windows Hello: your fingerprint, face or PIN"
+    } else if fingerprint_only {
+        "your fingerprint"
+    } else {
+        "your fingerprint or login password"
+    };
+    let flavor = command(native, b"GETINFO flavor\n").await?.1;
+    let what = passphrase_of(key);
+    let text = format!("SETDESC Save {what}?%0ANext time, just use {approval}.\n");
+    let text = text.as_bytes();
+    // GNOME's pinentry ignores the third button.
+    if flavor.starts_with(b"gnome3")
+        || !show(native, text, b"_Save", b"Not _now", Some(b"Ne_ver")).await?
+    {
+        show(native, text, b"_Save", b"Not _now", None).await?;
+        return match confirm(native).await? {
+            Answer::Ok => Ok(Choice::Save),
+            Answer::TimedOut => Ok(Choice::NotNow),
+            Answer::Cancel | Answer::Third => {
+                // Escape and closing the window mean the second button, so it changes nothing.
+                let stop = b"SETDESC Stop asking to save this passphrase?\n";
+                show(native, stop, b"_Stop asking", b"_Ask again", None).await?;
+                Ok(match confirm(native).await? {
+                    Answer::Ok => Choice::Never,
+                    Answer::Cancel | Answer::Third | Answer::TimedOut => Choice::NotNow,
+                })
+            }
+        };
+    }
+    Ok(match confirm(native).await? {
+        Answer::Ok => Choice::Save,
+        Answer::Third => Choice::Never,
+        Answer::Cancel | Answer::TimedOut => Choice::NotNow,
+    })
+}
+
+/// After normal pinentry's own copy came to us. `false` also if nobody answers.
+pub async fn may_delete_old(native: &mut Native, key: Option<&str>) -> Result<bool> {
+    let what = passphrase_of(key);
+    let place = if cfg!(target_os = "macos") {
+        "Keychain"
+    } else {
+        "keyring"
+    };
+    let text = format!(
+        "SETDESC Delete the old copy of {what}?%0AThis window once saved it in your {place}, where \
+         other programs may read it. pinentry-bio now keeps its own protected copy.\n"
+    );
+    show(native, text.as_bytes(), b"_Delete", b"_Keep", None).await?;
+    Ok(confirm(native).await? == Answer::Ok)
+}
+
+fn passphrase_of(key: Option<&str>) -> String {
+    key.map_or_else(
+        || "this passphrase".into(),
+        |key| format!("the passphrase for {key}").replace('%', "%25"),
+    )
+}
+
+/// Our own errors go to a log that nobody sees.
+pub async fn tell_not_saved(native: &mut Native) -> Result<()> {
+    let text =
+        b"SETDESC Couldn't save your passphrase.%0ATo find out why, run: pinentry-bio --check\n";
+    show(native, text, b"_OK", b"_Cancel", None).await?;
+    timeout(LIMIT + GRACE, command(native, b"MESSAGE\n"))
+        .await
+        .context("no answer")??;
+    Ok(())
+}
+
+/// Sets up a question. Returns false if a third button was asked for but refused.
+async fn show(
+    native: &mut Native,
+    text: &[u8],
+    ok: &[u8],
+    cancel: &[u8],
+    third: Option<&[u8]>,
+) -> Result<bool> {
+    let reset = command(native, b"RESET\n").await?.0 == 0;
+    ensure!(reset, "normal pinentry cannot be reset");
+    let limit = format!("SETTIMEOUT {}\n", LIMIT.as_secs());
+    command(native, limit.as_bytes()).await?;
+    command(native, b"SETTITLE pinentry-bio\n").await?;
+    let shown = command(native, text).await?.0 == 0;
+    ensure!(shown, "normal pinentry refused our question");
+    command(native, &button(b"SETOK ", ok)).await?;
+    command(native, &button(b"SETCANCEL ", cancel)).await?;
+    match third {
+        Some(third) => Ok(command(native, &button(b"SETNOTOK ", third)).await?.0 == 0),
+        None => Ok(true),
+    }
+}
+
+/// `_` marks a shortcut key, but pinentry-mac would show it.
+fn button(command: &[u8], label: &[u8]) -> Vec<u8> {
+    let mut line = [command, label, b"\n"].concat();
+    line.retain(|byte| *byte != b'_' || cfg!(not(target_os = "macos")));
+    line
+}
+
+#[derive(PartialEq)]
+enum Answer {
+    Ok,
+    Cancel,
+    Third,
+    TimedOut,
+}
+
+async fn confirm(native: &mut Native) -> Result<Answer> {
+    let start = Instant::now();
+    let code = timeout(LIMIT + GRACE, command(native, b"CONFIRM\n"))
+        .await
+        .context("no answer")??
+        .0;
+    // Some pinentries report a timeout like a pressed button.
+    let in_time = start.elapsed() < LIMIT.saturating_sub(Duration::from_secs(1));
+    Ok(match code & 0xffff {
+        0 => Answer::Ok,
+        NOT_CONFIRMED if in_time => Answer::Third,
+        CANCELED if in_time => Answer::Cancel,
+        _ => Answer::TimedOut,
+    })
+}
+
+/// Sends one command and returns its error code, 0 for `OK`, and any data.
+async fn command(native: &mut Native, request: &[u8]) -> Result<(u32, Vec<u8>)> {
+    native.send(request).await?;
+    let mut data = Vec::new();
+    loop {
+        let line = native.next().await?.context("normal pinentry exited")?;
+        let (word, rest) = assuan::parts(&line);
+        match word {
+            b"OK" => return Ok((0, data)),
+            b"ERR" => {
+                let code = rest.split(|b| *b == b' ').next().unwrap_or_default();
+                let code = std::str::from_utf8(code).ok().and_then(|c| c.parse().ok());
+                return Ok((code.filter(|c| *c != 0).unwrap_or(u32::MAX), data));
+            }
+            b"D" => data.extend_from_slice(rest),
+            b"INQUIRE" => native.send(b"CAN\n").await?,
+            _ => {}
+        }
+    }
+}
