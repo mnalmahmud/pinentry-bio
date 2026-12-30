@@ -5,9 +5,9 @@ on:
   push:
     branches: [main]
     tags: ['v*'] # a release, which paths-ignore never skips
-    paths-ignore: &docs ['**.md']
+    paths-ignore: &untested ['**.md', .github/ISSUE_TEMPLATE/**, .github/renovate.json5, .gitignore]
   pull_request:
-    paths-ignore: *docs
+    paths-ignore: *untested
   workflow_dispatch:
     inputs:
       rehearsal:
