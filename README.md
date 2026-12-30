@@ -236,7 +236,7 @@ cargo build --locked --release
 sudo ./install.sh
 ```
 
-[DEVELOPMENT.md](DEVELOPMENT.md) explains the tests, the file format and the design.
+To change something, see [CONTRIBUTING.md](CONTRIBUTING.md). [DEVELOPMENT.md](DEVELOPMENT.md) explains the design and the file format.
 
 ## License
 
