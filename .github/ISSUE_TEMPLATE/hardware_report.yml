@@ -1,0 +1,23 @@
+name: I tried it on real hardware
+description: Tell us how it went, also if everything worked
+body:
+  - type: input
+    id: hardware
+    attributes:
+      label: Your system, and what you approved with
+      placeholder: MacBook Air M4 with macOS 26, Touch ID
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What did you try, and how did it go?
+      description: "Helpful to try: save a passphrase, approve it, cancel, use a wrong finger, use your password."
+    validations:
+      required: true
+  - type: textarea
+    id: check
+    attributes:
+      label: What does `pinentry-bio --check` say?
+      description: Remove names that you don't want to be public.
+      render: text

@@ -1,0 +1,4 @@
+contact_links:
+  - name: Security problem
+    url: https://github.com/mnalmahmud/pinentry-bio/security/advisories/new
+    about: Please report it privately, not in a public issue.

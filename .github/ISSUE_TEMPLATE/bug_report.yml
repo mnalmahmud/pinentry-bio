@@ -1,0 +1,37 @@
+name: Something doesn't work
+description: Report a bug
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please look at [Problems](https://github.com/mnalmahmud/pinentry-bio#problems) first. Never post a real passphrase or private key.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: check
+    attributes:
+      label: What does `pinentry-bio --check` say?
+      description: Remove names that you don't want to be public.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Your system and version of pinentry-bio
+      description: "`pinentry-bio --version` shows the version."
+      placeholder: Fedora 44 with GNOME, pinentry-bio 1.0.0
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: "If you can, add what [the log](https://github.com/mnalmahmud/pinentry-bio#reading-the-log) says. It names your keys, programs and folders: remove what you don't want to be public."
+      render: text
