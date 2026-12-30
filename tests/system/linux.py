@@ -58,6 +58,7 @@ def check():
     output = run(program, "--check", ok=None, **as_alice)
     print(output, end="", flush=True)
     assert "✓ GnuPG uses pinentry-bio" in output and "✓ SELinux is on" in output and "✓ Other programs can't read" in output
+    assert "no system log" not in output  # which our policy could hide
     return output
 
 

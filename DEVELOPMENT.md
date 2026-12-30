@@ -12,6 +12,7 @@ What the code alone does not tell you.
 - What normal pinentry saved itself is only taken over from an unlocked keyring, and not from KDE's own wallet interface (`PINENTRY_KDE_USE_WALLET`). pinentry-mac keeps one passphrase for a key's GPG and SSH use, so deleting its copy deletes it for both. An empty `<name>.taken` file says that nobody has decided yet about the old copy. If GnuPG rejects what was taken over, the old copy is deleted without asking.
 - Under SELinux, a configuration outside `~/.config/pinentry-bio` and `/etc/pinentry-bio` cannot be read, also not through `--config`.
 - Passphrases without a key, such as that of a file from `gpg --symmetric`, are never saved: GnuPG hands them on without telling us whether they were right.
+- Without a system log, saved passphrases are still returned. On Linux, `--check` reports it.
 - Windows Hello says little about who asks, so we show a line of text above its window.
 - A mistake in the configuration turns saving and returning off until it is fixed.
 - While the screen is locked, nothing asks for approval on Linux and the BSDs, so that a finger that should unlock it approves nothing. We ask systemd or elogind, and the desktop's `org.freedesktop.ScreenSaver`. Some lock programs, such as `swaylock`, may tell neither.

@@ -1,34 +1,18 @@
 """Approving, returning, saving and clearing, against a fake Polkit."""
 import os
 import signal
-import socket
 import time
 from pathlib import Path
 
 from helpers import desktop, private
 from helpers.agent import CACHE, fake_answers, run, typed
-from helpers.desktop import (APPROVED, Agent, DesktopTest, GnuPG, Polkit, bob, check, damage, delete_files, files,
+from helpers.desktop import (APPROVED, Agent, DesktopTest, GnuPG, Polkit, SystemLog, bob, check, damage, delete_files, files,
                              git, program, returns, save, saved_keys, types)
 from helpers.private import fake
 
 
 def setUpModule():
     desktop.prepare()
-
-
-class SystemLog:
-    """Takes the place of the system's log."""
-
-    def __init__(self, test):
-        self.socket = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
-        test.addCleanup(Path("/dev/log").unlink)
-        test.addCleanup(self.socket.close)
-        self.socket.bind("/dev/log")
-        self.socket.settimeout(5)
-        os.chmod("/dev/log", 0o666)
-
-    def next(self):
-        return self.socket.recv(9999).rstrip(b"\n")
 
 
 class Saving(DesktopTest):

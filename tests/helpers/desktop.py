@@ -1,6 +1,7 @@
 """A private desktop: the installed program, D-Bus, a fake Polkit and gpg-agent. Linux only."""
 import contextlib
 import os
+import socket
 import subprocess
 import sys
 import tempfile
@@ -58,6 +59,21 @@ def drain(log):
     text = log.read_text() if log.exists() else ""
     log.write_text("")
     return text
+
+
+class SystemLog:
+    """Takes the place of the system's log."""
+
+    def __init__(self, test):
+        self.socket = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        test.addCleanup(Path("/dev/log").unlink, missing_ok=True)
+        test.addCleanup(self.socket.close)
+        self.socket.bind("/dev/log")
+        self.socket.settimeout(5)
+        os.chmod("/dev/log", 0o666)
+
+    def next(self):
+        return self.socket.recv(9999).rstrip(b"\n")
 
 
 class Polkit:
