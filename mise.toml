@@ -1,10 +1,15 @@
 [tools]
 rust = { version = "1.101.0", profile = "default" }
 
+[tasks.check]
+description = "Run every check that works on one Linux computer, at once"
+depends = ["lint", "lint-windows", "test", "test-linux", "shellcheck", "arbitre", "audit"]
+
 [tasks.build]
 description = "Build all binaries"
 run = "cargo build --locked"
 
+# OpenBSD and DragonFly have no mise: the `bsd` job in ci.yml repeats what `test` and `lint` do.
 [tasks.test]
 description = "Run tests"
 run = "cargo test --locked"
@@ -22,7 +27,7 @@ run = "cargo-audit audit --deny unsound --deny yanked"
 [tasks.shellcheck]
 description = "Look for mistakes in our shell scripts"
 tools = { shellcheck = "0.12.0" }
-run = "shellcheck install.sh .github/build-static.sh tests/system/vm.sh tests/system/selinux.sh"
+run = "shellcheck $(git ls-files '*.sh')"
 
 [tasks.arbitre]
 description = "Look for mistakes and security holes in the CI workflows"
@@ -34,4 +39,11 @@ description = "Check formatting and lint code"
 run = [
   "cargo fmt --all -- --check",
   "cargo clippy --locked --all-targets -- -D warnings",
+]
+
+[tasks.lint-windows]
+description = "Lint the code for Windows, from any system"
+run = [
+  "rustup target add x86_64-pc-windows-gnu",
+  "cargo clippy --locked --all-targets --target x86_64-pc-windows-gnu -- -D warnings",
 ]
