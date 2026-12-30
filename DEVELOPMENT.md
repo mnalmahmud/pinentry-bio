@@ -2,37 +2,7 @@
 
 What the code alone does not tell you.
 
-The rules that no change may break are in [AGENTS.md](AGENTS.md#rules-that-must-not-break), for people too.
-
-## Test
-
-[mise](https://mise.jdx.dev) installs the right Rust. CI runs all of this.
-
-```sh
-mise run check
-```
-
-That runs all checks at once, on Linux. To run only one, see `mise tasks`.
-
-| In `tests` | What it has |
-| --- | --- |
-| `proxy.rs` | Passing messages through, on every system: `mise run test` |
-| `linux` | Everything else, in private mounts, so your system is not changed: `mise run test-linux` |
-| `system` | Installing and using it on a whole computer, which this changes |
-| `fakes` | Stand-ins for normal pinentry, Polkit, the keyring, the fingerprint reader and Windows Hello |
-| `helpers` | What the Python tests share: `agent.py` stands in for `gpg-agent` |
-
-`test-linux` needs `dbus-daemon`, `polkitd`, `swtpm`, and Python with `dbus` and `gi`. To run only some tests, name them:
-
-```sh
-mise run test-linux test_tpm test_saving.Saving.test_gnome_can_save
-```
-
-CI does not have KDE's own keyring, so run `test_kde` on a KDE desktop after changing `src/store/keyring.rs`.
-
-On Windows, only `lint`, `audit`, `test` and `build` work, and `tests/system/windows.py`. They use a fake Windows Hello, `tests/fakes/webauthn.rs`: `mise run test` puts it beside the program, and `windows.py` in the place of Windows' own.
-
-In `tests/system`, `vm.sh` runs `linux.py` in a virtual machine with Fedora and SELinux. It needs podman, qemu, swtpm and `/dev/kvm`. Run the others only in a throwaway computer.
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to test a change, [AGENTS.md](AGENTS.md#rules-that-must-not-break) has the rules that no change may break, and [SECURITY.md](SECURITY.md#what-it-cannot-stop) lists what pinentry-bio cannot stop.
 
 ## Behaviour that surprises
 
