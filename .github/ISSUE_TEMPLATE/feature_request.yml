@@ -1,0 +1,18 @@
+name: Idea
+description: Suggest something new
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Some ideas were [decided against](https://github.com/mnalmahmud/pinentry-bio/blob/main/AGENTS.md#before-you-report-or-suggest-something). Please look there first.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What do you want to do, and what is in the way?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?

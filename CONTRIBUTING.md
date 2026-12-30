@@ -4,9 +4,7 @@ Thank you for helping! For a security problem, see [SECURITY.md](SECURITY.md) fi
 
 ## Without code
 
-Trying it on real hardware helps most: the tests use stand-ins, and nobody has tried a real finger on a Mac or the real Windows Hello yet. [Not done yet](DEVELOPMENT.md#not-done-yet) says what to try. [Tell us](https://github.com/mnalmahmud/pinentry-bio/issues) how it went, also if everything worked, with what `pinentry-bio --check` says.
-
-For a bug, say what you did, what happened, and what you expected.
+Trying it on real hardware helps most: the tests use stand-ins, and nobody has tried a real finger on a Mac or the real Windows Hello yet. [Not done yet](DEVELOPMENT.md#not-done-yet) says what to try. [Tell us](https://github.com/mnalmahmud/pinentry-bio/issues/new/choose) how it went, also if everything worked. Bugs and ideas go there too.
 
 ## With code
 
