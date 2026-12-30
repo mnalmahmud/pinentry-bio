@@ -1,17 +1,14 @@
 name: Release
-# Otherwise the last commit's message, which says nothing about a release.
-run-name: ${{ github.ref_type == 'tag' && format('Release {0}', github.ref_name) || 'Release rehearsal' }}
+run-name: Release ${{ github.ref_name }} # otherwise the last commit's message
 # Builds, installs and starts every archive. The tests are in ci.yml, which the commit must have passed.
 on:
   push:
     tags: ['v*']
-  pull_request: # a rehearsal, which publishes nothing
-    paths: [.github/workflows/release.yml, .github/build-static.sh, .github/licenses*]
 permissions:
   contents: read
-concurrency: # a newer rehearsal replaces an older one, but nothing stops a release
+concurrency: # nothing stops a release
   group: release-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+  cancel-in-progress: false
 
 jobs:
   prepare:
@@ -27,7 +24,6 @@ jobs:
           persist-credentials: false
           fetch-depth: 2 # with the commits that a merge joins
       - name: Check the tag and that its commit passed CI
-        if: github.ref_type == 'tag'
         run: |
           grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml || { echo "the tag is not the version in Cargo.toml"; exit 1; }
           # GitHub's button adds a merge commit. If it changed no file, what it merged is what CI tested.
@@ -212,7 +208,6 @@ jobs:
 
   publish:
     # The only job that may change the repository. A person reviews and publishes the draft.
-    if: github.ref_type == 'tag'
     # Name every job here: a release waits only for these.
     needs: [prepare, linux, macos, windows, bsd]
     runs-on: ubuntu-26.04

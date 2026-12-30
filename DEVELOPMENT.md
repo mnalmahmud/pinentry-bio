@@ -61,8 +61,6 @@ Pull requests are tested by `ci.yml`. A rule on GitHub only lets commits into `m
 3. `git tag v1.2.3 && git push origin v1.2.3`. This builds, installs and starts every archive. If all of them work, a draft release appears with the archives, checksums and licences. If not, nothing is published.
 4. Write what changed in the draft, then publish it on GitHub.
 
-A pull request that changes `release.yml` or what it runs also rehearses the release, without publishing it.
-
 Without the secrets `MACOS_CERTIFICATE_BASE64`, `MACOS_CERTIFICATE_PASSWORD` and `MACOS_SIGNING_IDENTITY`, which need a paid Apple Developer account, the Mac programs come unsigned and `install.sh` signs them on each Mac.
 
 ## To tidy later
