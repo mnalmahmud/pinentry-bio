@@ -9,13 +9,10 @@ The rules that no change may break are in [AGENTS.md](AGENTS.md#rules-that-must-
 [mise](https://mise.jdx.dev) installs the right Rust. CI runs all of this.
 
 ```sh
-mise run lint
-mise run shellcheck
-mise run arbitre
-mise run audit
-mise run test
-mise run test-linux
+mise run check
 ```
+
+That runs all checks at once, on Linux. To run only one, see `mise tasks`.
 
 | In `tests` | What it has |
 | --- | --- |

@@ -6,6 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// A new setting also belongs in `assets/config.toml` and the README.
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {

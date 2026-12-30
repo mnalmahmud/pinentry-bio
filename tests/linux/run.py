@@ -15,6 +15,8 @@ from pathlib import Path
 
 LIMIT = 300  # all together usually take one minute
 here = Path(__file__).resolve().parent
+if any(here.is_relative_to(hidden) for hidden in ("/tmp", "/usr/local", "/var/lib")):
+    sys.exit("the tests hide this folder, so move the repository to another one")
 names = sys.argv[1:] or sorted(path.stem for path in here.glob("test_*.py"))
 unshare = ["unshare", "--mount", *([] if os.getuid() == 0 else ["--user", "--map-root-user", "--map-auto"])]
 # --locals shows the values of a failed test's variables.
