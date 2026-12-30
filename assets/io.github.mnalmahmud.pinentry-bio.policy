@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN" "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>pinentry-bio</vendor>
+  <action id="io.github.mnalmahmud.pinentry-bio.unlock">
+    <description>Use a saved GnuPG passphrase</description>
+    <message>GnuPG wants to use your saved passphrase</message>
+    <!-- Never auth_self_keep: every use must be approved. -->
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+    <!-- Who may say in the dialog which program wants which key. install.sh lists the users. -->
+    <annotate key="org.freedesktop.policykit.owner">unix-user:0</annotate>
+  </action>
+</policyconfig>
