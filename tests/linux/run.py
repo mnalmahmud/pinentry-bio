@@ -38,9 +38,13 @@ try:
             log.seek(0, os.SEEK_END)
             log.write(f"\n{name}: stopped after {LIMIT} seconds, in the last test above\n")
         log.seek(0)
-        print(log.read(), flush=True)
+        text = log.read()
         if suite.returncode:
             failed.append(name)
+        else:  # only the summary and what was skipped, so that a failure is easy to find
+            lines = text.splitlines()
+            text = "\n".join([name, *(line for line in lines if " skipped " in line), *lines[-3:]])
+        print(text, flush=True)
 finally:
     for suite in suites:
         if suite.poll() is None:
