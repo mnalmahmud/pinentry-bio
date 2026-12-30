@@ -12,10 +12,8 @@ If you refuse, or anything goes wrong, you type the passphrase as usual.
 
 | System | You approve with | Passphrases are protected by |
 | --- | --- | --- |
-| Linux | Fingerprint or login password | TPM chip, else desktop keyring, else a protected folder |
-| FreeBSD 15.2 or newer | Fingerprint or login password | TPM chip, else desktop keyring, else a protected folder |
-| OpenBSD 8.0 | Fingerprint or login password | Desktop keyring, else a protected folder |
-| DragonFly BSD 6.4 | Fingerprint or login password | Desktop keyring, else a protected folder |
+| Linux, and FreeBSD 15.2 or newer | Fingerprint or login password | TPM chip, else desktop keyring, else a protected folder |
+| OpenBSD 8.0 and DragonFly BSD 6.4 | Fingerprint or login password | Desktop keyring, else a protected folder |
 | macOS on Apple silicon | Touch ID, Apple Watch or login password | The Mac's security chip |
 | Windows 11 24H2 or newer, and WSL | Windows Hello: fingerprint, face or PIN | Windows Hello |
 
@@ -136,7 +134,7 @@ GnuPG can also hold your SSH keys. On Linux, macOS and the BSDs:
 
 ### Passphrases saved before
 
-If your passphrase window already saved a passphrase in your desktop keyring or, with pinentry-mac, in your Keychain, you don't need to type it again. The first time you approve it, pinentry-bio takes it over and asks whether to delete that old copy, which other programs may be able to read. On a Mac, macOS first asks whether pinentry-bio may read it. `pinentry-bio --check` says how many are left.
+Did your passphrase window already save a passphrase in your desktop keyring or Keychain? Then you don't need to type it again: pinentry-bio takes it over the first time you approve. It asks whether to delete the old copy, which other programs may be able to read. `pinentry-bio --check` says how many are left.
 
 ### Settings
 
@@ -158,13 +156,13 @@ Saved passphrases are always encrypted. Other users cannot read them, and neithe
 Run `pinentry-bio --check` first. It tells you how to fix most things.
 
 - **No approval window on Linux or a BSD:** your desktop needs a Polkit agent. Most have one. On Sway, Hyprland and similar, start one yourself. On a BSD, start the desktop with `ck-launch-session`. If only `ssh` gets none, add the lines for [SSH keys](#ssh-keys) to your shell's startup file.
-- **KeePassXC asks again after each approval:** it asks for every program that reads from it, and can't see that this one is pinentry-bio. To stop that, turn off "Confirm when passwords are retrieved by clients" in its Secret Service settings, and share only a group that has nothing else in it: every program can then read that group. What pinentry-bio saves there is encrypted.
+- **KeePassXC asks again after each approval:** turn off "Confirm when passwords are retrieved by clients" in its Secret Service settings. Every program can then read the group you share, so share one that has nothing else in it. What pinentry-bio saves there is encrypted.
 - **`ssh` says "Permission denied (publickey)":** `gpg-agent` may not be running, and `ssh` can't start it. Run `gpgconf --launch gpg-agent`.
-- **A Mac over SSH only asks for the passphrase:** this is on purpose, because you may not be at its screen. It notices tmux and mosh too. In `screen` and similar programs, first run `export PINENTRY_USER_DATA=USE_CURSES=1`.
+- **A Mac over SSH only asks for the passphrase:** this is on purpose, because you may not be at its screen. In `screen` and similar programs, but not tmux, first run `export PINENTRY_USER_DATA=USE_CURSES=1`.
 - **macOS asks about the Keychain after an upgrade:** choose Always Allow.
 - **Everything is gone after going back to a btrfs snapshot:** snapshots leave saved passphrases out on purpose. Install it again and save them again.
 
-Still stuck? [Open an issue](https://github.com/mnalmahmud/pinentry-bio/issues) with what `--check` says. Report a security problem [privately](https://github.com/mnalmahmud/pinentry-bio/security/advisories/new).
+Still stuck? [Open an issue](https://github.com/mnalmahmud/pinentry-bio/issues) with what `--check` says. Report a security problem [privately](SECURITY.md). To build or change pinentry-bio, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Uninstall
 
@@ -186,20 +184,20 @@ Then remove the `pinentry-program` line from `gpg-agent.conf`, or GnuPG will sto
 
 ## Differences between systems
 
-| | Linux | FreeBSD | OpenBSD | DragonFly BSD | macOS | Windows |
-| --- | --- | --- | --- | --- | --- | --- |
-| Says which program asks, and where | Yes | Yes | Yes | Yes | Yes | Yes, but not for SSH keys, and inside WSL only which system |
-| Shows git's branch and commit message | Yes | Yes | Yes | Yes | Yes, except in folders macOS protects, such as Documents | Yes, but not inside WSL |
-| A chip protects what you saved | With a TPM | With a TPM | No | No | Yes | Windows Hello decides |
-| [Fingerprint only](#fingerprint-only) | Yes | Yes | Yes | Yes | Yes, enforced by the chip | No |
-| Changed fingerprints lock what you saved | No | No | No | No | With fingerprint only | No |
-| Protected from future quantum computers | Yes | Yes | Yes | Yes | From macOS 26 | Yes |
-| [Uses passphrases saved before](#passphrases-saved-before) | Yes | Yes | Yes | Yes | Yes | Nothing to use |
-| Keeps even other programs of root out | With SELinux | No | No | No | No | No |
+| | Linux and the BSDs | macOS | Windows |
+| --- | --- | --- | --- |
+| Says which program asks, and where | Yes | Yes | Yes, but not for SSH keys, and inside WSL only which system |
+| Shows git's branch and commit message | Yes | Yes, except in folders macOS protects, such as Documents | Yes, but not inside WSL |
+| A chip protects what you saved | With a TPM, on Linux and FreeBSD | Yes | Windows Hello decides |
+| [Fingerprint only](#fingerprint-only) | Yes | Yes, enforced by the chip | No |
+| Changed fingerprints lock what you saved | No | With fingerprint only | No |
+| Protected from future quantum computers | Yes | From macOS 26 | Yes |
+| [Uses passphrases saved before](#passphrases-saved-before) | Yes | Yes | Nothing to use |
+| Keeps even other programs of root out | With SELinux, on Linux | No | No |
 
 ## Reading the log
 
-Every time a saved passphrase is used, the system log says for which key, which program, in which folder, and what started that program. Errors are there too, and more with `log_level` in the [settings](#settings).
+The log also has errors, and more with `log_level` in the [settings](#settings).
 
 | System | To read it |
 | --- | --- |
@@ -217,26 +215,6 @@ The install command downloads the newest release, compares it with `SHA256SUMS` 
 3. In the unpacked folder, run `sudo ./install.sh`, with `doas` on OpenBSD. On Windows, in a terminal opened as administrator, run `powershell -ExecutionPolicy Bypass -File install.ps1`.
 
 If macOS refuses to open it, run `xattr -dr com.apple.quarantine .` in that folder first.
-
-## Build it yourself
-
-You need [Rust](https://rustup.rs) 1.98 or newer. Linux and FreeBSD also need the TPM library and a few tools, and a Mac needs Apple's:
-
-| System | Packages |
-| --- | --- |
-| Debian, Ubuntu | `gcc pkg-config libtss2-dev` |
-| Fedora | `gcc pkgconf tpm2-tss-devel` |
-| Arch | `gcc pkgconf tpm2-tss` |
-| Gentoo | `app-crypt/tpm2-tss` |
-| FreeBSD | `llvm pkgconf tpm2-tss` |
-| macOS | Command Line Tools 26 or newer: `xcode-select --install` |
-
-```sh
-cargo build --locked --release
-sudo ./install.sh
-```
-
-To change something, see [CONTRIBUTING.md](CONTRIBUTING.md). [DEVELOPMENT.md](DEVELOPMENT.md) explains the design and the file format.
 
 ## License
 

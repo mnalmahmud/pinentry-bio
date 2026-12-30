@@ -12,13 +12,31 @@ For a bug, say what you did, what happened, and what you expected.
 
 1. For anything bigger than a small fix, open an issue first. Some ideas were [decided against](AGENTS.md#before-you-report-or-suggest-something).
 2. Read the [rules that must not break](AGENTS.md#rules-that-must-not-break). The rest of that file is short and holds for people too, such as how to write [commits](AGENTS.md#commits-and-versions). [DEVELOPMENT.md](DEVELOPMENT.md) explains the design.
-3. Install the [packages for building](README.md#build-it-yourself).
+3. Install the [packages for building](#build).
 4. Make the change, with a test that fails without it.
 5. Run the checks, and open a pull request that says why the change is needed and what you could not test.
 
 You may use AI tools. Say so in the pull request, and only send what you have read, understood and tried yourself.
 
 Your contribution is under the [MIT license](LICENSE), like the rest.
+
+## Build
+
+You need [Rust](https://rustup.rs) 1.98 or newer. Linux and FreeBSD also need the TPM library and a few tools, and a Mac needs Apple's:
+
+| System | Packages |
+| --- | --- |
+| Debian, Ubuntu | `gcc pkg-config libtss2-dev` |
+| Fedora | `gcc pkgconf tpm2-tss-devel` |
+| Arch | `gcc pkgconf tpm2-tss` |
+| Gentoo | `app-crypt/tpm2-tss` |
+| FreeBSD | `llvm pkgconf tpm2-tss` |
+| macOS | Command Line Tools 26 or newer: `xcode-select --install` |
+
+```sh
+cargo build --locked --release
+sudo ./install.sh
+```
 
 ## Test
 
