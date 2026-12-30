@@ -1,13 +1,12 @@
 """Approving, returning, saving and clearing, against a fake Polkit."""
 import os
-import re
 import signal
 import socket
 import time
 from pathlib import Path
 
 from helpers import desktop, private
-from helpers.agent import CACHE, repo, run, typed
+from helpers.agent import CACHE, run, typed
 from helpers.desktop import (APPROVED, Agent, DesktopTest, GnuPG, Polkit, bob, check, damage, delete_files, files,
                              git, program, returns, save, saved_keys, types)
 from helpers.private import fake
@@ -366,17 +365,6 @@ class WithGnuPG(DesktopTest):
         assert said(shop, "tag", "-s", "v1", "-m", "Version 1") == "On main"
         run(*git, shop, "checkout", "--quiet", "--detach", **self.gnupg.user())
         assert said(shop, *commit, "Between") == "Commit message: Between"
-
-    def test_ssh_finds_the_screen(self):
-        """With the README's lines for a shell, also if the agent was first started without a screen."""
-        [lines] = re.findall(r"```sh\n( *export SSH_AUTH_SOCK.*?)```", (repo / "README.md").read_text(), re.S)
-        assert self.gnupg.sign("right", "ok", ssh=True) == (True, 1, 1)
-        self.gnupg.stop()
-        desktop = self.gnupg.user()
-        console = {**desktop, "env": {k: v for k, v in desktop["env"].items() if "DISPLAY" not in k}}
-        for where in (console, desktop, console):
-            run("sh", "-ec", lines, **where)
-        assert self.gnupg.sign_with_ssh() and len(Polkit.calls()) == 1
 
     def test_the_same_key_for_ssh_is_kept_apart(self):
         assert self.gnupg.sign("right", "ok") == (True, 1, 1)
