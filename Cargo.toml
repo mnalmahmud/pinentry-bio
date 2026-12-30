@@ -1,0 +1,94 @@
+[package]
+name = "pinentry-bio"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98" # what OpenBSD packages; everything else uses the one in mise.toml
+license = "MIT"
+publish = false # GitHub releases only
+repository = "https://github.com/mnalmahmud/pinentry-bio"
+
+[dependencies]
+anyhow = "1.0.102"
+clap = { version = "4.6.10", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
+serde = { version = "1.0.228", features = ["derive"] }
+sha2 = "0.11.3"
+tokio = { version = "1.42.0", features = ["io-util", "macros", "net", "process", "rt", "signal", "sync", "time"] }
+toml = { version = "1.1.2", default-features = false, features = ["parse", "serde", "std"] }
+zeroize = "1.8.2"
+
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.32.0", features = ["dir", "fs", "mman", "process", "resource", "signal", "user"] }
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+chacha20poly1305 = { version = "0.11.0", features = ["zeroize"] } # without it, keys stay in memory
+
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+futures-util = { version = "0.3.32", default-features = false }
+zbus = { version = "6.10.0", default-features = false, features = ["proxy", "tokio"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+tss-esapi = "7.7.0"
+
+[target.'cfg(target_os = "freebsd")'.dependencies]
+tss-esapi = { version = "7.7.0", features = ["generate-bindings"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.101.0", features = [
+    "Wdk_Storage_FileSystem",
+    "Wdk_System_Threading",
+    "Win32_Graphics_Gdi",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_Networking_WinSock",
+    "Win32_Networking_WindowsWebServices",
+    "Win32_Security_Authorization",
+    "Win32_System_Com",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_EventLog",
+    "Win32_System_IO",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+tempfile = "3.27.0"
+
+# A fake Windows Hello for the tests.
+[[example]]
+name = "webauthn"
+path = "tests/fakes/webauthn.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "pinentry"
+path = "tests/fakes/pinentry.rs"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+default_numeric_fallback = "warn"
+deref_by_slicing = "warn"
+indexing_slicing = "warn"
+map_err_ignore = "warn"
+shadow_unrelated = "warn"
+unused_trait_names = "warn"
+wildcard_enum_match_arm = "warn"
+allow_attributes_without_reason = "warn"
+dbg_macro = "warn"
+todo = "warn"
+undocumented_unsafe_blocks = "warn"
+
+[lints.rust]
+unused_qualifications = "warn"
+
+[profile.release]
+opt-level = "z" # a quarter smaller than 3, and starts just as fast
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
