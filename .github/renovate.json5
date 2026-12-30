@@ -1,0 +1,46 @@
+{
+  $schema: 'https://docs.renovatebot.com/renovate-schema.json',
+  extends: ['config:recommended', 'schedule:weekly', ':semanticCommits'],
+  minimumReleaseAge: '7 days', // time for others to notice a malicious version; security fixes do not wait
+  packageRules: [
+    {
+      // One pull request for all of these; a major version gets its own.
+      groupName: 'Rust libraries',
+      matchManagers: ['cargo'],
+      matchUpdateTypes: ['minor', 'patch'],
+    },
+    {
+      groupName: 'actions',
+      matchManagers: ['github-actions'],
+    },
+    {
+      // Its repository has other programs with versions of their own.
+      matchManagers: ['mise'],
+      matchDepNames: ['cargo-audit'],
+      overrideDatasource: 'crate',
+      overridePackageName: 'cargo-audit',
+    },
+    {
+      // Fixes for our series, such as 4.1, are proposed even when there is a newer series.
+      matchPackageNames: ['tpm2-software/tpm2-tss'],
+      separateMinorPatch: true,
+    },
+  ],
+  customManagers: [
+    {
+      customType: 'regex',
+      managerFilePatterns: ['.github/build-static.sh'],
+      matchStrings: ['\\nversion=(?<currentValue>\\S+)[\\s\\S]*?echo "(?<currentDigest>[0-9a-f]{64}) '],
+      depNameTemplate: 'tpm2-tss',
+      packageNameTemplate: 'tpm2-software/tpm2-tss',
+      datasourceTemplate: 'github-release-attachments',
+    },
+    {
+      // Its checksum changes when Alpine puts fixes into it, such as for OpenSSL.
+      customType: 'regex',
+      managerFilePatterns: ['.github/build-static.sh'],
+      matchStrings: [' (?<depName>alpine):(?<currentValue>[^@\\s]+)@(?<currentDigest>\\S+)'],
+      datasourceTemplate: 'docker',
+    },
+  ],
+}
