@@ -95,6 +95,8 @@ For one key, part of its name is enough, or its keygrip from the list. You see w
 
 On Windows, use the full path from step 5 instead of `pinentry-bio`.
 
+Only passphrases of keys are saved, not those of files encrypted with just a passphrase (`gpg --symmetric`).
+
 GnuPG itself remembers a passphrase for 10 minutes, or 30 for SSH keys, so you are not asked every time.
 
 ### Fingerprint on Linux
