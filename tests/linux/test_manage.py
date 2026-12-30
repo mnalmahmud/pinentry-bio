@@ -5,7 +5,7 @@ from pathlib import Path
 
 from helpers import desktop
 from helpers.agent import in_terminal, run
-from helpers.desktop import (Agent, DesktopTest, Polkit, alice, as_user, bob, files, forget, program, returns, save,
+from helpers.desktop import (Agent, DesktopTest, Polkit, SystemLog, alice, as_user, bob, files, forget, program, returns, save,
                              saved_keys, state, types)
 
 GRIP = "0123456789ABCDEF0123456789ABCDEF01234567"
@@ -22,6 +22,7 @@ class Check(DesktopTest):
         self.home = Path(tempfile.mkdtemp(prefix="pbio-"))
         self.home.chmod(0o755)
         self.conf = self.home / "gpg-agent.conf"
+        SystemLog(self)
 
     def check(self, expected, healthy, settings=OURS, answer="yes", **env):
         self.conf.write_text(settings)
@@ -44,6 +45,10 @@ class Check(DesktopTest):
 
     def test_no_screen_is_no_problem(self):
         self.check("No screen here", True, DISPLAY="")
+
+    def test_no_system_log(self):
+        Path("/dev/log").unlink()
+        self.check("✗ There is no system log", False)
 
     def test_gnupg_settings(self):
         self.check("again for 400 days.\n    To make that 10 minutes, put `default-cache-ttl 600`", True,

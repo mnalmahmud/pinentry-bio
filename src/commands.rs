@@ -55,6 +55,8 @@ pub async fn check(config: Result<Config>, privilege: Privilege) -> ExitCode {
     );
     #[cfg(target_os = "linux")]
     report_selinux(&report);
+    #[cfg(target_os = "linux")]
+    report_log(&mut report);
     match store {
         Ok(store) => store.report(&mut report).await,
         Err(error) => report.add(CANNOT_SAVE, Err::<&str, _>(error)),
@@ -71,6 +73,18 @@ fn report_selinux(report: &Report) {
         report.works("SELinux is on");
     } else if label.contains(':') {
         report.note("SELinux protection is missing. Install pinentry-bio again.");
+    }
+}
+
+/// Writing to the log never fails, so without this nobody would notice that it is missing.
+#[cfg(target_os = "linux")]
+fn report_log(report: &mut Report) {
+    let log = std::os::unix::net::UnixDatagram::unbound();
+    if log.and_then(|log| log.connect("/dev/log")).is_err() {
+        report.problem(
+            "There is no system log, so you can't see which program used a saved passphrase. \
+             Start one, such as syslog-ng or rsyslog.",
+        );
     }
 }
 
