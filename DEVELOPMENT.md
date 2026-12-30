@@ -57,7 +57,7 @@ Code for one platform is in its own file or `cfg_select!` arm, so it is only com
 Pull requests are tested by `ci.yml`. A rule on GitHub only lets commits into `main` after its check `passed` succeeded for them, so nothing runs on `main` itself. If only texts changed, that takes a minute. Tags are built by `release.yml`, which does not test again.
 
 1. Choose the version from the commits since the last release: see [Commits and versions](AGENTS.md#commits-and-versions). Set it in `Cargo.toml`, run `cargo check` to update `Cargo.lock`, and commit as `chore: release 1.2.3`, last in the pull request.
-2. Once the pull request passes, merge it from its branch with `git push origin HEAD:main`. That keeps the tested commit and its signature, unlike GitHub's button. If `main` has moved on, git refuses: rebase, and let the pull request pass again.
+2. Once the pull request passes, merge it from its branch with `git push origin HEAD:main`, or with GitHub's button, which adds a merge commit. Its rebase and squash are turned off, because they drop our signatures. If `main` has moved on, GitHub refuses both: rebase, and let the pull request pass again.
 3. `git tag v1.2.3 && git push origin v1.2.3`. This builds, installs and starts every archive. If all of them work, a draft release appears with the archives, checksums and licences. If not, nothing is published.
 4. Write what changed in the draft, then publish it on GitHub.
 
