@@ -12,8 +12,12 @@ use windows_sys::{
     Win32::{
         Foundation::{
             ERROR_CANCELLED, ERROR_TIMEOUT, HWND, NTE_NO_KEY, NTE_NOT_FOUND, NTE_USER_CANCELLED,
+            RECT,
         },
-        Graphics::Gdi::CreateFontW,
+        Graphics::Gdi::{
+            CreateFontW, DT_CALCRECT, DT_NOPREFIX, DT_WORDBREAK, DrawTextW, GetDC, ReleaseDC,
+            SelectObject,
+        },
         Networking::WindowsWebServices::{
             WEBAUTHN_ASSERTION, WEBAUTHN_AUTHENTICATOR_GET_ASSERTION_OPTIONS,
             WEBAUTHN_AUTHENTICATOR_MAKE_CREDENTIAL_OPTIONS, WEBAUTHN_CLIENT_DATA,
@@ -29,12 +33,16 @@ use windows_sys::{
             WebAuthNIsUserVerifyingPlatformAuthenticatorAvailable,
         },
         System::Threading::GetCurrentThreadId,
+        UI::HiDpi::{
+            DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow,
+            SetThreadDpiAwarenessContext,
+        },
         UI::Input::KeyboardAndMouse::{INPUT, INPUT_MOUSE, SendInput},
         UI::WindowsAndMessaging::{
             ASFW_ANY, AllowSetForegroundWindow, CreateWindowExW, DestroyWindow, DispatchMessageW,
             GetMessageW, GetSystemMetrics, HWND_TOPMOST, MSG, PostThreadMessageW, SM_CXSCREEN,
-            SM_CYSCREEN, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SendMessageW, SetForegroundWindow,
-            SetWindowPos, WM_QUIT, WM_SETFONT, WS_BORDER, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+            SM_CYSCREEN, SWP_SHOWWINDOW, SendMessageW, SetForegroundWindow, SetWindowPos, WM_QUIT,
+            WM_SETFONT, WS_BORDER, WS_EX_TOPMOST, WS_POPUP,
         },
     },
     core::HRESULT,
@@ -371,43 +379,70 @@ fn in_window<T: Send + 'static>(
     text: &str,
     action: impl FnOnce(HWND) -> T + Send + 'static,
 ) -> Result<T> {
+    /// The most, and the space around the text, both together. For a screen without scaling.
     const WIDTH: i32 = 900;
+    const SPACE: i32 = 32;
     /// `SS_CENTER | SS_CENTERIMAGE | SS_NOPREFIX | SS_ENDELLIPSIS`
     const ONE_LINE: u32 = 0x1 | 0x200 | 0x80 | 0x4000;
     /// `SS_CENTER | SS_NOPREFIX`
     const MORE_LINES: u32 = 0x1 | 0x80;
     // What git is about to sign comes on a line of its own.
     let text = &text.replace("\n\n", "\r\n");
-    let (style, height) = if text.contains('\n') {
-        (MORE_LINES, 84_i32)
+    let (style, format) = if text.contains('\n') {
+        (MORE_LINES, DT_CALCRECT | DT_NOPREFIX | DT_WORDBREAK)
     } else {
-        (ONE_LINE, 60_i32)
+        (ONE_LINE, DT_CALCRECT | DT_NOPREFIX)
     };
     let (class, text, font) = (wide("STATIC"), wide(text), wide("Segoe UI"));
     // SAFETY: the texts live until the window is gone. This thread makes, serves and destroys
     // it. `action` only names it.
     unsafe {
+        // Otherwise Windows enlarges a picture of the window, which is blurry.
+        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let window = CreateWindowExW(
             WS_EX_TOPMOST,
             class.as_ptr(),
             text.as_ptr(),
-            WS_POPUP | WS_BORDER | WS_VISIBLE | style,
-            (GetSystemMetrics(SM_CXSCREEN) - WIDTH) / 2,
-            GetSystemMetrics(SM_CYSCREEN) / 8,
-            WIDTH,
-            height,
+            WS_POPUP | WS_BORDER | style,
+            0,
+            0,
+            0,
+            0,
             ptr::null_mut(),
             ptr::null_mut(),
             ptr::null_mut(),
             ptr::null(),
         );
         ensure!(!window.is_null(), "no window can be shown here");
+        let dpi = GetDpiForWindow(window).cast_signed();
+        let scaled = |size: i32| size * dpi / 96_i32;
         // The old font of Windows 3 is still the default. Ending the program frees this one.
-        let font = CreateFontW(22, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, font.as_ptr());
+        let font = font.as_ptr();
+        let font = CreateFontW(scaled(22), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, font);
         SendMessageW(window, WM_SETFONT, font as usize, 0);
+        let (screen, space) = (GetSystemMetrics(SM_CXSCREEN), scaled(SPACE));
+        let most = scaled(WIDTH).min(screen);
+        let mut needed = RECT {
+            right: most - space,
+            ..std::mem::zeroed()
+        };
+        let canvas = GetDC(window);
+        SelectObject(canvas, font);
+        DrawTextW(canvas, text.as_ptr(), -1, &raw mut needed, format);
+        ReleaseDC(window, canvas);
+        let width = (needed.right + space).min(most);
+        let (left, top) = ((screen - width) / 2, GetSystemMetrics(SM_CYSCREEN) / 8);
+        let height = needed.bottom + space;
         // The agent wants its helpers hidden, and Windows applies that to our first window.
-        let how = SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW;
-        SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0, how);
+        SetWindowPos(
+            window,
+            HWND_TOPMOST,
+            left,
+            top,
+            width,
+            height,
+            SWP_SHOWWINDOW,
+        );
         // Windows lets only the program with the latest input come to the front. Without it, Hello
         // opens behind the others. So this is a mouse move by nothing, as in Microsoft's PowerToys.
         let nothing = INPUT {

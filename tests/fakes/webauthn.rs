@@ -20,7 +20,7 @@ use windows_sys::{
     Win32::{
         Foundation::{HWND, NTE_NOT_FOUND, NTE_USER_CANCELLED},
         Networking::WindowsWebServices::*,
-        UI::WindowsAndMessaging::{GetWindowTextW, IsWindowVisible},
+        UI::WindowsAndMessaging::{GetWindowRect, GetWindowTextW, IsWindowVisible},
     },
     core::{BOOL, HRESULT, PCWSTR},
 };
@@ -49,11 +49,14 @@ fn keys() -> Vec<(PathBuf, Vec<u8>)> {
         .collect()
 }
 
-/// Notes who asks. Our window must be on the screen.
+/// Notes who asks. Our window must be on the screen, with room for its text.
 unsafe fn note(window: HWND) {
     let mut title = [0; 200];
     let length = unsafe {
         assert_ne!(IsWindowVisible(window), 0);
+        let mut place = std::mem::zeroed();
+        assert_ne!(GetWindowRect(window, &raw mut place), 0);
+        assert!(place.right - place.left > 100 && place.bottom - place.top > 30);
         GetWindowTextW(window, title.as_mut_ptr(), 200)
     };
     let title = String::from_utf16(&title[..length as usize]).unwrap();
