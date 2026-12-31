@@ -17,7 +17,9 @@ impl Hello {
         fs::write(self.0.path().join("hello"), mode).unwrap();
         let _ = fs::remove_file(self.0.path().join("hello.log"));
         let folder = self.0.path().to_str().unwrap();
-        let mut proxy = Proxy::start_with(FAKE, &[], &[("HELLO_DIR", folder)]);
+        let flavor = if mode == "w32" { "w32" } else { "qt" };
+        let env = [("HELLO_DIR", folder), ("FAKE_FLAVOR", flavor)];
+        let mut proxy = Proxy::start_with(FAKE, &[], &env);
         fs::write(proxy.dir.path().join("pins"), pins).unwrap();
         fs::write(proxy.dir.path().join("confirms"), confirms).unwrap();
         proxy.send(b"OPTION allow-external-password-cache\n");
@@ -97,6 +99,18 @@ fn only_hello_opens_what_is_saved() {
         let expected = format!("✗ Windows Hello can't ask you, because {advice}");
         assert!(output.contains(&expected), "{output}");
     }
+
+    // `pinentry-w32` takes two questions, and shows a `_` in its buttons.
+    for (confirms, kept) in [("cancel\ncancel", 0), ("cancel\nok", 1)] {
+        let (_, log, windows) = hello.request("w32", "typed", confirms);
+        assert_eq!((log.matches("CONFIRM").count(), windows.len()), (2, 0));
+        assert!(log.contains("SETOK Stop asking"), "{log}");
+        let files = fs::read_dir(folder()).unwrap();
+        let files = files.map(|file| file.unwrap().path());
+        let never = files.filter(|file| file.extension().is_some_and(|it| it == "never"));
+        assert_eq!(never.count(), kept);
+    }
+    fs::remove_dir_all(folder()).unwrap();
 
     // Hello must be reliable before anything depends on it.
     assert_eq!(hello.save("random").len(), 3);

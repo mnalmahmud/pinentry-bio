@@ -25,14 +25,10 @@ pub async fn ask(native: &mut Native, key: Option<&str>, fingerprint_only: bool)
     } else {
         "your fingerprint or login password"
     };
-    let flavor = command(native, b"GETINFO flavor\n").await?.1;
     let what = passphrase_of(key);
     let text = format!("SETDESC Save {what}?%0ANext time, just use {approval}.\n");
     let text = text.as_bytes();
-    // GNOME's pinentry ignores the third button.
-    if flavor.starts_with(b"gnome3")
-        || !show(native, text, b"_Save", b"Not _now", Some(b"Ne_ver")).await?
-    {
+    if !show(native, text, b"_Save", b"Not _now", Some(b"Ne_ver")).await? {
         show(native, text, b"_Save", b"Not _now", None).await?;
         return match confirm(native).await? {
             Answer::Ok => Ok(Choice::Save),
@@ -89,7 +85,7 @@ pub async fn tell_not_saved(native: &mut Native) -> Result<()> {
     Ok(())
 }
 
-/// Sets up a question. Returns false if a third button was asked for but refused.
+/// Sets up a question. Returns false if a third button was asked for, but there is none.
 async fn show(
     native: &mut Native,
     text: &[u8],
@@ -97,6 +93,19 @@ async fn show(
     cancel: &[u8],
     third: Option<&[u8]>,
 ) -> Result<bool> {
+    let flavor = command(native, b"GETINFO flavor\n").await?.1;
+    // GNOME's pinentry ignores the third button. So does `pinentry-w32`, which comes with GnuPG
+    // and Git for Windows, and it answers "Not now" like others answer the third button.
+    let is_w32 = flavor == b"w32";
+    if third.is_some() && (is_w32 || flavor.starts_with(b"gnome3")) {
+        return Ok(false);
+    }
+    let button = |command: &[u8], label: &[u8]| {
+        let mut line = [command, label, b"\n"].concat();
+        // It marks a shortcut key, but these would show it.
+        line.retain(|byte| *byte != b'_' || !(is_w32 || cfg!(target_os = "macos")));
+        line
+    };
     let reset = command(native, b"RESET\n").await?.0 == 0;
     ensure!(reset, "normal pinentry cannot be reset");
     let limit = format!("SETTIMEOUT {}\n", LIMIT.as_secs());
@@ -110,13 +119,6 @@ async fn show(
         Some(third) => Ok(command(native, &button(b"SETNOTOK ", third)).await?.0 == 0),
         None => Ok(true),
     }
-}
-
-/// `_` marks a shortcut key, but pinentry-mac would show it.
-fn button(command: &[u8], label: &[u8]) -> Vec<u8> {
-    let mut line = [command, label, b"\n"].concat();
-    line.retain(|byte| *byte != b'_' || cfg!(not(target_os = "macos")));
-    line
 }
 
 #[derive(PartialEq)]

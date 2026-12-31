@@ -40,6 +40,11 @@ fn send(text: &str) {
     output.flush().unwrap();
 }
 
+/// `pinentry-w32` has no third button, and answers "cancel" like others answer that button.
+fn is_w32() -> bool {
+    env::var_os("FAKE_FLAVOR").is_some_and(|flavor| flavor == "w32")
+}
+
 fn main() {
     let args: Vec<_> = env::args().skip(1).collect();
     note("args", args.join("\n").as_bytes());
@@ -71,8 +76,10 @@ fn main() {
             "CONFIRM" => send(match next("confirms").unwrap().as_str() {
                 "ok" => "OK\n",
                 "third" => "ERR 83886194 no\n",
+                _ if is_w32() => "ERR 83886194 no\n",
                 _ => "ERR 83886179 no\n",
             }),
+            "GETINFO" if is_w32() => send("D w32\nOK\n"),
             "GETINFO" if text == "GETINFO flavor" => send("D qt\nOK\n"),
             "HANG" => {
                 note("hanging", b"x");
