@@ -25,15 +25,39 @@ You need a working GnuPG.
 
 ### Linux, macOS and the BSDs
 
-1. On a Mac, run `brew install pinentry-mac`. On FreeBSD and DragonFly BSD, run `sudo pkg install polkit dbus`. On OpenBSD, run `doas pkg_add polkit dbus`. Linux needs nothing.
+1. Install what your system needs first. On Linux, skip this step.
 
-2. Install pinentry-bio. It asks for your password to finish:
+   | System | Run |
+   | --- | --- |
+   | macOS | `brew install pinentry-mac` |
+   | FreeBSD, DragonFly BSD | `sudo pkg install polkit dbus` |
+   | OpenBSD | `doas pkg_add polkit dbus` |
+
+2. Install pinentry-bio. It asks for your login password, because it installs for the whole computer.
+
+   On Linux and macOS:
 
    ```sh
    curl -fsSL https://github.com/mnalmahmud/pinentry-bio/releases/latest/download/install.sh | sh
    ```
 
-   Without `curl`, start the line with `wget -qO-` on Linux, `fetch -o -` on FreeBSD and DragonFly BSD, or `ftp -o -` on OpenBSD.
+   On Linux without `curl`:
+
+   ```sh
+   wget -qO- https://github.com/mnalmahmud/pinentry-bio/releases/latest/download/install.sh | sh
+   ```
+
+   On FreeBSD and DragonFly BSD:
+
+   ```sh
+   fetch -o - https://github.com/mnalmahmud/pinentry-bio/releases/latest/download/install.sh | sh
+   ```
+
+   On OpenBSD:
+
+   ```sh
+   ftp -o - https://github.com/mnalmahmud/pinentry-bio/releases/latest/download/install.sh | sh
+   ```
 
 3. Add this line to `~/.gnupg/gpg-agent.conf`:
 
