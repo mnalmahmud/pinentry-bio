@@ -72,11 +72,12 @@ Without the secrets `MACOS_CERTIFICATE_BASE64`, `MACOS_CERTIFICATE_PASSWORD` and
 
 ## Not done yet
 
-- Try by hand on real hardware: save, `gpgconf --kill gpg-agent`, approve, sign. Then cancel, a wrong finger, and the login password. Nothing below has been tried with a person yet: Touch ID, a real TPM, the Polkit dialog on a BSD desktop.
+- Try by hand on real hardware: save, `gpgconf --kill gpg-agent`, approve, sign. Then cancel, a wrong finger, and the login password. Nobody has tried a real TPM or the Polkit dialog on a BSD desktop yet.
+- Touch ID [works on a MacBook Pro M4 Pro](https://github.com/mnalmahmud/pinentry-bio/issues/14), but a script stood in for `gpg-agent` there. Still to try on a Mac: the steps above with real GnuPG, and the login password and an Apple Watch.
 - **Windows Hello with a person.** Its answers in the tests are made up from Microsoft's documentation. Try: save, `gpgconf --kill gpg-agent`, approve, sign; then cancel, a restart of the computer, and all of it in WSL. Also look whether Hello's window comes to the front, from a terminal, an editor, over WSL and while saving, and normal pinentry after a cancel. `in_window` in `src/auth/hello.rs` asks for that.
 - WSL on an ARM computer: GitHub's ARM machines have no WSL, so CI only tests Windows itself there.
 - A Mac with System Integrity Protection on: `tests/system/mac.py` must show that other programs' code is kept out. GitHub's Macs seem to have it off.
-- `fingerprint_only` on a Mac with Touch ID: approve, a wrong finger until Touch ID locks, add a finger, and a closed lid. On Linux: whether every desktop reports a closed notification.
+- `fingerprint_only` on a Mac with Touch ID: wrong fingers until Touch ID locks, add a finger, and a closed lid. On Linux: whether every desktop reports a closed notification.
 - On a Mac and on Windows: what happens to a request while the screen is locked.
 - The question of macOS before we read what `pinentry-mac` saved, and whether deleting that asks again.
 - ML-KEM in the chip of older Macs. If a chip refuses, entries are saved without it, and `--check` does not mention quantum computers.
