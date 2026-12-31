@@ -382,18 +382,22 @@ fn in_window<T: Send + 'static>(
     /// The most, and the space around the text, both together. For a screen without scaling.
     const WIDTH: i32 = 900;
     const SPACE: i32 = 32;
+    /// Below more than one line, as much as the empty one above them.
+    const BELOW: i32 = 26;
     /// `SS_CENTER | SS_CENTERIMAGE | SS_NOPREFIX | SS_ENDELLIPSIS`
     const ONE_LINE: u32 = 0x1 | 0x200 | 0x80 | 0x4000;
     /// `SS_CENTER | SS_NOPREFIX`
     const MORE_LINES: u32 = 0x1 | 0x80;
     // What git is about to sign comes on a line of its own.
-    let text = &text.replace("\n\n", "\r\n");
-    let (style, format) = if text.contains('\n') {
-        (MORE_LINES, DT_CALCRECT | DT_NOPREFIX | DT_WORDBREAK)
+    let mut text = text.replace("\n\n", "\r\n");
+    let (style, format, below) = if text.contains('\n') {
+        // Windows only centers one line vertically. So above more, an empty one is the space.
+        text.insert_str(0, "\r\n");
+        (MORE_LINES, DT_CALCRECT | DT_NOPREFIX | DT_WORDBREAK, BELOW)
     } else {
-        (ONE_LINE, DT_CALCRECT | DT_NOPREFIX)
+        (ONE_LINE, DT_CALCRECT | DT_NOPREFIX, SPACE)
     };
-    let (class, text, font) = (wide("STATIC"), wide(text), wide("Segoe UI"));
+    let (class, text, font) = (wide("STATIC"), wide(&text), wide("Segoe UI"));
     // SAFETY: the texts live until the window is gone. This thread makes, serves and destroys
     // it. `action` only names it.
     unsafe {
@@ -432,7 +436,7 @@ fn in_window<T: Send + 'static>(
         ReleaseDC(window, canvas);
         let width = (needed.right + space).min(most);
         let (left, top) = ((screen - width) / 2, GetSystemMetrics(SM_CYSCREEN) / 8);
-        let height = needed.bottom + space;
+        let height = needed.bottom + scaled(below);
         // The agent wants its helpers hidden, and Windows applies that to our first window.
         SetWindowPos(
             window,
