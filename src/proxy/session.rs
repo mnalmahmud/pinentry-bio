@@ -12,7 +12,7 @@ use crate::{
     },
     config::Config,
     secret::Secret,
-    store::{self, Loaded, Store},
+    store::{self, Loaded, NotApproved, Store},
 };
 use anyhow::{Result, bail};
 use std::time::Duration;
@@ -391,7 +391,9 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
         {
             Ok(Choice::Save) => {
                 let saved = store.save(key, &typed).await;
-                if saved.is_err() {
+                if let Err(error) = &saved
+                    && !error.is::<NotApproved>()
+                {
                     let _ = question::tell_not_saved(self.native).await;
                 }
                 saved.map(|()| Choice::Save)

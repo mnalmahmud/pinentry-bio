@@ -6,7 +6,7 @@
     reason = "as on other systems"
 )]
 use super::{
-    Loaded, MAX_FILE,
+    Loaded, MAX_FILE, NotApproved,
     format::{self, Entry, KEY, Owner, Storage},
     hash, in_thread,
 };
@@ -132,7 +132,7 @@ impl Store {
     async fn new_key(&self, salt: &[u8; KEY]) -> Result<(Vec<u8>, Secret)> {
         let made = in_thread(LIMIT + GRACE, || hello::create(LIMIT)).await;
         let number = made.context("Windows Hello did not answer")??;
-        let number = number.context("not approved")?;
+        let number = number.context(NotApproved)?;
         let text = |step: &str| format!("Setting up pinentry-bio, step {step} of 3");
         let tried = async {
             let first = approved(ask(&number, salt, text("2"), LIMIT).await?)?;
@@ -235,7 +235,7 @@ async fn ask(number: &[u8], salt: &[u8; KEY], text: String, limit: Duration) -> 
 fn approved(answer: Answer) -> Result<Secret> {
     match answer {
         Answer::Key(key) => Ok(key),
-        Answer::Refused => anyhow::bail!("not approved"),
+        Answer::Refused => anyhow::bail!(NotApproved),
         Answer::Gone => anyhow::bail!("its key was deleted from Windows Hello"),
     }
 }

@@ -29,7 +29,11 @@ use crate::{auth::request::clean, secret::Secret};
 use anyhow::{Error, Result};
 pub use backend::Store;
 use sha2::{Digest as _, Sha256};
-use std::{fmt::Write as _, thread, time::Duration};
+use std::{
+    fmt::{self, Write as _},
+    thread,
+    time::Duration,
+};
 use tokio::{sync::oneshot, time::timeout};
 
 const MAX_PASSPHRASE: usize = 255;
@@ -41,6 +45,16 @@ pub enum Loaded {
     Refused,
     /// Beyond repair, so saving again makes sense.
     Unreadable(Error),
+}
+
+/// The error if the person cancels while saving, or does not answer. Only Windows asks then.
+#[derive(Debug)]
+pub struct NotApproved;
+
+impl fmt::Display for NotApproved {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("not approved")
+    }
 }
 
 /// What people see of a key that has an entry or a "never" marker.

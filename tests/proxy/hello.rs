@@ -115,7 +115,10 @@ fn only_hello_opens_what_is_saved() {
     // Hello must be reliable before anything depends on it.
     assert_eq!(hello.save("random").len(), 3);
     assert!(count() == 0 && !folder().join("hello.key").exists());
-    assert_eq!(hello.save("refuse").len(), 1);
+    // Cancelling is no error to look into.
+    let (_, cancelled, asked) = hello.request("refuse", "typed", "ok");
+    assert!(asked.len() == 1 && entries().is_empty());
+    assert!(!cancelled.contains("Couldn't save"), "{cancelled}");
     assert_eq!(hello.save("unasked").len(), 2);
     assert_eq!(count(), 0);
 
