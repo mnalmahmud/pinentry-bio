@@ -99,6 +99,13 @@ text = run(program, "--check")
 print(text)
 assert "GnuPG uses pinentry-bio" in text and "✗" not in text, text
 flow("Windows", lambda command: run(*command.split(), cwd=work), f"{Path(sys.executable).stem} in ")
+# Started like this, the agent gives us no valid error output.
+run("gpgconf", "--kill", "gpg-agent")
+run("gpgconf", "--launch", "gpg-agent")
+(work / "hello").write_text("")
+run("gpg", "--batch", "--yes", "-o", "signed", "--sign", "message", cwd=work)
+assert take("hello.log")
+print("Windows, after gpgconf --launch: works", flush=True)
 run("gpgconf", "--kill", "gpg-agent")
 
 if len(sys.argv) > 1:

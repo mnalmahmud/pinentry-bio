@@ -127,8 +127,14 @@ impl Native {
             path.push("/usr/local/MacGPG2/libexec/pinentry-mac.app/Contents/MacOS");
             path
         });
-        #[cfg(windows)] // it would open an empty one beside its real one
-        command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+        #[cfg(windows)]
+        {
+            // It would open an empty one beside its real one.
+            command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+            // An agent from `gpgconf --launch` gives us one that is not valid, and passing that
+            // on would fail.
+            command.stderr(Stdio::null());
+        }
         if over_ssh {
             // Lets pinentry-mac ask in the terminal, not in a window on the Mac's own screen.
             command.env("PINENTRY_USER_DATA", "USE_CURSES=1");
