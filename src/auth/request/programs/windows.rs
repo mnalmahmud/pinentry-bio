@@ -85,7 +85,8 @@ pub fn program(id: u32) -> Option<Program> {
         .zip(started(id))
         .is_some_and(|(it, own)| it > own);
     Some(Program {
-        name: name.file_stem()?.to_string_lossy().into(),
+        // Windows starts `GPG.EXE` as `gpg` too, and we compare names.
+        name: name.file_stem()?.to_string_lossy().to_lowercase(),
         parent: if is_newer { 0 } else { parent },
     })
 }
@@ -228,6 +229,25 @@ fn read_into<T: Copy>(program: &OwnedHandle, from: usize, to: &mut [T]) -> Optio
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn knows_programs_in_capitals() -> anyhow::Result<()> {
+        use std::process::{Command, Stdio};
+
+        let folder = tempfile::tempdir()?;
+        let gpg = folder.path().join("GPG.EXE");
+        std::fs::copy(std::env::var("ComSpec")?, &gpg)?;
+        // It waits for commands until we end it.
+        let mut child = Command::new(gpg)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()?;
+        let found = program(child.id());
+        child.kill()?;
+        child.wait()?;
+        assert_eq!(found.map(|it| it.name).as_deref(), Some("gpg"));
+        Ok(())
+    }
 
     #[test]
     fn knows_its_own_connections() -> anyhow::Result<()> {
