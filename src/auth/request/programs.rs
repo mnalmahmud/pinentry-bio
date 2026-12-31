@@ -209,6 +209,12 @@ mod tests {
         };
         for copy in [&gpg, &git] {
             assert!(Command::new("cp").arg(shell).arg(copy).status()?.success());
+            // macOS kills copies of its own programs, unless they are signed again.
+            if cfg!(target_os = "macos") {
+                let mut sign = Command::new("/usr/bin/codesign");
+                let sign = sign.args(["--force", "--sign", "-"]).arg(copy);
+                assert!(sign.status()?.success());
+            }
         }
         let work = folder.path().canonicalize()?.join("work");
         fs::create_dir(&work)?;
