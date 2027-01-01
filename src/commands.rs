@@ -291,6 +291,9 @@ pub async fn forget_all(privilege: Privilege) -> Result<()> {
 async fn delete(store: &Store, keys: &[SavedKey], which: &Which) -> Result<()> {
     let chosen = keys.iter().filter(|key| which.includes(key));
     if !store.has_files_of(which)? {
+        // The keyring or Keychain can have leftovers, such as what version 2 saved on a Mac.
+        // Nothing can open them, so this asks and says nothing.
+        let _ = store.forget(which).await;
         println!(
             "Nothing is saved{}",
             match which {

@@ -200,6 +200,10 @@ class Clearing(KeyringTest):
 
     def test_forget_also_deletes_the_keyrings_copies(self):
         """For one key, or all, even leftover ones."""
+        for key in ("n/KEY", None):  # without any file
+            save()
+            clear(DBUS_SESSION_BUS_ADDRESS="")
+            assert stored() and "Nothing is saved" in forget(key) and not stored()
         save()
         clear(DBUS_SESSION_BUS_ADDRESS="")
         grip = "A1" * 20
