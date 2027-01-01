@@ -138,7 +138,7 @@ In the keyring and the Keychain, the name of an encrypted passphrase has the fil
    - patch for `fix` and `perf`
    - no release for anything else
 2. Set it in `Cargo.toml`, and run `cargo check` to update `Cargo.lock`. Commit as `chore: release 1.2.3`, last in the pull request.
-3. Once the pull request passes, merge it from its branch with `git push origin HEAD:main`, or with GitHub's button, which adds a merge commit. Its rebase and squash are turned off, because they drop our signatures. If `main` has moved on, GitHub refuses both: rebase, and let the pull request pass again.
+3. Let GitHub merge the pull request once it passes: `gh pr merge --auto --merge`. This adds a merge commit and deletes the branch on GitHub. Delete yours afterwards. Rebase and squash are turned off, because they drop our signatures. If `main` has moved on, GitHub waits: rebase, and let the pull request pass again.
 4. Tag the merged commit: `git tag -s v1.2.3 -m "Release 1.2.3"`, then `git push origin v1.2.3`. This builds, installs and starts every archive. Only if all of them work, a draft release appears, with checksums and licences.
 5. Write in the draft what changed and what users must do, then publish it on GitHub.
 
