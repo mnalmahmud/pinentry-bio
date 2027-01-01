@@ -24,9 +24,18 @@ impl KeyIdentifier {
         is_keygrip(text).then(|| [GPG, SSH].map(|usage| Self(format!("{usage}{grip}"))))
     }
 
-    /// Whether `text` is meant as a whole identifier, and not as a name or a keygrip.
-    pub fn is_whole(text: &str) -> bool {
-        [GPG, SSH].iter().any(|usage| text.starts_with(usage))
+    /// A whole one as a person types it, so a keygrip may be in lower case. Nothing if `text`
+    /// does not start like one.
+    pub fn typed(text: &str) -> Option<Self> {
+        let (usage, rest) = text.split_at_checked(GPG.len())?;
+        let rest = if is_keygrip(rest) {
+            rest.to_ascii_uppercase()
+        } else {
+            rest.into()
+        };
+        [GPG, SSH]
+            .contains(&usage)
+            .then(|| Self(format!("{usage}{rest}")))
     }
 
     pub fn is_ssh(&self) -> bool {

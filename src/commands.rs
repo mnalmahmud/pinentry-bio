@@ -319,10 +319,8 @@ pub async fn forget(wanted: Option<OsString>, privilege: Privilege) -> Result<()
 
 /// `wanted` is a keygrip, part of a name or a whole identifier.
 fn identifiers(wanted: &str, keys: &[SavedKey]) -> Result<Vec<KeyIdentifier>> {
-    if KeyIdentifier::is_whole(wanted) {
-        return Ok(KeyIdentifier::parse(wanted.as_bytes())
-            .into_iter()
-            .collect());
+    if let Some(id) = KeyIdentifier::typed(wanted) {
+        return Ok(vec![id]);
     }
     if let Some(both) = KeyIdentifier::of_keygrip(wanted) {
         return Ok(both.into());
@@ -389,6 +387,10 @@ mod tests {
             Ok(ids.iter().map(|id| id.as_str().into()).collect())
         };
         assert_eq!(found("s/Sab")?, ["s/Sab"]);
+        assert_eq!(
+            found(&format!("n/{}", "a".repeat(40)))?,
+            [format!("n/{grip}")]
+        );
         assert_eq!(found(&"a".repeat(40))?[1], format!("s/{grip}"));
         assert_eq!(found("LICE")?.len(), 2);
         assert_eq!(found("\u{c4}lice")?, ["s/B"]);
