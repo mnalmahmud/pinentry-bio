@@ -191,9 +191,12 @@ These need a person or a computer that CI does not have. [Tell us](https://githu
 
 ### Linux and the BSDs
 
+A real TPM and fingerprint reader worked on Linux with KDE on 2027-01-01, with version 3.0.0: the steps above, and `fingerprint_only`.
+
 - Linux distributions older than Ubuntu 26.04 and Fedora 45, which CI uses.
-- A real TPM, and the Polkit dialog on a BSD desktop: nobody has tried these yet.
-- `fingerprint_only`: whether every desktop reports a closed notification.
+- A restart of the computer with a real TPM.
+- The Polkit dialog on a BSD desktop: nobody has tried it yet.
+- `fingerprint_only`: whether desktops other than KDE report a closed notification.
 - Real keyrings other than GNOME's and KDE's. KeePassXC was tried on 2026-12-30, with a 2.8.0 pre-release built from source.
 
 ### macOS
