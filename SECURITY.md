@@ -14,7 +14,7 @@ Only the newest release gets fixes.
 
 ## What counts
 
-A way around one of the [rules that must not break](AGENTS.md#rules-that-must-not-break) is a security problem. For example:
+These are security problems, for example:
 
 - a saved passphrase is returned without approval
 - another user, or on Linux, macOS and the BSDs another program of yours, reads what is saved
@@ -22,19 +22,27 @@ A way around one of the [rules that must not break](AGENTS.md#rules-that-must-no
 
 If you are not sure, report it privately anyway.
 
-## What it cannot stop
+## Limits
 
-These limits are known. A way to improve one is welcome as a normal issue.
+These are known. Ideas against them are welcome as normal issues.
 
-- Root.
-- A program running as you that shows a fake pinentry or approval dialog, or watches you type. With your login password it can approve by itself. On X11 every program can watch you type; Wayland prevents that.
-- A program running as you that starts pinentry-bio itself. If you approve, it has your passphrase for good.
-- A program running as you that deletes entries or saves a wrong one. It cannot read any this way.
-- A program that uses `gpg-agent` while that still remembers a passphrase.
-- Passphrases that normal pinentry saved in the keyring before. They stay there until you delete them, which pinentry-bio offers after it takes one over.
-- A stolen computer, not only its disk: the thief can start it and use its TPM. Disk encryption prevents that.
-- On Windows, a program running as you that asks Hello for our key itself. Hello's window then names our site, but not the program. If you approve, it gets the keys of up to two entries.
-- On Windows, a program running as you that reads our memory just after you approve. Windows does not separate the programs of one user. The same goes for a Mac with System Integrity Protection turned off.
-- Old copies of deleted entries in backups and snapshots of `/var/lib/pinentry-bio`, or `/var/db/pinentry-bio` on the BSDs. Only on btrfs does the installer keep them out of system snapshots.
+**Root** can do everything.
 
-What limits the damage is the line in the system log before each returned passphrase, which other programs of the user cannot prevent. Without systemd it is in `/var/log/auth.log`, `authlog` or `secure`.
+**A program running as you** can:
+
+- show a fake pinentry or approval dialog, or approve by itself if it knows your login password. On X11, but not Wayland, it can watch you type.
+- start pinentry-bio itself. If you approve, it has your passphrase for good.
+- use `gpg-agent` while that still remembers a passphrase.
+- delete entries or save a wrong one, but not read any this way.
+- read what normal pinentry saved in the keyring, until you delete it. pinentry-bio offers that after taking it over.
+
+**On Windows**, it can also:
+
+- ask Hello for our key. Hello's window then names our site, but not the program. If you approve, it gets the keys of up to two entries.
+- read our memory just after you approve. So can a program on a Mac with System Integrity Protection turned off.
+
+**Somebody with your whole computer** can start it and use its TPM. Disk encryption prevents that.
+
+**Old copies** of deleted entries can stay in backups and snapshots of `/var/lib/pinentry-bio`, or `/var/db/pinentry-bio` on the BSDs. The installer keeps them out of system snapshots only on btrfs.
+
+Before returning a passphrase, pinentry-bio writes a line to the system log, which your other programs cannot prevent. See [how to read it](README.md#reading-the-log).

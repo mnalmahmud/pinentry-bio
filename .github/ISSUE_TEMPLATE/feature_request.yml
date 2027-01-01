@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Some ideas were [decided against](https://github.com/mnalmahmud/pinentry-bio/blob/main/AGENTS.md#before-you-report-or-suggest-something). Please look there first.
+        Some ideas were [decided against](https://github.com/mnalmahmud/pinentry-bio/blob/main/DEVELOPMENT.md#not-planned). Please look there first.
   - type: textarea
     id: problem
     attributes:

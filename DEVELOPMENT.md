@@ -1,30 +1,87 @@
 # Development notes
 
-What the code alone does not tell you.
+What the code alone does not tell you, and how we change it. [SECURITY.md](SECURITY.md#limits) lists what pinentry-bio cannot stop.
 
-[CONTRIBUTING.md](CONTRIBUTING.md) says how to test a change, [AGENTS.md](AGENTS.md#rules-that-must-not-break) has the rules that no change may break, and [SECURITY.md](SECURITY.md#what-it-cannot-stop) lists what pinentry-bio cannot stop.
+## Code
 
-## Behaviour that surprises
+- On bad input, return an error, so that normal pinentry opens. A panic ends the program.
+- Keep passphrases and keys in `Secret` or `Zeroizing`, and out of errors and logs.
+- Before you write something, look whether we already have it. Make a helper when two places need the same code and must change together, not for a single caller or for lines that only look alike. Helpers that are easy to miss: `bus::call` for D-Bus, `fill_with_random`, and `outside::read` for the user's files, which SELinux keeps us out of.
+- Keep each part to its job:
+  - `src/proxy`: talks with GnuPG and normal pinentry, and decides what happens when
+  - `src/auth`: asks the person, and says who wants the key
+  - `src/store`: saves, encrypts and decrypts, and asks through `src/auth` before it does
+  - `src/commands.rs`: `--check`, `--list` and `--forget`
+- Put larger code for one system into its own file or `cfg_select!` arm, so that the code around it is the same everywhere. `unsafe` and system calls are fine where they are better.
+- Delete code that only helps users of older versions.
+- Comments say why, for somebody who never saw the old code. Mark a known limit: `shortcut: <the limit>, <when to change it>`.
+- Write short, plain sentences: what happened, and what to do next. Never promise more protection than there is.
 
-- The dialog shows the commit message only for `git commit`: other commands of git sign before they write it down. It shows no branch or message if `GIT_DIR` or `--git-dir` names the repository, nor on a Mac in `Desktop`, `Documents`, `Downloads`, `Library` or on another disk, where macOS would ask whether we may look. The system log leaves both out.
-- Of a command line, only a few known words are shown or logged, see `src/auth/request/command.rs`: the rest could be a secret.
-- `fingerprint_only` is remembered for each entry by an empty `<name>.finger` file, because other programs can change the settings but not our folder. On macOS the chip's key has the rule, and the file only says which fingers were known, to explain why the chip refuses.
-- What normal pinentry saved itself is only taken over from an unlocked keyring, and not from KDE's own wallet interface (`PINENTRY_KDE_USE_WALLET`). pinentry-mac keeps one passphrase for a key's GPG and SSH use, so deleting its copy deletes it for both. An empty `<name>.taken` file says that nobody has decided yet about the old copy. If GnuPG rejects what was taken over, the old copy is deleted without asking.
-- Under SELinux, a configuration outside `~/.config/pinentry-bio` and `/etc/pinentry-bio` cannot be read, also not through `--config`.
-- Passphrases without a key, such as that of a file from `gpg --symmetric`, are never saved: GnuPG hands them on without telling us whether they were right.
-- Without a system log, saved passphrases are still returned. On Linux, `--check` reports it.
-- Windows Hello says little about who asks, so we show a line of text above its window.
-- A mistake in the configuration turns saving and returning off until it is fixed.
-- While the screen is locked, nothing asks for approval on Linux and the BSDs, so that a finger that should unlock it approves nothing. We ask systemd or elogind, and the desktop's `org.freedesktop.ScreenSaver`. Some lock programs, such as `swaylock`, may tell neither.
-- KeePassXC as the keyring keeps old encrypted copies when a passphrase is saved again or GnuPG rejects it, because it may ask before deleting. `--forget` moves them to its recycle bin. The tests only have a fake one; on 2026-12-30 it was tried with a real 2.8.0 pre-release, built from source.
+### Checklist
+
+- A new file, program or D-Bus service that we reach on Linux must be allowed in `assets/pinentry-bio.cil`. Only `tests/system/vm.sh` notices if it is not, which CI runs.
+- What `install.sh` installs, `--uninstall` and `--purge` must remove.
+- CI tries `src/store/keyring.rs` with GNOME's real keyring, and with a stand-in for KeePassXC. After changing it, also run `mise run test-linux test_kde` where KDE's keyring is installed, or say that you could not.
+- Correct what becomes wrong in `README.md`, `CONTRIBUTING.md` and `SECURITY.md`. Put surprises and open points into this file. Add no other guides.
+
+### Commits
+
+- Use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/), such as `fix(tpm): keep the chip from helper programs`. Title: at most 72 characters. Body: why.
+- One commit holds one change that works by itself, with its tests and docs.
+- If users must do something or lose something they use, add `!` and a `BREAKING CHANGE:` footer that says what to do.
+
+## Surprises
+
+### Approval
+
+**What the dialog says is a hint, not proof.** Malware can take any program name, git command, folder, branch and commit message, or have another program start it. It can also start pinentry-bio with any description.
+
+What it shows:
+
+- Of a command line, only a few known words, also in the log: the rest could be a secret. See `src/auth/request/command.rs`.
+- The commit message only for `git commit`: other commands of git sign before they write it down.
+- No branch or message if `GIT_DIR` or `--git-dir` names the repository. On a Mac, neither in `Desktop`, `Documents`, `Downloads`, `Library` or on another disk, where macOS would ask whether we may look. The log never has them.
+- On Windows, a line of text above Windows Hello's own window, which says little about who asks.
+
+Which program asks:
+
+- GnuPG tells us, except on Windows, on DragonFly, and for SSH keys on FreeBSD. There we look at the system's list of connections, and name a program only if no other one talks to `gpg-agent`. FreeBSD will not need this once its GnuPG has [this patch](https://lists.gnupg.org/pipermail/gnupg-devel/2026-December/036658.html).
+- SSH on Windows uses no such connection, so the dialog says GnuPG.
+- GnuPG in WSL gives a number that Windows does not know. So we name the WSL system, from the folder we are started in.
+
+When and how it asks:
+
+- Not while the screen is locked, on Linux and the BSDs: a finger that should unlock it must approve nothing. We ask systemd or elogind, and the desktop's `org.freedesktop.ScreenSaver`. Some lock programs, such as `swaylock`, may tell neither.
+- Polkit accepts our text only from users that `install.sh` listed in the policy file. Accounts made later get a general text until it runs again. A listed user's programs can also show this dialog with a text of their own, but approving that gives them nothing.
 - Without a Polkit agent, a notification asks for the fingerprint reader directly. That needs a notification service.
-- `--purge` on macOS runs `--forget` for the user who started it with `sudo`. Other users' Keychains are out of its reach.
-- The Linux and FreeBSD programs are static, so they bring their own TPM library, OpenSSL and C library. `.github/build-static.sh` builds them. A security fix in one of them needs a new release: for the TPM library, change its version and checksum there; the others come from Alpine or FreeBSD. Renovate proposes new versions of the TPM library and of Alpine. It also proposes a new checksum when Alpine rebuilds its image, which has the same OpenSSL and C library: then look whether that was a security fix. Nothing watches those of FreeBSD.
+
+### Saving
+
+- A TPM that we have no permission for counts as missing, and `--check` reports it. Otherwise some people could never save, such as on FreeBSD when another program owns the TPM. A TPM that fails in any other way stops saving.
+- Passphrases without a key, such as that of a file from `gpg --symmetric`, are never saved: GnuPG does not tell us whether they were right.
+- Without a system log, saved passphrases are still returned. On Linux, `--check` reports that it is missing.
+- `fingerprint_only` is remembered for each entry, because other programs can change the settings but not our folder. An empty `<name>.finger` file says so. On macOS the chip's key has the rule, and the file only says which fingers were known, to explain why the chip refuses.
+- KeePassXC keeps old encrypted copies after a passphrase is replaced, because it may ask the person before each deletion. `--forget` moves them to its recycle bin.
+
+Normal pinentry can save passphrases in the keyring itself, where other programs can read them. We take over such an old copy: we save the passphrase our way, return it only after approval, and then offer to delete the copy.
+
+- Only from an unlocked keyring: we do not ask to unlock one just to look.
+- Not if `PINENTRY_KDE_USE_WALLET` is set. KDE's pinentry then saves in KDE's wallet in another way, which we cannot read.
+- An empty `<name>.taken` file says that nobody has decided yet about the old copy. If GnuPG rejects the passphrase, the old copy is deleted without asking.
+- pinentry-mac keeps one passphrase for a key's GPG and SSH use, so deleting its copy deletes it for both.
+
+### Setup
+
+- A mistake in the settings turns saving and returning off until it is fixed.
+- Under SELinux, we can only read settings in `~/.config/pinentry-bio` and `/etc/pinentry-bio`, also with `--config`.
 - A static program only finds accounts in `/etc/passwd`, so it asks `getent` for all others.
+- `--purge` on macOS runs `--forget` for the user who started it with `sudo`. It cannot reach other users' Keychains.
 
-## Entry file format
+## File format
 
-Changing it makes saved passphrases unreadable, so a change needs a new version number. Numbers are big-endian. Variable fields start with a 2-byte length, except the last.
+A change makes saved passphrases unreadable, so it needs a new version number.
+
+Each entry is a file named by the SHA-256 of the key identifier. Numbers are big-endian. Variable fields start with a 2-byte length, except the last. Everything before the nonce is authenticated.
 
 | Field | Size |
 | --- | --- |
@@ -34,55 +91,110 @@ Changing it makes saved passphrases unreadable, so a change needs a new version 
 | User ID, or 0 on Windows | 4 bytes |
 | Account name, or the SID on Windows | variable |
 | Key identifier | variable |
-| Key: 32 bytes, or sealed by the TPM. On Windows, the 32 bytes that Hello makes the key from, then the number of our key in Hello | variable |
-| Nonce (24 bytes), then the encrypted passphrase with its tag. With storage 2 this part is in the keyring | the rest |
+| Key, see below | variable |
+| Nonce, then the encrypted passphrase with its tag. With storage 2, these are in the keyring | 24 bytes, then the rest |
 
-The file is named by the SHA-256 of the key identifier. Everything before the nonce is authenticated. An empty `<name>.never` file means "never ask for this key". `<name>.name` is only for `--list` and `--forget`: the key identifier, then a line with the name from GnuPG's window. macOS uses only these and `<name>.finger`, see below: its entries are Keychain items, whose format is in `src/auth/macos.swift`.
+The key is 32 bytes, or what the TPM sealed them into. On Windows it is the 32 bytes that Hello makes the key from, then the number of our key in Hello.
 
-## Platform differences
+These files can be beside it:
 
-Code for one platform is in its own file or `cfg_select!` arm, so it is only compiled there.
+| File | Meaning |
+| --- | --- |
+| `<name>.never` | Never ask to save for this key. Empty. |
+| `<name>.name` | For `--list` and `--forget`: the key identifier, then a line with the name from GnuPG's window |
+| `<name>.finger`, `<name>.taken` | See [Saving](#saving) |
+
+On macOS there are only these files. The entries are Keychain items, whose format is in `src/auth/macos.swift`.
+
+## Platforms
 
 | | Approval | Storage | Extra protection |
 | --- | --- | --- | --- |
 | Linux | Polkit, else fprintd | TPM, else keyring, else folder | SELinux, where it is on |
-| FreeBSD | Polkit, else fprintd | TPM, else keyring, else folder | none |
-| OpenBSD | Polkit, else fprintd | keyring, else folder | none |
-| DragonFly BSD | Polkit, else fprintd | keyring, else folder | none |
+| FreeBSD | as on Linux | as on Linux | none |
+| OpenBSD, DragonFly BSD | as on Linux | keyring, else folder | none |
 | macOS | Touch ID or password | login Keychain, encrypted by the Secure Enclave | the Hardened Runtime keeps other code out |
 | Windows | Windows Hello | folder, with keys from Windows Hello | none |
 
+## CI
+
+- `ci.yml` tests pull requests. If only texts changed, that takes a minute.
+- A rule on GitHub only lets commits into `main` after the check `passed` succeeded for them. So nothing runs on `main` itself.
+- `release.yml` builds tags, and does not test again.
+- If a problem in one of our libraries becomes known, every pull request fails until it is [updated](#updates), even if the problem does not concern us.
+
 ## Releasing
 
-Pull requests are tested by `ci.yml`. A rule on GitHub only lets commits into `main` after its check `passed` succeeded for them, so nothing runs on `main` itself. If only texts changed, that takes a minute. Tags are built by `release.yml`, which does not test again.
+1. Choose the version from the commits since the last release, by [Semantic Versioning](https://semver.org) as users see it:
+   - major if they must do something or lose something they use
+   - minor for `feat`
+   - patch for `fix` and `perf`
+   - no release for anything else
+2. Set it in `Cargo.toml`, and run `cargo check` to update `Cargo.lock`. Commit as `chore: release 1.2.3`, last in the pull request.
+3. Once the pull request passes, merge it from its branch with `git push origin HEAD:main`, or with GitHub's button, which adds a merge commit. Its rebase and squash are turned off, because they drop our signatures. If `main` has moved on, GitHub refuses both: rebase, and let the pull request pass again.
+4. Tag the merged commit: `git tag -s v1.2.3 -m "Release 1.2.3"`, then `git push origin v1.2.3`. This builds, installs and starts every archive. Only if all of them work, a draft release appears, with checksums and licences.
+5. Write in the draft what changed and what users must do, then publish it on GitHub.
 
-1. Choose the version from the commits since the last release: see [Commits and versions](AGENTS.md#commits-and-versions). Set it in `Cargo.toml`, run `cargo check` to update `Cargo.lock`, and commit as `chore: release 1.2.3`, last in the pull request.
-2. Once the pull request passes, merge it from its branch with `git push origin HEAD:main`, or with GitHub's button, which adds a merge commit. Its rebase and squash are turned off, because they drop our signatures. If `main` has moved on, GitHub refuses both: rebase, and let the pull request pass again.
-3. `git tag v1.2.3 && git push origin v1.2.3`. This builds, installs and starts every archive. If all of them work, a draft release appears with the archives, checksums and licences. If not, nothing is published.
-4. Write what changed in the draft, then publish it on GitHub.
+The Mac programs come unsigned, and `install.sh` signs them on each Mac. To sign them here, set the secrets `MACOS_CERTIFICATE_BASE64`, `MACOS_CERTIFICATE_PASSWORD` and `MACOS_SIGNING_IDENTITY`, which need a paid Apple Developer account.
 
-Without the secrets `MACOS_CERTIFICATE_BASE64`, `MACOS_CERTIFICATE_PASSWORD` and `MACOS_SIGNING_IDENTITY`, which need a paid Apple Developer account, the Mac programs come unsigned and `install.sh` signs them on each Mac.
+## Updates
 
-## To tidy later
+[Renovate](https://docs.renovatebot.com) proposes new versions once a week. They must be 7 days old, except for security fixes, so that others can notice a malicious one. Its settings are in `.github/renovate.json5`. GitHub may wait for your approval before CI runs on its pull requests.
 
-- **OpenBSD and DragonFly do not use mise in CI.** Every other system runs `mise run lint` and `test`; these run the same `cargo` commands directly, with the system's own Rust, but do not check the formatting. On 2026-12-26 mise had no OpenBSD package or download, and Rust had no official OpenBSD build for mise to install. For DragonFly, look for the same. If both exist, change the `bsd` job in `.github/workflows/ci.yml`. Until then, keep its commands the same as in `mise.toml`.
-- **Actions in CI are pinned to exact commits**, so that nobody can change what they do. [Renovate](https://docs.renovatebot.com) proposes new versions once a week, also of our Rust libraries, the tools in `mise.toml`, and the TPM library and Alpine in `.github/build-static.sh`. Its settings are in `.github/renovate.json5`. We use the app [Forking Renovate](https://github.com/apps/forking-renovate), because it can only read our code; the normal one can also change it and the workflows. GitHub may wait for your approval before CI runs on its pull requests. It does not know the BSD, Fedora and Ubuntu versions and GnuPG for Windows in the tests.
-- **What the approval dialog says is a hint, not proof.** Malware can take any program name, git command, folder, branch and commit message, or have another program start it, and can start pinentry-bio with any description. Polkit accepts our text only from users that `install.sh` listed in the policy file; accounts made later get a general text until it runs again. A listed user's programs can also show this dialog with a text of their own, but approving that gives them nothing. GnuPG tells us which program asks, except on Windows, on DragonFly, and for SSH keys on FreeBSD. There we look at the system's list of connections, and only name a program if it is the only one that `gpg-agent` talks to. SSH uses no such connection on Windows, so it says GnuPG there. GnuPG inside WSL knows it too, but only by a number that Windows does not know, so there we name the system, from the folder we are started in. Once FreeBSD's GnuPG has [this patch](https://lists.gnupg.org/pipermail/gnupg-devel/2026-December/036658.html), our own search is only for DragonFly and Windows.
-- **OpenSSL is most of the Linux and FreeBSD programs**, about 5 of 7 MB, and only the TPM library uses it. Mbed TLS would do the same in a fraction of that, but on 2026-12-27 tpm2-tss only worked with version 3.6, which gets no fixes after March 2027. Once [tpm2-tss supports version 4](https://github.com/tpm2-software/tpm2-tss/issues/3172) in a release, switch in `.github/build-static.sh` with `--with-crypto=mbed`, and update `.github/licenses-static.txt`.
+To update a library yourself, run `cargo update -p <name> --precise <version>`. Without a name, it changes all of them, and nobody can review that.
 
-## Not done yet
+| What | Where | Who notices a new version |
+| --- | --- | --- |
+| Rust libraries, tools | `Cargo.toml` and `Cargo.lock`, `mise.toml` | Renovate |
+| Actions, pinned to exact commits so that nobody can change what they do | `.github/workflows` | Renovate |
+| TPM library, with its checksum | `.github/build-static.sh` | Renovate |
+| Alpine, which brings OpenSSL and the C library for Linux | `.github/build-static.sh` | Renovate, also when only the checksum changes |
+| FreeBSD's OpenSSL and C library | come with FreeBSD | nobody |
+| BSD, Fedora and Ubuntu versions, and GnuPG for Windows | `ci.yml`, `release.yml`, `tests/system` | nobody |
 
-- Try by hand on real hardware: save, `gpgconf --kill gpg-agent`, approve, sign. Then cancel, a wrong finger, and the login password. Nobody has tried a real TPM or the Polkit dialog on a BSD desktop yet.
-- Touch ID [works on a MacBook Pro M4 Pro](https://github.com/mnalmahmud/pinentry-bio/issues/14), but a script stood in for `gpg-agent` there. Still to try on a Mac: the steps above with real GnuPG, and the login password and an Apple Watch.
-- Windows Hello [works on Windows 11](https://github.com/mnalmahmud/pinentry-bio/issues/16): save, approve, sign, cancel and `--forget`. Still to try: a restart of the computer, all of it in WSL, and Remote Desktop. Also look whether Hello's window comes to the front, from a terminal, an editor, over WSL and while saving, and normal pinentry after a cancel. `in_window` in `src/auth/hello.rs` asks for that.
-- WSL on an ARM computer: GitHub's ARM machines have no WSL, so CI only tests Windows itself there.
-- A Mac with System Integrity Protection on: `tests/system/mac.py` must show that other programs' code is kept out. GitHub's Macs seem to have it off.
-- `fingerprint_only` on a Mac with Touch ID: wrong fingers until Touch ID locks, add a finger, and a closed lid. On Linux: whether every desktop reports a closed notification.
-- On a Mac and on Windows: what happens to a request while the screen is locked.
-- The question of macOS before we read what `pinentry-mac` saved, and whether deleting that asks again.
+- The Linux and FreeBSD programs contain their TPM library, OpenSSL and C library. **A security fix in one of these needs a new release of ours.** If only Alpine's checksum changed, look whether that was one.
+- We use the app [Forking Renovate](https://github.com/apps/forking-renovate), because the normal one can change our code and workflows.
+
+## Waiting
+
+- **OpenBSD and DragonFly do not use mise in CI.** They run the same `cargo` commands directly, with the system's own Rust, and do not check the formatting. Keep these commands the same as in `mise.toml`.
+  - When: mise and an official Rust exist for them. On 2026-12-26 OpenBSD had neither. Then change the `bsd` job in `.github/workflows/ci.yml`.
+- **OpenSSL is about 5 of the 7 MB of the Linux and FreeBSD programs**, and only the TPM library uses it. Mbed TLS is much smaller.
+  - When: a release of tpm2-tss [supports Mbed TLS 4](https://github.com/tpm2-software/tpm2-tss/issues/3172). On 2026-12-27 it only worked with 3.6, which gets no fixes after March 2027. Then use `--with-crypto=mbed` in `.github/build-static.sh`, and update `.github/licenses-static.txt`.
+
+## Untested
+
+Each needs a person or a computer that CI does not have. [Tell us](https://github.com/mnalmahmud/pinentry-bio/issues/new/choose) how it went.
+
+**On every system:** save a passphrase, run `gpgconf --kill gpg-agent`, approve, and sign. Then cancel, use a wrong finger, and use the login password.
+
+### Linux and the BSDs
+
+- A real TPM, and the Polkit dialog on a BSD desktop: nobody has tried these yet.
+- `fingerprint_only`: whether every desktop reports a closed notification.
+- Real keyrings other than GNOME's and KDE's. KeePassXC was tried on 2026-12-30, with a 2.8.0 pre-release built from source.
+
+### macOS
+
+Touch ID [works on a MacBook Pro M4 Pro](https://github.com/mnalmahmud/pinentry-bio/issues/14), but a script stood in for `gpg-agent` there.
+
+- The steps above with real GnuPG, the login password and an Apple Watch.
+- `fingerprint_only`: wrong fingers until Touch ID locks, a new finger, and a closed lid.
+- A request while the screen is locked.
+- What macOS asks before we read what `pinentry-mac` saved, and whether deleting that asks again.
+- Whether `pinentry-mac` ignores its own Keychain once the key identifier is hidden. Its source says so.
 - ML-KEM in the chip of older Macs. If a chip refuses, entries are saved without it, and `--check` does not mention quantum computers.
-- `pinentry-mac` should ignore its own Keychain once the key identifier is hidden. That comes from reading its source.
+- System Integrity Protection turned on: `tests/system/mac.py` must show that other programs' code is kept out. GitHub's Macs seem to have it off.
 - Releases: notarizing the macOS build.
+
+### Windows
+
+Windows Hello [works on Windows 11](https://github.com/mnalmahmud/pinentry-bio/issues/16): save, approve, sign, cancel and `--forget`.
+
+- After a restart of the computer, in WSL, and over Remote Desktop.
+- A request while the screen is locked.
+- Whether Hello's window comes to the front: from a terminal, an editor, over WSL and while saving. The same for normal pinentry after a cancel. `in_window` in `src/auth/hello.rs` asks for that.
+- WSL on an ARM computer: GitHub's ARM machines have no WSL, so CI only tests Windows itself there.
 
 ## Planned
 
@@ -90,3 +202,15 @@ Without the secrets `MACOS_CERTIFICATE_BASE64`, `MACOS_CERTIFICATE_PASSWORD` and
   - Return a saved PIN only if no try has failed since the card was last unlocked, and delete it after one failure. Never rely only on GnuPG's text for that: it can be translated.
   - Never save the admin PIN, a reset code or a new PIN.
   - GnuPG gives no key identifier for a card, only a text with its number. If we cannot read that for certain, do nothing.
+
+## Not planned
+
+Suggest one of these again only if its reason no longer holds.
+
+| Idea | Why not |
+| --- | --- |
+| A secret phrase that proves the window is real | Malware running as the user gets around it |
+| Passphrases from password managers, files or commands | Malware gets around that too. Pasting a passphrase once and saving it is simpler and better protected |
+| A command that sets up GnuPG | It was built and removed again: not worth it |
+| Sandboxes other than SELinux, such as AppArmor, Landlock, pledge and Capsicum | Not worth it |
+| Packages for Arch or Homebrew | Nobody wants to maintain them |

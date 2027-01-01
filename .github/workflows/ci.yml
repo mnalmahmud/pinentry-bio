@@ -152,7 +152,7 @@ jobs:
             lint: mise trust && mise run lint
             test: mise run test
             static: sudo -E .github/build-static.sh
-          # No mise on the others: see "To tidy later" in DEVELOPMENT.md.
+          # No mise on the others: see "Waiting" in DEVELOPMENT.md.
           - bsd: openbsd
             version: '8.0'
             # The image's own server is one in Germany, and four times slower from here.

@@ -4,15 +4,15 @@ Thank you for helping! For a security problem, see [SECURITY.md](SECURITY.md) fi
 
 ## Without code
 
-Trying it on real hardware helps most: the tests use stand-ins, and nobody has tried a real finger on a Mac or the real Windows Hello yet. [Not done yet](DEVELOPMENT.md#not-done-yet) says what to try. [Tell us](https://github.com/mnalmahmud/pinentry-bio/issues/new/choose) how it went, also if everything worked. Bugs and ideas go there too.
+Trying it on real hardware helps most, because the tests use stand-ins for fingerprint readers, TPM chips and Windows Hello. See [what to try on your system](DEVELOPMENT.md#untested), and [tell us](https://github.com/mnalmahmud/pinentry-bio/issues/new/choose) how it went, also if everything worked. Bugs and ideas go there too.
 
 ## With code
 
-1. For anything bigger than a small fix, open an issue first. Some ideas were [decided against](AGENTS.md#before-you-report-or-suggest-something).
-2. Read the [rules that must not break](AGENTS.md#rules-that-must-not-break). The rest of that file is short and holds for people too, such as how to write [commits](AGENTS.md#commits-and-versions). [DEVELOPMENT.md](DEVELOPMENT.md) explains the design.
-3. Install the [packages for building](#build).
-4. Make the change, with a test that fails without it.
-5. Run the checks, and open a pull request that says why the change is needed and what you could not test.
+1. For anything bigger than a small fix, open an issue first. Some ideas were [decided against](DEVELOPMENT.md#not-planned).
+2. Read [how we write code](DEVELOPMENT.md#code) and [what counts as a security problem](SECURITY.md#what-counts). Two things must always hold: if pinentry-bio fails, people can still type their passphrase, and nothing is saved before GnuPG accepted it.
+3. [Build](#build) it, and make the change. Add a test that fails without it.
+4. Run the [checks](#test), look through what is [easy to forget](DEVELOPMENT.md#checklist), and [commit](DEVELOPMENT.md#commits).
+5. Open a pull request that says why the change is needed and what you could not test.
 
 You may use AI tools. Say so in the pull request, and only send what you have read, understood and tried yourself.
 
@@ -36,15 +36,17 @@ cargo build --locked --release
 sudo ./install.sh
 ```
 
+The last line installs it on your computer, like a release.
+
 ## Test
 
-[mise](https://mise.jdx.dev) installs the right Rust. CI runs all of this.
+Install [mise](https://mise.jdx.dev), which brings the right Rust. On Linux, this runs all checks, in about a minute:
 
 ```sh
 mise run check
 ```
 
-That runs all checks at once, on Linux. To run only one, see `mise tasks`.
+To run only one, see `mise tasks`. On a Mac or FreeBSD, run `mise run lint` and `mise run test`. OpenBSD and DragonFly BSD have no mise, so run the `cargo` commands of these two from `mise.toml`. CI tests your pull request on every system.
 
 | In `tests` | What it has |
 | --- | --- |
@@ -59,8 +61,6 @@ That runs all checks at once, on Linux. To run only one, see `mise tasks`.
 ```sh
 mise run test-linux test_tpm test_saving.Saving.test_gnome_can_save
 ```
-
-CI does not have KDE's own keyring, so run `test_kde` on a KDE desktop after changing `src/store/keyring.rs`.
 
 On Windows, only `lint`, `audit`, `test` and `build` work, and `tests/system/windows.py`. They use a fake Windows Hello, `tests/fakes/webauthn.rs`: `mise run test` puts it beside the program, and `windows.py` in the place of Windows' own.
 

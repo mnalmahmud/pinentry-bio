@@ -21,7 +21,7 @@ Not everything works on every system: see [the differences](#differences-between
 
 ## Install
 
-You need a working GnuPG.
+You need a working GnuPG. The install command downloads the newest release and checks that it is undamaged. Rather not run a script from the internet? [Install it by hand](#installing-by-hand).
 
 ### Linux, macOS and the BSDs
 
@@ -100,13 +100,17 @@ You need a working GnuPG.
 
 The first time you save a passphrase, Windows Hello asks three times, to make a key and test it. After that, it asks once.
 
-Rather not run a script from the internet? [Install it by hand](#installing-by-hand).
-
 ## Upgrade
 
 Run the install command again. Your saved passphrases and settings stay. To hear about new versions, choose Watch > Custom > Releases on GitHub.
 
 ## Use
+
+Use your keys as before. The next time you type a passphrase and GnuPG accepts it, you can choose:
+
+- **Save**: from then on, you approve instead of typing.
+- **Not now**: you are asked again next time.
+- **Never**: you are not asked again for this key, until you run `--forget` for it. Some windows have no such button, and ask about it after "Not now".
 
 | To | Run |
 | --- | --- |
@@ -168,19 +172,20 @@ You can turn pinentry-bio off, allow only your fingerprint, choose another passp
 
 ## Security
 
-Saved passphrases are always encrypted. Other users cannot read them, and neither can your other programs. Every time one is used, the [system log](#reading-the-log) says who asked for which key.
+Saved passphrases are always encrypted. Other users cannot read them, and neither can your other programs. On Windows, another program could still ask for them through Windows Hello, so look at [who asks](SECURITY.md#limits) before you approve. Every time one is used, the [system log](#reading-the-log) says who asked for which key.
 
 - **Cancel any approval you didn't expect**, and the passphrase window that opens after it. The program's name, folder and commit message help you notice one, but malware can lie about them. [Windows](#differences-between-systems) can't always say who asks.
 - **Encrypt your disk.** Without a TPM or a keyring, a thief with your disk could read what you saved. A thief with the whole computer could also use its TPM.
 - **Never add anyone to the `pinentry-bio` group.** Their saved passphrases would lose their protection.
 - **Use a security key**, such as a YubiKey, for the keys that matter most. Malware running as you can still watch or trick you.
 
-[SECURITY.md](SECURITY.md#what-it-cannot-stop) lists everything it cannot stop.
+[SECURITY.md](SECURITY.md#limits) lists everything it cannot stop.
 
 ## Problems
 
 Run `pinentry-bio --check` first. It tells you how to fix most things.
 
+- **You are no longer asked to save a passphrase:** `pinentry-bio --list` shows `never` for that key. Run `--forget` with its name.
 - **No approval window on Linux or a BSD:** your desktop needs a Polkit agent. Most have one. On Sway, Hyprland and similar, start one yourself. On a BSD, start the desktop with `ck-launch-session`. If only `ssh` gets none, add the lines for [SSH keys](#ssh-keys) to your shell's startup file.
 - **KeePassXC asks again after each approval:** turn off "Confirm when passwords are retrieved by clients" in its Secret Service settings. Every program can then read the group you share, so share one that has nothing else in it. What pinentry-bio saves there is encrypted.
 - **`ssh` says "Permission denied (publickey)":** `gpg-agent` may not be running, and `ssh` can't start it. Run `gpgconf --launch gpg-agent`.
