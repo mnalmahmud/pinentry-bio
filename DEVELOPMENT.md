@@ -11,7 +11,7 @@ What the code alone does not tell you, and how we change it. [SECURITY.md](SECUR
   - `src/proxy`: talks with GnuPG and normal pinentry, and decides what happens when
   - `src/auth`: asks the person, and says who wants the key
   - `src/store`: saves, encrypts and decrypts, and asks through `src/auth` before it does
-  - `src/commands.rs`: `--check`, `--list` and `--forget`
+  - `src/commands.rs`: `--check`, `--list`, `--forget` and `--forget-all`
 - Put larger code for one system into its own file or `cfg_select!` arm, so that the code around it is the same everywhere. `unsafe` and system calls are fine where they are better.
 - Delete code that only helps users of older versions.
 - Comments say why, for somebody who never saw the old code. Mark a known limit: `shortcut: <the limit>, <when to change it>`.
@@ -75,7 +75,7 @@ Normal pinentry can save passphrases in the keyring itself, where other programs
 - A mistake in the settings turns saving and returning off until it is fixed.
 - Under SELinux, we can only read settings in `~/.config/pinentry-bio` and `/etc/pinentry-bio`, also with `--config`.
 - A static program only finds accounts in `/etc/passwd`, so it asks `getent` for all others.
-- `--purge` on macOS runs `--forget` for the user who started it with `sudo`. It cannot reach other users' Keychains.
+- `--purge` on macOS runs `--forget-all` for the user who started it with `sudo`. It cannot reach other users' Keychains.
 
 ## File format
 

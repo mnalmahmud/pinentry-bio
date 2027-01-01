@@ -19,7 +19,7 @@ If a task conflicts with one, stop and ask.
 
 ## Ask first
 
-- Before you run `install.sh`, `install.ps1`, `pinentry-bio --forget` or `tests/system`, or change the settings of GnuPG or git. `mise run test-linux` needs no yes: it hides the real system.
+- Before you run `install.sh`, `install.ps1`, `pinentry-bio --forget`, `--forget-all` or `tests/system`, or change the settings of GnuPG or git. `mise run test-linux` needs no yes: it hides the real system.
 - Before you test with a real fingerprint scan or approval window. Otherwise use `tests/fakes` and made-up passphrases.
 - Before each merge, tag, release or comment. A request for a change includes a branch, commits and a pull request.
 

@@ -117,7 +117,7 @@ Use your keys as before. After you type a passphrase that GnuPG accepts, you can
 | See what works, and how to fix what doesn't | `pinentry-bio --check` |
 | See which keys you saved | `pinentry-bio --list` |
 | Delete one key's passphrase | `pinentry-bio --forget alice@example.com` |
-| Delete everything you saved | `pinentry-bio --forget` |
+| Delete everything you saved | `pinentry-bio --forget-all` |
 
 For one key, part of its name is enough, or its keygrip from the list. You see what will be deleted first.
 
@@ -210,7 +210,7 @@ curl -fsSL https://github.com/mnalmahmud/pinentry-bio/releases/latest/download/i
 
 This keeps what you saved. With `--purge` instead of `--uninstall`, it also deletes the saved passphrases of **all users**, but on a Mac only yours.
 
-On Windows, run this as administrator. It keeps what you saved too. To delete that, run `--forget` first:
+On Windows, run this as administrator. It keeps what you saved too. To delete that, run `--forget-all` first:
 
 ```powershell
 & ([scriptblock]::Create((irm https://github.com/mnalmahmud/pinentry-bio/releases/latest/download/install.ps1))) -Uninstall

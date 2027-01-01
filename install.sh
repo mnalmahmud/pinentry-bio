@@ -228,7 +228,7 @@ if [ "$action" != install ]; then
     whose="each user's"
     # Only the user's own program can reach their Keychain.
     if [ "$action$system" = purgeDarwin ] && [ "${SUDO_USER:-root}" != root ] && [ -x "$target" ]; then
-        sudo -H -u "$SUDO_USER" "$target" --forget ||
+        sudo -H -u "$SUDO_USER" "$target" --forget-all ||
             die "nothing was removed. To remove only the program, use --uninstall"
         whose="every other user's"
     fi

@@ -1,4 +1,4 @@
-"""--check, --list, --forget, and starting it in a terminal."""
+"""--check, --list, --forget, --forget-all, and starting it in a terminal."""
 import os
 import tempfile
 from pathlib import Path
@@ -90,7 +90,7 @@ class Check(DesktopTest):
 
 
 class Saved(DesktopTest):
-    """--list and --forget."""
+    """--list, --forget and --forget-all."""
 
     def never(self, key):
         agent = Agent(key=key, pins=["typed"], confirms="third")
@@ -108,7 +108,8 @@ class Saved(DesktopTest):
 
     def test_only_after_typing_yes_in_a_terminal(self):
         self.fill()
-        assert "terminal" in run(program, "--forget", ok=False, **as_user())
+        assert "terminal" in run(program, "--forget-all", ok=False, **as_user())
+        assert "--forget <KEY>" in in_terminal(program, "--forget", ok=False, answer="yes", **as_user())
         for answer in ("no", "", "y"):
             assert "2 saved passphrases and 1 \"Never" in forget(answer=answer, ok=False)
         assert len(files()) == 3

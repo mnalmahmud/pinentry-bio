@@ -1,4 +1,5 @@
-//! `--check`: what works, and how to fix what does not. `--list` and `--forget`: entries.
+//! `--check`: what works, and how to fix what does not. `--list`, `--forget` and
+//! `--forget-all`: entries.
 use crate::{
     auth::{self, request::clean},
     config::Config,
@@ -269,6 +270,7 @@ fn table<'a>(keys: impl Iterator<Item = &'a Key> + Clone) -> String {
     iter::once(title).chain(rows).collect()
 }
 
+/// Deletes what is saved for one key, or everything.
 pub async fn forget(wanted: Option<OsString>, privilege: Privilege) -> Result<()> {
     let store = Store::open(privilege, false)?;
     let keys = store.keys()?;

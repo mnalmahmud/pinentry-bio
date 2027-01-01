@@ -46,7 +46,7 @@
   (allow child bin_t (file (entrypoint getattr open read map execute ioctl))))
 (call pinentry_bio_run (unconfined_t pinentry_bio_t unconfined_t))
 (call pinentry_bio_run (gpg_agent_t pinentry_bio_confined_t gpg_pinentry_t))
-; --check, --list and --forget from a confined user's terminal.
+; --check, --list, --forget and --forget-all from a confined user's terminal.
 (call pinentry_bio_run (staff_t pinentry_bio_confined_t gpg_pinentry_t))
 (call pinentry_bio_run (sysadm_t pinentry_bio_confined_t gpg_pinentry_t))
 (call pinentry_bio_run (user_t pinentry_bio_confined_t gpg_pinentry_t))

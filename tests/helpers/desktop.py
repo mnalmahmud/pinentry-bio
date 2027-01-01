@@ -163,8 +163,9 @@ def damage(entry):
     entry.write_bytes(content[:-1] + bytes([content[-1] ^ 1]))
 
 
-def forget(*arguments, uid=alice, ok=True, answer="yes", **env):
-    return in_terminal(program, "--forget", *arguments, ok=ok, answer=answer, **as_user(uid, **env))
+def forget(key=None, uid=alice, ok=True, answer="yes", **env):
+    what = ["--forget-all"] if key is None else ["--forget", key]
+    return in_terminal(program, *what, ok=ok, answer=answer, **as_user(uid, **env))
 
 
 def saved_keys(uid=alice, **options):

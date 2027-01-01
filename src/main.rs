@@ -36,17 +36,20 @@ use std::{
 )]
 struct Options {
     /// See if everything works
-    #[arg(long, conflicts_with_all = ["list", "forget"])]
+    #[arg(long, conflicts_with_all = ["list", "forget", "forget_all"])]
     check: bool,
 
     /// Show which keys you saved
-    #[arg(long, conflicts_with = "forget")]
+    #[arg(long, conflicts_with_all = ["forget", "forget_all"])]
     list: bool,
 
-    /// Delete everything you saved, or one key's passphrase, by its name or keygrip
-    #[arg(long, value_name = "KEY")]
-    #[expect(clippy::option_option, reason = "the option, and then its value")]
-    forget: Option<Option<OsString>>,
+    /// Delete one key's passphrase, by its name or keygrip
+    #[arg(long, value_name = "KEY", conflicts_with = "forget_all")]
+    forget: Option<OsString>,
+
+    /// Delete everything you saved
+    #[arg(long)]
+    forget_all: bool,
 
     /// Use other settings
     #[arg(long, value_name = "FILE")]
@@ -61,7 +64,7 @@ impl Options {
     /// Options we don't know are for normal pinentry, which reports wrong ones itself. But
     /// together with one of ours that nobody would see.
     fn refuse_unknown(&self) {
-        let is_ours = self.check || self.list || self.forget.is_some();
+        let is_ours = self.check || self.list || self.forget.is_some() || self.forget_all;
         if let Some(other) = self.others.first()
             && is_ours
         {
@@ -99,8 +102,8 @@ async fn run(options: Options, privilege: Privilege) -> ExitCode {
     }
     let result = if options.list {
         commands::list(privilege)
-    } else if let Some(key) = options.forget {
-        commands::forget(key, privilege).await
+    } else if options.forget_all || options.forget.is_some() {
+        commands::forget(options.forget, privilege).await
     } else {
         let config = configure(config);
         if let Err(error) = proxy::serve(&config, &options.others, privilege).await {
@@ -164,7 +167,8 @@ mod tests {
                 let options = parse(&[own, others].concat())?;
                 assert_eq!(options.others, others);
                 assert_eq!(options.config.is_some(), !own.is_empty());
-                assert!(!options.check && !options.list && options.forget.is_none());
+                assert!(!options.check && !options.list);
+                assert!(options.forget.is_none() && !options.forget_all);
             }
         }
         Ok(())
@@ -174,15 +178,18 @@ mod tests {
     fn our_options() -> anyhow::Result<()> {
         assert!(parse(&["--config=x", "--check"])?.check);
         assert!(parse(&["--list"])?.list);
-        assert_eq!(parse(&["--forget"])?.forget, Some(None));
-        assert_eq!(parse(&["--forget", "AB"])?.forget, Some(Some("AB".into())));
-        let both = parse(&["--forget", "--config", "x"])?;
-        assert!(both.forget == Some(None) && both.config.is_some());
+        assert_eq!(parse(&["--forget", "AB"])?.forget, Some("AB".into()));
+        let both = parse(&["--forget-all", "--config", "x"])?;
+        assert!(both.forget_all && both.config.is_some());
         for bad in [
             &["--config"][..],
-            &["--check", "--forget"],
+            // Without a name, never everything.
+            &["--forget"],
+            &["--forget", "--config", "x"],
+            &["--forget", "AB", "--forget-all"],
+            &["--check", "--forget-all"],
             &["--check", "--list"],
-            &["--list", "--forget"],
+            &["--list", "--forget", "AB"],
         ] {
             assert!(parse(bad).is_err());
         }
