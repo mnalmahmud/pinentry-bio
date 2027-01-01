@@ -1,12 +1,12 @@
 //! Our folder on Unix, always reached through its open handle.
-use super::{MAX_FILE, Store};
+use super::MAX_FILE;
 use crate::account::{self, Account};
 use anyhow::{Context as _, Result, ensure};
 use nix::{
     dir::Dir,
     errno::Errno,
-    fcntl::{AtFlags, OFlag, openat, renameat},
-    sys::stat::{FileStat, Mode, SFlag, fchmod, fstat, fstatat},
+    fcntl::{OFlag, openat, renameat},
+    sys::stat::{FileStat, Mode, SFlag, fchmod, fstat},
     unistd::{UnlinkatFlags, fsync, geteuid, getuid, unlinkat},
 };
 use std::{
@@ -16,14 +16,18 @@ use std::{
 };
 use zeroize::Zeroizing;
 
-impl Store {
-    pub(super) fn exists(&self, name: &str) -> bool {
-        fstatat(&self.folder, name, AtFlags::AT_SYMLINK_NOFOLLOW).is_ok()
+pub struct Folder(pub OwnedFd);
+
+impl Folder {
+    #[cfg(target_os = "macos")]
+    pub fn exists(&self, name: &str) -> bool {
+        use nix::{fcntl::AtFlags, sys::stat::fstatat};
+        fstatat(&self.0, name, AtFlags::AT_SYMLINK_NOFOLLOW).is_ok()
     }
 
-    pub(super) fn read(&self, name: &str) -> Result<Zeroizing<Vec<u8>>> {
+    pub fn read(&self, name: &str) -> Result<Zeroizing<Vec<u8>>> {
         let flags = OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC;
-        let file = openat(&self.folder, name, flags, Mode::empty())?;
+        let file = openat(&self.0, name, flags, Mode::empty())?;
         let stat = fstat(&file)?;
         ensure!(
             SFlag::from_bits_truncate(stat.st_mode) & SFlag::S_IFMT == SFlag::S_IFREG
@@ -39,31 +43,31 @@ impl Store {
     }
 
     /// Other readers see the old file or the whole new one, never part of it.
-    pub(super) fn write(&self, name: &str, bytes: &[u8]) -> Result<()> {
+    pub fn write(&self, name: &str, bytes: &[u8]) -> Result<()> {
         let temporary = format!("{name}.{}.new", std::process::id());
         let flags =
             OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
         // Left by a crashed process that had our process ID.
-        let _ = unlinkat(&self.folder, temporary.as_str(), UnlinkatFlags::NoRemoveDir);
+        let _ = unlinkat(&self.0, temporary.as_str(), UnlinkatFlags::NoRemoveDir);
         let private = Mode::S_IRUSR | Mode::S_IWUSR;
-        let mut file = File::from(openat(&self.folder, temporary.as_str(), flags, private)?);
+        let mut file = File::from(openat(&self.0, temporary.as_str(), flags, private)?);
         let written = (|| {
             fchmod(&file, private)?; // whatever the umask is
             file.write_all(bytes)?;
             file.sync_all()?;
-            renameat(&self.folder, temporary.as_str(), &self.folder, name)?;
-            fsync(&self.folder)?;
+            renameat(&self.0, temporary.as_str(), &self.0, name)?;
+            fsync(&self.0)?;
             Ok(())
         })();
         if written.is_err() {
-            let _ = unlinkat(&self.folder, temporary.as_str(), UnlinkatFlags::NoRemoveDir);
+            let _ = unlinkat(&self.0, temporary.as_str(), UnlinkatFlags::NoRemoveDir);
         }
         written
     }
 
-    pub(super) fn files(&self) -> Result<Vec<String>> {
+    pub fn files(&self) -> Result<Vec<String>> {
         let flags = OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC;
-        let mut folder = Dir::openat(&self.folder, ".", flags, Mode::empty())?;
+        let mut folder = Dir::openat(&self.0, ".", flags, Mode::empty())?;
         let mut files = Vec::new();
         for file in folder.iter() {
             let file = file?.file_name().to_string_lossy().into_owned();
@@ -74,14 +78,14 @@ impl Store {
         Ok(files)
     }
 
-    pub(super) fn remove(&self, files: &[String]) -> Result<()> {
+    pub fn remove(&self, files: &[String]) -> Result<()> {
         for file in files {
-            match unlinkat(&self.folder, file.as_str(), UnlinkatFlags::NoRemoveDir) {
+            match unlinkat(&self.0, file.as_str(), UnlinkatFlags::NoRemoveDir) {
                 Ok(()) | Err(Errno::ENOENT) => {}
                 Err(error) => return Err(error).context("cannot delete an entry"),
             }
         }
-        fsync(&self.folder)?;
+        fsync(&self.0)?;
         Ok(())
     }
 }

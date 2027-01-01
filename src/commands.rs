@@ -262,7 +262,11 @@ fn table<'a>(keys: impl Iterator<Item = &'a SavedKey> + Clone) -> String {
             Some(id) if id.is_ssh() => "SSH",
             Some(_) => "GPG",
         };
-        let saved = if key.is_never { "never" } else { "yes" };
+        let saved = match key.id {
+            None => "?",
+            Some(_) if key.is_never => "never",
+            Some(_) => "yes",
+        };
         let id = clean(key.id.as_ref().map_or("", KeyIdentifier::shown));
         format!("{:width$}  {kind:4}  {saved:5}  {id}\n", named(key))
     });
@@ -285,8 +289,8 @@ pub async fn forget_all(privilege: Privilege) -> Result<()> {
 
 /// Says what goes, and asks first.
 async fn delete(store: &Store, keys: &[SavedKey], which: &Which) -> Result<()> {
-    let files = store.files_of(which)?;
-    if files.is_empty() {
+    let chosen = keys.iter().filter(|key| which.includes(key));
+    if !store.has_files_of(which)? {
         println!(
             "Nothing is saved{}",
             match which {
@@ -297,8 +301,8 @@ async fn delete(store: &Store, keys: &[SavedKey], which: &Which) -> Result<()> {
         return Ok(());
     }
 
-    let never = files.iter().filter(|file| file.ends_with("never")).count();
-    let entries = files.iter().filter(|file| !file.contains('.')).count();
+    let never = chosen.clone().filter(|key| key.is_never).count();
+    let entries = chosen.clone().count() - never;
     ensure!(std::io::stdin().is_terminal(), "run this in a terminal");
     let what = match (
         counted(entries, "saved passphrase"),
@@ -310,9 +314,8 @@ async fn delete(store: &Store, keys: &[SavedKey], which: &Which) -> Result<()> {
         (entries, never) => format!("{entries} and {never}"),
     };
     println!("This deletes {what}. Your GPG keys stay.");
-    if let Which::Keys(ids) = which {
-        let chosen = |key: &&SavedKey| key.id.as_ref().is_some_and(|id| ids.contains(id));
-        print!("{}", table(keys.iter().filter(chosen)));
+    if matches!(which, Which::Keys(_)) {
+        print!("{}", table(chosen));
     }
     print!("Type yes to delete: ");
     std::io::stdout().flush()?;
@@ -385,6 +388,7 @@ mod tests {
     fn keys_to_forget() -> Result<()> {
         let grip = "A".repeat(40);
         let key = |id: &str, name: &str, is_never| SavedKey {
+            file: String::new(),
             id: KeyIdentifier::parse(id.as_bytes()),
             name: name.into(),
             is_never,

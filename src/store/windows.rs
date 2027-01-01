@@ -37,8 +37,52 @@ pub fn is_protected() -> bool {
     hello::available().is_ok()
 }
 
+pub struct Folder(PathBuf);
+
+impl Folder {
+    pub fn exists(&self, name: &str) -> bool {
+        self.0.join(name).exists()
+    }
+
+    pub fn read(&self, name: &str) -> Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        let limit = u64::try_from(MAX_FILE + 1)?;
+        let file = File::open(self.0.join(name))?;
+        file.take(limit).read_to_end(&mut bytes)?;
+        Ok(bytes)
+    }
+
+    /// Other readers see the old file or the whole new one, never part of it.
+    pub fn write(&self, name: &str, bytes: &[u8]) -> Result<()> {
+        let temporary = self.0.join(format!("{name}.{}.new", std::process::id()));
+        let written = (|| {
+            let mut file = File::create(&temporary)?;
+            file.write_all(bytes)?;
+            file.sync_all()?;
+            drop(file);
+            fs::rename(&temporary, self.0.join(name))
+        })();
+        if written.is_err() {
+            let _ = fs::remove_file(&temporary);
+        }
+        written.with_context(|| format!("cannot write to {}", self.0.display()))
+    }
+
+    pub fn remove(&self, files: &[String]) -> Result<()> {
+        for file in files {
+            match fs::remove_file(self.0.join(file)) {
+                Err(error) if error.kind() != ErrorKind::NotFound => {
+                    return Err(error).context("cannot delete an entry");
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+}
+
 pub struct Store {
-    pub(super) folder: PathBuf,
+    pub(super) folder: Folder,
     owner: Owner,
 }
 
@@ -50,6 +94,7 @@ impl Store {
         // Windows has no user numbers like Unix. The name is one here, and never reused.
         let (uid, name) = (0, user_id()?);
         let owner = Owner { uid, name };
+        let folder = Folder(folder);
         Ok(Self { folder, owner })
     }
 
@@ -63,10 +108,11 @@ impl Store {
     }
 
     pub fn contains(&self, id: &KeyIdentifier) -> bool {
-        self.exists(&entry_file(id))
+        self.folder.exists(&entry_file(id))
     }
 
-    /// This is what asks the person. Hello always accepts the PIN, whatever the rule. An error means "not now": the entry may still be fine.
+    /// This is what asks the person. Hello always accepts the PIN, whatever the rule. An error
+    /// means "not now": the entry may still be fine.
     pub async fn load(
         &self,
         id: &KeyIdentifier,
@@ -75,7 +121,7 @@ impl Store {
         _: Rule,
     ) -> Result<Outcome> {
         let unreadable = |error| Ok(Outcome::Unreadable(error));
-        let file = match self.read(&entry_file(id)) {
+        let file = match self.folder.read(&entry_file(id)) {
             Ok(file) => file,
             Err(error) => return unreadable(error),
         };
@@ -110,11 +156,16 @@ impl Store {
     }
 
     /// Asks once, and the first time more often: see `new_key`.
-    pub async fn save(&self, id: &KeyIdentifier, passphrase: &[u8], _: Rule) -> Result<()> {
+    pub(super) async fn save_passphrase(
+        &self,
+        id: &KeyIdentifier,
+        passphrase: &[u8],
+        _: Rule,
+    ) -> Result<()> {
         let mut salt = [0; KEY_SIZE];
         fill_with_random(&mut salt)?;
         let text = "Save your passphrase with Windows Hello";
-        let known = match self.read(HELLO) {
+        let known = match self.folder.read(HELLO) {
             Ok(number) => match ask(&number, &salt, text.into(), LIMIT).await? {
                 Outcome::Unreadable(_) => None,
                 Outcome::Secret(key) => Some((number, EntryKey::read(&key)?)),
@@ -127,7 +178,7 @@ impl Store {
         };
         let stored = [&salt[..], &number].concat();
         let sealed = format::seal(&self.owner, id, passphrase, &key, Storage::Hello, &stored)?;
-        self.write(
+        self.folder.write(
             &entry_file(id),
             &[&sealed.header[..], &sealed.body].concat(),
         )
@@ -146,7 +197,7 @@ impl Store {
                 *first == *second,
                 "Windows Hello gives a different key each time, so nothing could be opened again"
             );
-            self.write(HELLO, &number)?;
+            self.folder.write(HELLO, &number)?;
             Ok(first)
         };
         match tried.await {
@@ -165,7 +216,7 @@ impl Store {
 
     pub fn names(&self) -> Result<Vec<String>> {
         let mut files = Vec::new();
-        for file in fs::read_dir(&self.folder)? {
+        for file in fs::read_dir(&self.folder.0)? {
             let file = file?.file_name().to_string_lossy().into_owned();
             if file != HELLO {
                 files.push(file);
@@ -176,54 +227,12 @@ impl Store {
 
     /// There are no other copies. Once nothing is left, our keys in Hello go too.
     pub async fn forget(&self, which: &Which) -> Result<bool> {
-        self.remove(&self.files_of(which)?)?;
+        self.folder.remove(&self.files_of(which)?)?;
         if self.names()?.is_empty() {
             hello::delete_all();
-            self.remove(&[HELLO.into()])?;
+            self.folder.remove(&[HELLO.into()])?;
         }
         Ok(true)
-    }
-
-    pub(super) fn exists(&self, name: &str) -> bool {
-        self.folder.join(name).exists()
-    }
-
-    pub(super) fn read(&self, name: &str) -> Result<Vec<u8>> {
-        let mut bytes = Vec::new();
-        let limit = u64::try_from(MAX_FILE + 1)?;
-        let file = File::open(self.folder.join(name))?;
-        file.take(limit).read_to_end(&mut bytes)?;
-        Ok(bytes)
-    }
-
-    /// Other readers see the old file or the whole new one, never part of it.
-    pub(super) fn write(&self, name: &str, bytes: &[u8]) -> Result<()> {
-        let temporary = self
-            .folder
-            .join(format!("{name}.{}.new", std::process::id()));
-        let written = (|| {
-            let mut file = File::create(&temporary)?;
-            file.write_all(bytes)?;
-            file.sync_all()?;
-            drop(file);
-            fs::rename(&temporary, self.folder.join(name))
-        })();
-        if written.is_err() {
-            let _ = fs::remove_file(&temporary);
-        }
-        written.with_context(|| format!("cannot write to {}", self.folder.display()))
-    }
-
-    pub(super) fn remove(&self, files: &[String]) -> Result<()> {
-        for file in files {
-            match fs::remove_file(self.folder.join(file)) {
-                Err(error) if error.kind() != ErrorKind::NotFound => {
-                    return Err(error).context("cannot delete an entry");
-                }
-                _ => {}
-            }
-        }
-        Ok(())
     }
 }
 

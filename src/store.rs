@@ -1,21 +1,22 @@
-//! Saved entries, named by the SHA-256 of the key's identifier. Each is a file, except on
-//! macOS, where the folder only has the names and "never" markers.
+//! Saved entries, named by the SHA-256 of the key's identifier.
 //!
 //! The backend does the actual storing.
 cfg_select! {
     windows => {
         mod format;
+        mod old;
         mod windows;
         use windows as backend;
     }
     target_os = "macos" => {
         mod keychain;
+        mod old;
         mod unix;
         use keychain as backend;
     }
     _ => {
+        mod entry;
         mod folder;
-        mod format;
         mod keyring;
         mod tpm;
         mod unix;
@@ -25,8 +26,7 @@ cfg_select! {
 
 #[cfg(unix)]
 use crate::report::{Report, counted};
-use crate::{auth::request::clean, key::KeyIdentifier};
-use anyhow::Result;
+use crate::{auth::Rule, key::KeyIdentifier};
 pub use backend::Store;
 use sha2::{Digest as _, Sha256};
 use std::{fmt::Write as _, thread, time::Duration};
@@ -41,110 +41,36 @@ pub enum Which {
     Keys(Vec<KeyIdentifier>),
 }
 
-/// What people see of a key that has an entry or a "never" marker.
+impl Which {
+    pub fn includes(&self, key: &SavedKey) -> bool {
+        match self {
+            Self::Everything => true,
+            Self::Keys(ids) => ids.iter().any(|id| entry_file(id) == key.file),
+        }
+    }
+}
+
+/// A passphrase that `GnuPG` accepted, or that normal pinentry had saved.
+pub struct ToSave<'a> {
+    pub id: &'a KeyIdentifier,
+    /// For people. Empty if `GnuPG` gave none.
+    pub name: &'a str,
+    pub passphrase: &'a [u8],
+    pub rule: Rule,
+    /// Whether this was taken over from normal pinentry, and nobody said yet what happens to the
+    /// old copy. Kept with the entry, because the person can cancel the first approval.
+    pub taken: bool,
+}
+
+/// What people see of a key for which something is saved, or never will be.
 pub struct SavedKey {
+    /// The name of the entry.
+    pub file: String,
     /// Nothing if the file that says it is missing or damaged.
     pub id: Option<KeyIdentifier>,
     /// Empty if `GnuPG` gave none.
     pub name: String,
     pub is_never: bool,
-}
-
-/// What the backends have in common: a private folder.
-impl Store {
-    pub fn may_save(&self, id: &KeyIdentifier) -> bool {
-        backend::is_protected() && !self.is_never(id)
-    }
-
-    fn is_never(&self, id: &KeyIdentifier) -> bool {
-        self.exists(&never(id))
-    }
-
-    /// Also deletes an entry that cannot be read. It would still ask for approval each time.
-    pub async fn save_never(&self, id: &KeyIdentifier) -> Result<()> {
-        self.write(&never(id), b"")?;
-        self.delete(id).await
-    }
-
-    /// Deletes an entry, and its name if there is no "never" marker that needs it.
-    pub async fn clear(&self, id: &KeyIdentifier) -> Result<()> {
-        self.delete(id).await?;
-        self.forget_taken(id)?;
-        if self.exists(&label(&entry_file(id))) && !self.is_never(id) {
-            self.remove(&[label(&entry_file(id))])?;
-        }
-        Ok(())
-    }
-
-    /// Whether this was taken over from normal pinentry, and nobody said yet what happens to the
-    /// old copy. Kept in a file, because the person can cancel the first approval.
-    pub fn is_taken(&self, id: &KeyIdentifier) -> bool {
-        self.exists(&taken(id))
-    }
-
-    pub fn mark_taken(&self, id: &KeyIdentifier) -> Result<()> {
-        self.write(&taken(id), b"")
-    }
-
-    pub fn forget_taken(&self, id: &KeyIdentifier) -> Result<()> {
-        if self.is_taken(id) {
-            self.remove(&[taken(id)])?;
-        }
-        Ok(())
-    }
-
-    /// Keeps the key's name for `keys`. Everything else works without it.
-    pub fn remember(&self, id: &KeyIdentifier, name: Option<&str>) {
-        let file = label(&entry_file(id));
-        let text = format!("{}\n{}", id.as_str(), name.unwrap_or_default());
-        if let Err(error) = self.write(&file, text.as_bytes()) {
-            crate::log!(Warn, "cannot keep the key's name: {error:#}");
-        }
-    }
-
-    /// Everything saved, by name. A key whose name file is missing or changed has no `id`.
-    pub fn keys(&self) -> Result<Vec<SavedKey>> {
-        let mut keys = Vec::new();
-        for file in self.names()? {
-            let (hash, is_never) = match file.split_once('.') {
-                None => (&*file, false),
-                Some((hash, "never")) => (hash, true),
-                Some(_) => continue,
-            };
-            let (id, name) = self.known(hash).unzip();
-            let name = name.unwrap_or_default();
-            keys.push(SavedKey { id, name, is_never });
-        }
-        keys.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
-        Ok(keys)
-    }
-
-    /// The identifier and name. On Windows, other programs could have changed the file.
-    fn known(&self, name: &str) -> Option<(KeyIdentifier, String)> {
-        let bytes = self.read(&label(name)).ok()?;
-        let (id, shown) = str::from_utf8(&bytes).ok()?.split_once('\n')?;
-        let id = KeyIdentifier::parse(id.as_bytes())?;
-        (entry_file(&id) == name).then(|| (id, clean(shown)))
-    }
-
-    /// Deletes the entry's file and unfinished copies of it.
-    #[cfg(not(target_os = "macos"))]
-    fn remove_entry(&self, id: &KeyIdentifier) -> Result<()> {
-        let name = entry_file(id);
-        let mut files = self.names()?;
-        files.retain(|file| *file == name || file.starts_with(&name) && file.contains(".new"));
-        self.remove(&files)
-    }
-
-    /// Their entries, "never" markers and everything else we keep.
-    pub fn files_of(&self, which: &Which) -> Result<Vec<String>> {
-        let mut files = self.names()?;
-        if let Which::Keys(ids) = which {
-            let names: Vec<_> = ids.iter().map(entry_file).collect();
-            files.retain(|file| names.iter().any(|name| file.starts_with(name)));
-        }
-        Ok(files)
-    }
 }
 
 /// For what can hang or wait for a person, so that it cannot keep us from ending. `None` if
@@ -182,25 +108,6 @@ fn hash(bytes: &[u8]) -> String {
     name
 }
 
-fn entry_file(id: &KeyIdentifier) -> String {
+pub fn entry_file(id: &KeyIdentifier) -> String {
     hash(id.as_str().as_bytes())
-}
-
-/// The file with the name of the key whose entry has this name.
-fn label(hash: &str) -> String {
-    format!("{hash}.name")
-}
-
-/// Exists if only a fingerprint may open the entry. On macOS it holds which fingers those are.
-#[cfg(unix)]
-fn finger(id: &KeyIdentifier) -> String {
-    entry_file(id) + ".finger"
-}
-
-fn taken(id: &KeyIdentifier) -> String {
-    entry_file(id) + ".taken"
-}
-
-fn never(id: &KeyIdentifier) -> String {
-    entry_file(id) + ".never"
 }

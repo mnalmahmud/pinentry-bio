@@ -7,7 +7,7 @@ from pathlib import Path
 from helpers import desktop, sandbox
 from helpers.agent import CACHE, fake_answers, run, typed
 from helpers.desktop import (APPROVED, Agent, DesktopTest, GnuPG, Polkit, SystemLog, bob, check, damage, delete_files, files,
-                             git, program, returns, save, saved_keys, types)
+                             git, nevers, program, returns, save, saved_keys, types)
 from helpers.sandbox import fake
 
 
@@ -26,7 +26,7 @@ class Saving(DesktopTest):
         assert log.index("RESET") < log.index("CONFIRM") < log.index("BYE") and not Polkit.calls()
         [entry] = files()
         content = entry.read_bytes()
-        assert content.startswith(b"PBIO\1\3") and b"p% q" not in content and b"wrong" not in content
+        assert content.startswith(b"PBIO\2\3") and b"p% q" not in content and b"wrong" not in content
         returns(" p%25 q ")
 
     def test_nothing_is_offered_for_other_passphrases(self):
@@ -75,7 +75,7 @@ class Saving(DesktopTest):
                 assert log.count("CONFIRM") == len(confirms.split())
                 # What OK means must be what the question asks.
                 assert ("SETDESC Stop asking" in log and "SETOK _Stop asking" in log) == (" " in confirms), log
-                assert [file.suffix for file in files()] == [".never"] * kept
+                assert nevers() == [True] * kept
                 if kept:
                     agent = Agent(pins=["typed"])
                     agent.ask("CLEARPASSPHRASE n/KEY")
@@ -237,11 +237,27 @@ class Returning(DesktopTest):
         agent.bye()
         returns("fresh")
 
+    def test_what_2_0_saved_is_replaced_without_asking_for_approval(self):
+        self.entry.write_bytes(b"PBIO\1\3" + self.content[6:])
+        agent = Agent(pins=["fresh"], confirms="ok")
+        assert agent.getpin() == typed("fresh")
+        assert "CONFIRM" in agent.bye() and not Polkit.calls() and files() == [self.entry]
+        returns("fresh")
+
+    def test_an_entry_of_another_key_is_not_used(self):
+        """Even if somebody gave it the right name."""
+        save("other", key="n/OTHER")
+        [other] = [file for file in files() if file != self.entry]
+        Polkit.calls()
+        other.replace(self.entry)
+        Agent.declines()
+        assert not Polkit.calls()
+
     def test_never_for_a_damaged_entry_ends_the_approval_prompts(self):
         damage(self.entry)
         agent = Agent(pins=["typed"], confirms="third")
         agent.getpin()
-        assert "CONFIRM" in agent.bye() and [file.suffix for file in files()] == [".never"]
+        assert "CONFIRM" in agent.bye() and nevers() == [True]
         Polkit.calls()
         types()
         assert not Polkit.calls()

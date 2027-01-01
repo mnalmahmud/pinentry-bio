@@ -140,15 +140,14 @@ def git(uid=alice, **env):
         claude.wait()
 
 
-def files(uid=alice, names=False):
-    """The entries and "never" markers, or the names kept for them."""
+def files(uid=alice):
+    """One for each key with a passphrase or a "never"."""
     folder = state / str(uid)
-    found = sorted(folder.iterdir()) if folder.exists() else []
-    return [file for file in found if (file.suffix == ".name") == names]
+    return sorted(folder.iterdir()) if folder.exists() else []
 
 
 def delete_files(uid=alice):
-    for file in files(uid) + files(uid, names=True):
+    for file in files(uid):
         file.unlink()
 
 
@@ -158,9 +157,31 @@ def storage(uid=alice):
     return entry.read_bytes()[5]
 
 
+def nevers():
+    """For each entry, whether it says never to save a passphrase."""
+    return [file.read_bytes()[5] == 0 for file in files()]
+
+
+def fields(content):
+    """Where each one is: the account, the key identifier, the guarded key, the passphrase and the name."""
+    found, start = [], 11
+    for _ in range(5):
+        end = start + 2 + int.from_bytes(content[start:start + 2])
+        found.append(range(start + 2, end))
+        start = end
+    assert start + 1 == len(content)
+    return found
+
+
+def flip(entry, index):
+    content = bytearray(entry.read_bytes())
+    content[index] ^= 1
+    entry.write_bytes(content)
+
+
 def damage(entry):
-    content = entry.read_bytes()
-    entry.write_bytes(content[:-1] + bytes([content[-1] ^ 1]))
+    """Its encrypted passphrase."""
+    flip(entry, fields(entry.read_bytes())[3][-1])
 
 
 def forget(key=None, uid=alice, ok=True, answer="yes", **env):

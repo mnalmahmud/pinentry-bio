@@ -1,5 +1,5 @@
 //! What the TPM itself does for us.
-use crate::store::format::{EntryKey, field};
+use crate::store::entry::{EntryKey, field};
 use anyhow::{Context as _, Result, bail, ensure};
 use nix::{libc, sys::stat::stat};
 use tss_esapi::{

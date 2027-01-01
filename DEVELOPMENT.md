@@ -60,14 +60,16 @@ When and how it asks:
 - A TPM that we have no permission for counts as missing, and `--check` reports it. Otherwise some people could never save, such as on FreeBSD when another program owns the TPM. A TPM that fails in any other way stops saving.
 - Passphrases without a key, such as that of a file from `gpg --symmetric`, are never saved: GnuPG does not tell us whether they were right.
 - Without a system log, saved passphrases are still returned. On Linux, `--check` reports that it is missing.
-- `fingerprint_only` is remembered for each entry, because other programs can change the settings but not our folder. An empty `<name>.finger` file says so. On macOS the chip's key has the rule, and the file only says which fingers were known, to explain why the chip refuses.
+- `fingerprint_only` is remembered for each entry, because other programs can change the settings but not our folder. On macOS the chip's key has the rule, and a file only says which fingers were known, to explain why the chip refuses.
+- With a keyring, the file is written last. After a crash in between, the keyring has an encrypted copy that nothing can open, until `--forget`.
+- An entry that we cannot read, such as one from an older version, counts as not there. Saving replaces it.
 - KeePassXC keeps old encrypted copies after a passphrase is replaced, because it may ask the person before each deletion. `--forget` moves them to its recycle bin.
 
 Normal pinentry can save passphrases in the keyring itself, where other programs can read them. We save such an old copy our way, return it only after approval, and then offer to delete it.
 
 - Only from an unlocked keyring: we do not ask to unlock one just to look.
 - Not if `PINENTRY_KDE_USE_WALLET` is set. KDE's pinentry then saves in KDE's wallet in a way that we cannot read.
-- An empty `<name>.taken` file says that nobody has decided yet about the old copy. If GnuPG rejects the passphrase, the old copy is deleted without asking.
+- The entry says if nobody has decided yet about the old copy. If GnuPG rejects the passphrase, the old copy is deleted without asking.
 - pinentry-mac keeps one passphrase for a key's GPG and SSH use, so deleting its copy deletes it for both.
 
 ### Setup
@@ -81,30 +83,30 @@ Normal pinentry can save passphrases in the keyring itself, where other programs
 
 A change makes saved passphrases unreadable, so it needs a new version number.
 
-Each entry is a file named by the SHA-256 of the key identifier. Numbers are big-endian. Variable fields start with a 2-byte length, except the last. Everything before the nonce is authenticated.
+On Linux and the BSDs, each key has one file, named by the SHA-256 of the key identifier. Numbers are big-endian. Variable fields start with a 2-byte length.
 
 | Field | Size |
 | --- | --- |
 | `PBIO` | 4 bytes |
-| Version, `1` | 1 byte |
-| Storage: 1 TPM, 2 keyring, 3 folder, 4 Windows Hello | 1 byte |
-| User ID, or 0 on Windows | 4 bytes |
-| Account name, or the SID on Windows | variable |
+| Version, `2` | 1 byte |
+| Protection: 1 TPM, 2 keyring, 3 folder only. 0: never ask to save for this key | 1 byte |
+| Who may approve: 1 any way, 2 only a finger. 0 with protection 0 | 1 byte |
+| User ID | 4 bytes |
+| Account name | variable |
 | Key identifier | variable |
-| Key, see below | variable |
-| Nonce, then the encrypted passphrase with its tag. With storage 2, these are in the keyring | 24 bytes, then the rest |
+| Guarded key: 32 bytes, or what the TPM sealed them into. Empty with protection 0 | variable |
+| Encrypted passphrase. Empty with protection 0, and with 2, where the keyring has it | variable |
+| Name from GnuPG's window, for `--list` and `--forget` | variable |
+| 1 if nobody has decided yet about an [old copy](#saving), else 0 | 1 byte |
 
-The key is 32 bytes, or what the TPM sealed them into. On Windows it is the 32 bytes that Hello makes the key from, then the number of our key in Hello.
+- The encrypted passphrase is always 296 bytes, so that it does not show its length: a 24-byte nonce, then the encrypted 256 bytes, then a 16-byte tag. Encrypted are 1 byte with the length, the passphrase, and zeros.
+- Everything before it is authenticated: if a byte changes, the passphrase does not open. What comes after it can change without that, and protects nothing.
 
-These files can be beside it:
+Windows and macOS do not use this yet:
 
-| File | Meaning |
-| --- | --- |
-| `<name>.never` | Never ask to save for this key. Empty. |
-| `<name>.name` | For `--list` and `--forget`: the key identifier, then a line with the name from GnuPG's window |
-| `<name>.finger`, `<name>.taken` | See [Saving](#saving) |
-
-On macOS there are only these files. The entries are Keychain items, whose format is in `src/auth/local_authentication.swift`.
+- Windows has version `1`, in `src/store/format.rs`.
+- On macOS the entries are Keychain items, whose format is in `src/auth/local_authentication.swift`.
+- Both have small files beside that, listed at the end of `src/store/old.rs`.
 
 ## Platforms
 

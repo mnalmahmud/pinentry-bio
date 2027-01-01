@@ -144,28 +144,25 @@ class Saved(DesktopTest):
         assert "This deletes 2 saved passphrases and 1 \"Never" in output and f"key   SSH   never  {GRIP}" in output
         assert len(files()) == 3
         forget("KE")
-        assert not files() and not files(names=True)
+        assert not files()
 
-    def test_without_its_name(self):
-        """A key is still listed and can be used if the file with its name is gone or changed."""
+    def test_what_cannot_be_read_is_listed_and_can_be_deleted(self):
         save()
-        [name] = files(names=True)
-        for wrong in (None, b"", b"n/OTHER\nkey", b"\xff"):
-            name.unlink() if wrong is None else name.write_bytes(wrong)
-            assert saved_keys().split()[4:] == ["(no", "name)", "?", "yes"]
-            assert "nothing saved has that name" in forget("no name", ok=False)
-        returns()
-        forget()
-        assert not files() and not files(names=True)
+        [entry] = files()
+        entry.write_bytes(b"junk")
+        assert saved_keys().split()[4:] == ["(no", "name)", "?", "?"]
+        assert "nothing saved has that name" in forget("no name", ok=False)
+        assert "This deletes 1 saved passphrase." in forget("n/KEY")
+        assert not files()
 
-    def test_a_rejected_passphrase_takes_its_name_along(self):
+    def test_gnupg_clears_a_passphrase_but_not_a_never(self):
         save()
         self.never("n/OTHER")
         for key in ("n/KEY", "n/OTHER"):
             agent = Agent(key=key)
             agent.ask(f"CLEARPASSPHRASE {key}")
             agent.bye()
-        assert saved_keys().endswith("KEYGRIP\nkey   GPG   never  n/OTHER\n") and len(files(names=True)) == 1
+        assert saved_keys().endswith("KEYGRIP\nkey   GPG   never  n/OTHER\n") and len(files()) == 1
 
     def test_never_is_undone(self):
         self.never("n/KEY")
@@ -184,7 +181,7 @@ class Saved(DesktopTest):
             path.write_bytes(content)
             os.chown(path, alice, alice)
         forget()
-        assert not files() and not files(names=True) and [file.read_bytes() for file in files(bob)] == theirs
+        assert not files() and [file.read_bytes() for file in files(bob)] == theirs
 
     def test_not_for_root_and_not_without_the_group(self):
         assert "root is never served" in forget(uid=0, ok=False)

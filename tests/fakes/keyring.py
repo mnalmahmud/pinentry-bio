@@ -88,6 +88,7 @@ class Keyring(dbus.service.FallbackObject):
         if mode() == "open":
             attributes = dict(properties[S + "Item.Attributes"])
             store({**items, key: {"attributes": attributes, "value": bytes(secret[2]).hex()}})
+            if os.path.exists(file("slow")): time.sleep(3)
         return paths([key])[0], NONE
     @method("Item", "", "o", path_keyword="path")
     def Delete(self, path):

@@ -2,8 +2,10 @@
 //! made it, and asks the user before any other program may read it. What is in them is
 //! encrypted, and only the Mac's security chip can open it. `keychain.swift` has the calls.
 use super::{
-    Which, entry_file, finger, in_thread, is_storable, old_copies,
-    unix::{check_private, served_user},
+    Which, entry_file, in_thread, is_storable,
+    old::finger,
+    old_copies,
+    unix::{Folder, check_private, served_user},
 };
 use crate::{
     auth::{Outcome, Rule, local_authentication, request::Request},
@@ -21,7 +23,7 @@ use nix::{
 use std::{
     ffi::{CStr, CString, c_char, c_void},
     fs::DirBuilder,
-    os::{fd::OwnedFd, unix::fs::DirBuilderExt as _},
+    os::unix::fs::DirBuilderExt as _,
     ptr,
     time::Duration,
 };
@@ -70,7 +72,7 @@ enum Action {
 
 pub struct Store {
     /// Only for names, "never" markers and what is known of the fingers.
-    pub(super) folder: OwnedFd,
+    pub(super) folder: Folder,
 }
 
 impl Store {
@@ -91,7 +93,9 @@ impl Store {
         let folder =
             open(&path, flags, Mode::empty()).with_context(|| format!("it can't open {shown}"))?;
         check_private(&folder, &shown)?;
-        Ok(Self { folder })
+        Ok(Self {
+            folder: Folder(folder),
+        })
     }
 
     /// For `--check`.
@@ -154,7 +158,7 @@ impl Store {
     ) -> Result<Outcome> {
         let name = entry_file(id);
         // The chip would refuse, but not say that this is why.
-        if let Ok(before) = self.read(&finger(id))
+        if let Ok(before) = self.folder.read(&finger(id))
             && local_authentication::fingers()? != **before
         {
             return Ok(Outcome::Unreadable(anyhow!("your fingerprints changed")));
@@ -216,7 +220,12 @@ impl Store {
         with_dialog(move || delete(OLD_SERVICE, &name)).await
     }
 
-    pub async fn save(&self, id: &KeyIdentifier, passphrase: &[u8], rule: Rule) -> Result<()> {
+    pub(super) async fn save_passphrase(
+        &self,
+        id: &KeyIdentifier,
+        passphrase: &[u8],
+        rule: Rule,
+    ) -> Result<()> {
         ensure!(is_storable(passphrase), "this passphrase cannot be stored");
         let name = entry_file(id);
         let fingers = (rule == Rule::Finger).then(local_authentication::fingers);
@@ -235,16 +244,16 @@ impl Store {
         // Only a hint here: the chip knows its rule. Update after saving so a failed save
         // does not disturb an existing entry's hint.
         if let Some(fingers) = fingers {
-            self.write(&finger(id), &fingers)?;
+            self.folder.write(&finger(id), &fingers)?;
         } else {
-            self.remove(&[finger(id)])?;
+            self.folder.remove(&[finger(id)])?;
         }
         Ok(())
     }
 
     /// Keeps a "never" marker, and never shows a dialog.
     pub async fn delete(&self, id: &KeyIdentifier) -> Result<()> {
-        self.remove(&[finger(id)])?;
+        self.folder.remove(&[finger(id)])?;
         let name = entry_file(id);
         with_dialog(move || {
             allow_dialogs(false)?;
@@ -256,7 +265,7 @@ impl Store {
     }
 
     pub fn names(&self) -> Result<Vec<String>> {
-        Ok([self.files()?, items(SERVICE, None)?].concat())
+        Ok([self.folder.files()?, items(SERVICE, None)?].concat())
     }
 
     pub async fn forget(&self, which: &Which) -> Result<bool> {
@@ -265,7 +274,7 @@ impl Store {
             .into_iter()
             .partition(|name| name.contains('.'));
         with_dialog(move || entries.iter().try_for_each(|name| delete(SERVICE, name))).await?;
-        self.remove(&markers)?;
+        self.folder.remove(&markers)?;
         Ok(true)
     }
 }
@@ -385,7 +394,7 @@ mod tests {
     async fn keychain_round_trip() -> Result<()> {
         let folder = tempfile::tempdir()?;
         let store = Store {
-            folder: std::fs::File::open(folder.path())?.into(),
+            folder: Folder(std::fs::File::open(folder.path())?.into()),
         };
         let id = format!("test/{}", std::process::id());
         let id = &key(&id)?;
@@ -396,16 +405,21 @@ mod tests {
         assert!(matches!(load().await?, Outcome::Unreadable(_)));
         store.delete(id).await?;
         for text in [&b"first"[..], b"p\xc3\xa4ss %\n", &[b'x'; 255]] {
-            store.save(id, text, Rule::Nobody).await?;
+            store.save_passphrase(id, text, Rule::Nobody).await?;
             let loaded = load().await?;
             assert!(matches!(loaded, Outcome::Secret(found) if found[..] == *text));
         }
         assert!(store.contains(id) && !store.contains(&key("test/other")?));
         assert_eq!(items(SERVICE, Some(&entry_file(id)))?.len(), 1);
         assert!(store.names()?.contains(&entry_file(id)));
-        assert!(store.save(id, &[b'x'; 256], Rule::Nobody).await.is_err());
+        assert!(
+            store
+                .save_passphrase(id, &[b'x'; 256], Rule::Nobody)
+                .await
+                .is_err()
+        );
         // As it is really used. Nobody approves here, so the dialog closes after a second.
-        store.save(id, b"guarded", Rule::AnyWay).await?;
+        store.save_passphrase(id, b"guarded", Rule::AnyWay).await?;
         assert!(load().await.is_err_and(|error| error.is::<NotApproved>()));
         store.delete(id).await?;
         assert!(!store.contains(id));
@@ -417,7 +431,7 @@ mod tests {
     async fn finds_what_pinentry_mac_saved() -> Result<()> {
         let folder = tempfile::tempdir()?;
         let store = Store {
-            folder: std::fs::File::open(folder.path())?.into(),
+            folder: Folder(std::fs::File::open(folder.path())?.into()),
         };
         let name = format!("test{}", std::process::id());
         let gpg = &key(&format!("n/{name}"))?;

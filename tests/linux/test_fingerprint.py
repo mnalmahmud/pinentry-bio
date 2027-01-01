@@ -60,6 +60,18 @@ class FingerprintOnly(DesktopTest):
         returns()
         assert len(Polkit.calls()) == 1 and not noted()
 
+    def test_an_entry_whose_rule_was_changed_does_not_open(self):
+        save()
+        self.set(False)
+        [entry] = files()
+        content = entry.read_bytes()
+        assert content[6] == 2
+        entry.write_bytes(content[:6] + b"\1" + content[7:])
+        Agent.declines()
+        assert len(Polkit.calls()) == 1 and not noted()
+        entry.write_bytes(content)
+        self.needs_a_finger()
+
     def test_also_for_what_was_saved_before(self):
         self.set(False)
         save()

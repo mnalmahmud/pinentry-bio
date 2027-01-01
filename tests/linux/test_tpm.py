@@ -8,7 +8,7 @@ from pathlib import Path
 
 from helpers import desktop
 from helpers.agent import CACHE, attempt, typed, wait_until
-from helpers.desktop import (Agent, DesktopTest, GnuPG, bob, check, delete_files, files, git, program, returns, save, storage)
+from helpers.desktop import (Agent, DesktopTest, GnuPG, bob, check, delete_files, fields, files, git, program, returns, save, storage)
 from helpers.tpm import Emulator
 
 device = Path("/dev/pinentry-bio-tpm")
@@ -90,8 +90,7 @@ class WithoutStandardKey(TpmTest):
         save(" p%25 q ")
         [entry] = files()
         good = entry.read_bytes()
-        body = len(good) - 24 - 16 - len(" p% q ")
-        for index in range(good.index(b"n/KEY") + 5, body, 23):
+        for index in fields(good)[2][::23]:
             entry.write_bytes(good[:index] + bytes([good[index] ^ 1]) + good[index + 1:])
             Agent.declines()
         entry.write_bytes(good)

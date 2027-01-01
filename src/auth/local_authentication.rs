@@ -43,8 +43,8 @@ const SIZE: isize = 16 * 1024;
 /// How an entry starts that a quantum computer should not open either.
 const QUANTUM_MARK: u8 = 0xff;
 
-/// Encrypts it so that only this Mac's chip can open it, and never forgets the rule. Asks nobody. Before macOS 26, `quantum`
-/// changes nothing.
+/// Encrypts it so that only this Mac's chip can open it, which never forgets the rule. Asks
+/// nobody. Before macOS 26, `quantum` changes nothing.
 pub fn seal(name: &str, passphrase: &[u8], rule: Rule, quantum: bool) -> Result<Vec<u8>> {
     let mut out = buffer();
     // SAFETY: every pointer is valid for the size after it, and only `out` is written to.

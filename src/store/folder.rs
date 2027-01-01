@@ -1,15 +1,18 @@
 //! One file per entry. The key that opens it, or the passphrase itself, may be elsewhere.
 use super::{
-    Which, entry_file, finger,
-    format::{self, Entry, EntryKey, Owner, Sealed, Storage},
-    hash,
+    SavedKey, ToSave, Which,
+    entry::{Entry, EntryKey, Owner, Protection, Sealed, is_in_keyring},
+    entry_file,
     keyring::{self, Items, Keyring},
     old_copies,
     tpm::Tpm,
-    unix::{check_private, permissions, served_user},
+    unix::{Folder, check_private, permissions, served_user},
 };
 use crate::{
-    auth::{self, Outcome, Rule, request::Request},
+    auth::{
+        self, Outcome, Rule,
+        request::{Request, clean},
+    },
     key::KeyIdentifier,
     privilege::Privilege,
     report::Report,
@@ -37,13 +40,8 @@ const PARENT: &str = if cfg!(target_os = "linux") {
     "/var/db/pinentry-bio"
 };
 
-/// Opening the store already checked this.
-pub const fn is_protected() -> bool {
-    true
-}
-
 pub struct Store {
-    pub(super) folder: OwnedFd,
+    folder: Folder,
     owner: Owner,
     tpm: Tpm,
 }
@@ -60,7 +58,7 @@ impl Store {
                 uid: getuid().as_raw(),
                 name: user?.name.clone(),
             };
-            let folder = open_own(group, &groups?, &owner)?;
+            let folder = Folder(open_own(group, &groups?, &owner)?);
             let tpm = Tpm::open();
             Ok(Self { folder, owner, tpm })
         })
@@ -90,8 +88,32 @@ impl Store {
         }
     }
 
+    /// An error also if the file is of another key, account or version. Then it counts as not
+    /// there, and saving replaces it.
+    fn entry(&self, file: &str) -> Result<Entry> {
+        let entry = Entry::from_file(&self.owner, &self.folder.read(file)?)?;
+        ensure!(
+            entry_file(&entry.id) == file,
+            "entry belongs to another key"
+        );
+        Ok(entry)
+    }
+
+    fn write(&self, entry: &Entry) -> Result<()> {
+        let bytes = entry.to_file(&self.owner)?;
+        self.folder.write(&entry_file(&entry.id), &bytes)
+    }
+
     pub fn contains(&self, id: &KeyIdentifier) -> bool {
-        self.exists(&entry_file(id))
+        self.entry(&entry_file(id))
+            .is_ok_and(|entry| entry.sealed.is_some())
+    }
+
+    /// Unless the person chose "never".
+    pub fn may_save(&self, id: &KeyIdentifier) -> bool {
+        !self
+            .entry(&entry_file(id))
+            .is_ok_and(|entry| entry.sealed.is_none())
     }
 
     /// Asks the person first, and may then show the keyring's unlock dialog. An error means
@@ -103,39 +125,116 @@ impl Store {
         limit: Duration,
         rule: Rule,
     ) -> Result<Outcome> {
-        // Also as it was when this was saved: other programs can change the settings.
-        let rule = if self.exists(&finger(id)) {
-            Rule::Finger
-        } else {
-            rule
-        };
-        auth::ask(request, limit, rule).await?;
         let unreadable = |error| Ok(Outcome::Unreadable(error));
-        let file = match self.read(&entry_file(id)) {
-            Ok(file) => file,
+        let file = entry_file(id);
+        let sealed = self.entry(&file).map(|entry| entry.sealed);
+        let sealed = match sealed.and_then(|sealed| sealed.context("nothing is saved")) {
+            Ok(sealed) => sealed,
             Err(error) => return unreadable(error),
         };
-        let entry = match Entry::parse(&self.owner, id, &file) {
-            Ok(entry) => entry,
-            Err(error) => return unreadable(error),
-        };
-        let key = match entry.storage {
-            Storage::Tpm => match self.tpm.unseal(entry.stored).await? {
+        // Also as it was when this was saved: other programs can change the settings.
+        let only_finger = [rule, sealed.rule].contains(&Rule::Finger);
+        let rule = if only_finger { Rule::Finger } else { rule };
+        auth::ask(request, limit, rule).await?;
+        let key = match sealed.protection {
+            Protection::Tpm => match self.tpm.unseal(&sealed.guarded_key).await? {
                 Ok(key) => key,
                 Err(error) => return unreadable(error),
             },
-            Storage::Keyring | Storage::Folder => EntryKey::read(entry.stored)?,
+            Protection::Keyring | Protection::FolderOnly => EntryKey::read(&sealed.guarded_key)?,
         };
-        let passphrase = match entry.storage {
-            Storage::Tpm | Storage::Folder => entry.open(&key, entry.body),
-            Storage::Keyring => {
+        let passphrase = match sealed.protection {
+            Protection::Tpm | Protection::FolderOnly => sealed.open(&key, &sealed.passphrase),
+            Protection::Keyring => {
                 let keyring = Keyring::connect(true).await?.context("no session bus")?;
-                let body = keyring.load(&entry_file(id), &hash(entry.header)).await?;
-                body.context("its other half is gone from the keyring")
-                    .and_then(|body| entry.open(&key, &body))
+                let found = keyring.load(&file, &sealed.version()).await?;
+                found
+                    .context("its other half is gone from the keyring")
+                    .and_then(|found| sealed.open(&key, &found))
             }
         };
         passphrase.map_or_else(unreadable, |passphrase| Ok(Outcome::Secret(passphrase)))
+    }
+
+    /// Uses the TPM, otherwise the keyring, otherwise only the folder. If the one to
+    /// use fails, nothing is saved: the next would quietly give less protection.
+    pub async fn save(&self, new: &ToSave<'_>) -> Result<()> {
+        if new.rule == Rule::Finger {
+            auth::can_ask_for_finger().await?;
+        }
+        let file = entry_file(new.id);
+        let before = self.version_in_keyring(&file);
+        let key = EntryKey::new()?;
+        let seal = |protection, guarded_key: &[u8]| {
+            Sealed::new(&self.owner, new, &key, protection, guarded_key)
+        };
+        let write = |sealed| {
+            self.write(&Entry {
+                id: new.id.clone(),
+                name: new.name.into(),
+                taken: new.taken,
+                sealed: Some(sealed),
+            })
+        };
+        if let Some(guarded_key) = self.tpm.seal(&key).await? {
+            write(seal(Protection::Tpm, &guarded_key)?)?;
+        } else if let Some(keyring) = Keyring::connect(false).await? {
+            let mut sealed = seal(Protection::Keyring, &key)?;
+            let passphrase = std::mem::take(&mut sealed.passphrase);
+            let version = sealed.version();
+            // The file last, so that it never refers to an item that is not there.
+            let mut result = keyring.save(&file, &version, &passphrase).await;
+            if result.is_ok() {
+                result = write(sealed);
+            }
+            if result.is_err() {
+                let _ = keyring.delete(Items::Version(&file, &version)).await;
+                return result;
+            }
+        } else {
+            write(seal(Protection::FolderOnly, &key)?)?;
+        }
+        if let Some(before) = before {
+            delete_from_keyring(Items::Version(&file, &before)).await;
+        }
+        Ok(())
+    }
+
+    /// Instead of a passphrase, also one that cannot be read. That would still ask for approval
+    /// each time.
+    pub async fn save_never(&self, id: &KeyIdentifier, name: &str) -> Result<()> {
+        let file = entry_file(id);
+        let before = self.version_in_keyring(&file);
+        self.write(&Entry {
+            id: id.clone(),
+            name: name.into(),
+            taken: false,
+            sealed: None,
+        })?;
+        if before.is_some() {
+            delete_from_keyring(Items::Entry(&file)).await;
+        }
+        Ok(())
+    }
+
+    /// Deletes a passphrase, but not the choice never to save one.
+    pub async fn clear(&self, id: &KeyIdentifier) -> Result<()> {
+        if !self.may_save(id) {
+            return Ok(());
+        }
+        let in_keyring = self.version_in_keyring(&entry_file(id)).is_some();
+        self.folder
+            .remove(&self.files_of(&Which::Keys(vec![id.clone()]))?)?;
+        if in_keyring {
+            delete_from_keyring(Items::Entry(&entry_file(id))).await;
+        }
+        Ok(())
+    }
+
+    /// Of the keyring's half, if it has one.
+    fn version_in_keyring(&self, file: &str) -> Option<String> {
+        let sealed = self.entry(file).ok()?.sealed?;
+        (sealed.protection == Protection::Keyring).then(|| sealed.version())
     }
 
     /// Whether normal pinentry saved this key's passphrase itself, where every program can read it.
@@ -160,98 +259,71 @@ impl Store {
         Ok(())
     }
 
-    /// The version of this entry's keyring item, if it has one.
-    fn keyring_version(&self, id: &KeyIdentifier) -> Option<String> {
-        let file = self.read(&entry_file(id)).ok()?;
-        let entry = Entry::parse(&self.owner, id, &file).ok()?;
-        (entry.storage == Storage::Keyring).then(|| hash(entry.header))
+    /// See `ToSave`.
+    pub fn is_taken(&self, id: &KeyIdentifier) -> bool {
+        self.entry(&entry_file(id)).is_ok_and(|entry| entry.taken)
     }
 
-    /// Uses the TPM, otherwise the keyring, otherwise only the folder. If the one to
-    /// use fails, nothing is saved: the next would quietly give less protection.
-    pub async fn save(&self, id: &KeyIdentifier, passphrase: &[u8], rule: Rule) -> Result<()> {
-        let name = entry_file(id);
-        let had_entry = self.contains(id);
-        let old = self.keyring_version(id);
-        if rule == Rule::Finger {
-            auth::can_ask_for_finger().await?;
-            self.write(&finger(id), b"")?;
-        }
-        let saved = self.save_entry(&name, id, passphrase).await;
-        if saved.is_err() {
-            if rule == Rule::Finger && !had_entry {
-                let _ = self.remove(&[finger(id)]);
-            }
-            return saved;
-        }
-        // Only now, so that the entry before this one never opened with less.
-        if rule != Rule::Finger {
-            self.remove(&[finger(id)])?;
-        }
-        if let Some(old) = old
-            && let Ok(Some(keyring)) = Keyring::connect(false).await
-        {
-            let _ = keyring.delete(Items::Version(&name, &old)).await;
+    pub fn forget_taken(&self, id: &KeyIdentifier) -> Result<()> {
+        let mut entry = self.entry(&entry_file(id))?;
+        if entry.taken {
+            entry.taken = false;
+            self.write(&entry)?;
         }
         Ok(())
     }
 
-    async fn save_entry(&self, name: &str, id: &KeyIdentifier, passphrase: &[u8]) -> Result<()> {
-        let key = EntryKey::new()?;
-        let seal = |storage, stored: &[u8]| {
-            format::seal(&self.owner, id, passphrase, &key, storage, stored)
-        };
-        if let Some(sealed_key) = self.tpm.seal(&key).await? {
-            self.write_whole(name, seal(Storage::Tpm, &sealed_key)?)?;
-        } else if let Some(keyring) = Keyring::connect(false).await? {
-            let sealed = seal(Storage::Keyring, &key)?;
-            let version = hash(&sealed.header);
-            // The file last, so that it never refers to an item that is not there.
-            let mut result = keyring.save(name, &version, &sealed.body).await;
-            if result.is_ok() {
-                result = self.write(name, &sealed.header);
+    /// Everything saved, by name.
+    pub fn keys(&self) -> Result<Vec<SavedKey>> {
+        let mut keys = Vec::new();
+        for file in self.folder.files()? {
+            if file.contains('.') {
+                continue; // unfinished
             }
-            if result.is_err() {
-                let _ = keyring.delete(Items::Version(name, &version)).await;
-                return result;
-            }
-        } else {
-            self.write_whole(name, seal(Storage::Folder, &key)?)?;
+            let entry = self.entry(&file).ok();
+            keys.push(SavedKey {
+                file,
+                is_never: entry.as_ref().is_some_and(|entry| entry.sealed.is_none()),
+                name: entry
+                    .as_ref()
+                    .map_or_else(String::new, |it| clean(&it.name)),
+                id: entry.map(|entry| entry.id),
+            });
         }
-        Ok(())
+        keys.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
+        Ok(keys)
     }
 
-    fn write_whole(&self, name: &str, sealed: Sealed) -> Result<()> {
-        let mut file = sealed.header; // has spare room, so a key in it is not copied
-        file.extend_from_slice(&sealed.body);
-        self.write(name, &file)
+    pub fn has_files_of(&self, which: &Which) -> Result<bool> {
+        Ok(!self.files_of(which)?.is_empty())
     }
 
-    /// Keeps a "never" marker.
-    pub async fn delete(&self, id: &KeyIdentifier) -> Result<()> {
-        let in_keyring = self.keyring_version(id).is_some();
-        self.remove_entry(id)?;
-        self.remove(&[finger(id)])?;
-        // Without the file, a leftover item is useless, so failing here is no error.
-        if in_keyring && let Ok(Some(keyring)) = Keyring::connect(false).await {
-            let _ = keyring.delete(Items::Entry(&entry_file(id))).await;
+    /// Their entries, and unfinished copies of them.
+    fn files_of(&self, which: &Which) -> Result<Vec<String>> {
+        let mut files = self.folder.files()?;
+        if let Which::Keys(ids) = which {
+            let names: Vec<_> = ids.iter().map(entry_file).collect();
+            files.retain(|file| names.iter().any(|name| file.starts_with(name)));
         }
-        Ok(())
-    }
-
-    pub fn names(&self) -> Result<Vec<String>> {
-        self.files()
+        Ok(files)
     }
 
     /// `false` if the keyring kept its copies, which are useless without the files.
     pub async fn forget(&self, which: &Which) -> Result<bool> {
         let files = self.files_of(which)?;
         let had_copies = files.iter().any(|name| {
-            self.read(name)
-                .is_ok_and(|file| format::is_in_keyring(&file))
+            let file = self.folder.read(name);
+            file.is_ok_and(|file| is_in_keyring(&file))
         });
-        self.remove(&files)?;
+        self.folder.remove(&files)?;
         Ok(forget_in_keyring(which).await.is_ok() || !had_copies)
+    }
+}
+
+/// Without the file, a leftover item is useless, so failing here is no error.
+async fn delete_from_keyring(items: Items<'_>) {
+    if let Ok(Some(keyring)) = Keyring::connect(false).await {
+        let _ = keyring.delete(items).await;
     }
 }
 

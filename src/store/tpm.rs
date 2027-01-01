@@ -24,7 +24,7 @@ cfg_select! {
     }
 }
 
-use crate::store::{format::EntryKey, in_thread};
+use crate::store::{entry::EntryKey, in_thread};
 use anyhow::{Context as _, Result, anyhow, ensure};
 use std::{
     fs::OpenOptions,

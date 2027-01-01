@@ -5,7 +5,7 @@ import time
 from pathlib import Path
 
 from helpers import desktop
-from helpers.agent import typed
+from helpers.agent import typed, wait_until
 from helpers.desktop import (Agent, DesktopTest, GnuPG, Polkit, check, drain, files, forget, returns, save, shared,
                              storage, types)
 
@@ -83,6 +83,25 @@ class Saving(KeyringTest):
         mode.write_text("locked")
         save()
         returns()
+
+    def test_a_crash_before_the_file_is_written(self):
+        """What the keyring already has is useless, harms nothing, and can be deleted."""
+        slow = folder / "slow"
+        slow.touch()
+        self.addCleanup(slow.unlink, missing_ok=True)
+        agent = Agent(pins=["lost"], confirms="ok")
+        agent.getpin()
+        agent.send("BYE")
+        wait_until(stored)
+        agent.process.kill()
+        agent.process.wait()
+        slow.unlink()
+        assert not files()
+        save()
+        returns()
+        assert len(stored()) == 2
+        forget("n/KEY")
+        assert not files() and not stored()
 
     def test_a_keyring_without_a_place(self):
         """KeePassXC, until a group is shared."""

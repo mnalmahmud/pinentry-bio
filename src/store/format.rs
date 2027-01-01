@@ -1,4 +1,4 @@
-//! The entry file format: see DEVELOPMENT.md.
+//! The entry file format of Windows, until it uses the one in `entry.rs` too.
 use crate::{
     key::KeyIdentifier,
     secret::{Secret, fill_with_random, keep_out_of_swap},
@@ -25,7 +25,6 @@ pub enum Storage {
     Keyring = 2,
     Folder = 3,
     /// Windows Hello has the key. The file keeps what Hello needs to find it.
-    #[cfg(windows)]
     Hello = 4,
 }
 
@@ -45,8 +44,8 @@ pub struct Sealed {
 pub struct EntryKey(Secret);
 
 impl EntryKey {
-    /// On Windows, Hello makes them.
-    #[cfg(any(unix, test))]
+    /// Otherwise Hello makes them.
+    #[cfg(test)]
     pub fn new() -> Result<Self> {
         Ok(Self(Secret::random(KEY_SIZE)?))
     }
@@ -113,12 +112,6 @@ fn encode(
     })
 }
 
-/// Whether the keyring has the other half. Without checking anything else.
-#[cfg(not(any(windows, target_os = "macos")))]
-pub fn is_in_keyring(file: &[u8]) -> bool {
-    file.get(MAGIC.len() + 1) == Some(&(Storage::Keyring as u8))
-}
-
 /// An entry file, checked but not decrypted.
 pub struct Entry<'a> {
     pub storage: Storage,
@@ -139,7 +132,6 @@ impl<'a> Entry<'a> {
             [1] => Storage::Tpm,
             [2] => Storage::Keyring,
             [3] => Storage::Folder,
-            #[cfg(windows)]
             [4] => Storage::Hello,
             _ => bail!("unknown storage type"),
         };
@@ -187,13 +179,13 @@ impl<'a> Entry<'a> {
     }
 }
 
-pub fn take<'a>(rest: &mut &'a [u8], count: usize) -> Result<&'a [u8]> {
+fn take<'a>(rest: &mut &'a [u8], count: usize) -> Result<&'a [u8]> {
     let (taken, left) = rest.split_at_checked(count).context("entry cut short")?;
     *rest = left;
     Ok(taken)
 }
 
-pub fn field<'a>(rest: &mut &'a [u8]) -> Result<&'a [u8]> {
+fn field<'a>(rest: &mut &'a [u8]) -> Result<&'a [u8]> {
     let (length, after) = rest.split_first_chunk().context("entry cut short")?;
     *rest = after;
     take(rest, usize::from(u16::from_be_bytes(*length)))

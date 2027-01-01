@@ -13,7 +13,7 @@ use crate::{
     config::Config,
     key::KeyIdentifier,
     secret::Secret,
-    store::{self, Store},
+    store::{self, Store, ToSave},
 };
 use anyhow::{Result, bail};
 use std::time::Duration;
@@ -282,9 +282,9 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
             return Ok(false);
         };
         if matches!(source, Source::OldCopy) {
-            let name = self.prompt.key_name();
+            let name = self.prompt.key_name().unwrap_or_default();
             let adopted = tokio::select! {
-                adopted = adopt(store, key, name.as_deref(), self.rule) => adopted,
+                adopted = adopt(store, key, &name, self.rule) => adopted,
                 error = self.agent.gone() => return Err(error),
             };
             match adopted {
@@ -389,31 +389,33 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
         if !self.progress.may_offer || self.progress.rejections >= MAX_REJECTIONS {
             return false;
         }
-        let name = self.prompt.key_name();
-        let result = match question::ask(self.pinentry, name.as_deref(), self.rule).await {
+        let shown = self.prompt.key_name();
+        let name = shown.as_deref().unwrap_or_default();
+        let result = match question::ask(self.pinentry, shown.as_deref(), self.rule).await {
             Ok(Choice::Save) => {
-                let saved = store.save(key, &typed, self.rule).await;
+                let new = ToSave {
+                    id: key,
+                    name,
+                    passphrase: &typed,
+                    rule: self.rule,
+                    taken: false,
+                };
+                let saved = store.save(&new).await;
                 if let Err(error) = &saved
                     && !error.is::<NotApproved>()
                 {
                     let _ = question::tell_not_saved(self.pinentry).await;
                 }
-                saved.map(|()| Choice::Save)
+                saved.map(|()| true)
             }
-            Ok(Choice::Never) => store.save_never(key).await.map(|()| Choice::Never),
-            other => other,
+            Ok(Choice::Never) => store.save_never(key, name).await.map(|()| false),
+            Ok(Choice::NotNow) => Ok(false),
+            Err(error) => Err(error),
         };
-        match result {
-            Ok(Choice::NotNow) => false,
-            Ok(choice) => {
-                store.remember(key, name.as_deref());
-                choice == Choice::Save
-            }
-            Err(error) => {
-                crate::log!(Error, "passphrase not saved: {error:#}");
-                false
-            }
-        }
+        result.unwrap_or_else(|error| {
+            crate::log!(Error, "passphrase not saved: {error:#}");
+            false
+        })
     }
 
     /// Normal pinentry's own copy gives less protection, and ours works now.
@@ -468,13 +470,18 @@ async fn load(store: &Store, key: &KeyIdentifier, prompt: &Prompt, rule: Rule) -
 
 /// Takes over what normal pinentry saved itself, so that it is protected and needs approval as
 /// if it had been saved here. `false` if there is nothing.
-async fn adopt(store: &Store, key: &KeyIdentifier, name: Option<&str>, rule: Rule) -> Result<bool> {
+async fn adopt(store: &Store, key: &KeyIdentifier, name: &str, rule: Rule) -> Result<bool> {
     let Some(old) = store.load_old(key).await? else {
         return Ok(false);
     };
-    store.mark_taken(key)?;
-    store.save(key, &old, rule).await?;
-    store.remember(key, name);
+    let new = ToSave {
+        id: key,
+        name,
+        passphrase: &old,
+        rule,
+        taken: true,
+    };
+    store.save(&new).await?;
     Ok(true)
 }
 
