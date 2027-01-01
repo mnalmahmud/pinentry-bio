@@ -11,7 +11,8 @@ use std::{
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub pinentry: String,
-    /// The login password no longer approves. No effect on Windows, where the PIN always does.
+    /// The login password no longer approves. On Windows nothing is saved or returned then,
+    /// because the PIN always approves.
     pub fingerprint_only: bool,
     pub log_level: Level,
     /// These are the defaults, because the user's settings cannot be read. They may

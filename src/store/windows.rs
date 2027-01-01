@@ -117,15 +117,15 @@ impl Guard {
         }
     }
 
-    /// Hello always accepts the PIN, whatever the rule.
     pub async fn ask_to_open(
         &self,
         _: &str,
         sealed: &Sealed,
         request: &Request<'_>,
-        _: Rule,
+        rule: Rule,
         limit: Duration,
     ) -> Result<Outcome> {
+        hello::can_keep_to(rule)?;
         let unreadable = |error| Ok(Outcome::Unreadable(error));
         let (Protection::Hello, Some((salt, number))) =
             (sealed.protection, sealed.guarded_key.split_first_chunk())
@@ -142,7 +142,8 @@ impl Guard {
 
     /// Asks once, and the first time more often: see `set_up`. The file gets the salt and the
     /// number of our key in Hello.
-    pub async fn new_key(&self, _: &str, _: Rule) -> Result<(EntryKey, Protection, GuardedKey)> {
+    pub async fn new_key(&self, _: &str, rule: Rule) -> Result<(EntryKey, Protection, GuardedKey)> {
+        hello::can_keep_to(rule)?;
         let mut salt = [0; KEY_SIZE];
         fill_with_random(&mut salt)?;
         let text = "Save your passphrase with Windows Hello";

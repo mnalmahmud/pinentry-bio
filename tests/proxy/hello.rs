@@ -19,7 +19,9 @@ impl Hello {
         let folder = self.0.path().to_str().unwrap();
         let flavor = if mode == "w32" { "w32" } else { "qt" };
         let env = [("HELLO_DIR", folder), ("FAKE_FLAVOR", flavor)];
-        let mut proxy = Proxy::start_with(FAKE, &[], &env);
+        let finger = format!("{FAKE}\nfingerprint_only = true");
+        let config = if mode == "finger" { &finger } else { FAKE };
+        let mut proxy = Proxy::start_with(config, &[], &env);
         fs::write(proxy.dir.path().join("pins"), pins).unwrap();
         fs::write(proxy.dir.path().join("confirms"), confirms).unwrap();
         proxy.send(b"OPTION allow-external-password-cache\n");
@@ -147,6 +149,14 @@ fn only_hello_opens_what_is_saved() {
         assert!(!log.contains("CONFIRM"), "{log}");
         assert_eq!(fs::read(entry).unwrap(), content);
     }
+
+    // Hello would also accept the PIN, so `fingerprint_only` cannot work, and Hello is not asked.
+    let (typed, _, shown) = hello.request("finger", "typed", "");
+    assert_eq!((typed.as_str(), shown.len()), ("D typed OK", 0));
+    assert_eq!(fs::read(entry).unwrap(), content);
+    fs::remove_file(entry).unwrap();
+    assert!(hello.save("finger").is_empty() && entries().is_empty());
+    fs::write(entry, &content).unwrap();
 
     // A damaged entry, or one whose key is gone, can be saved again.
     fs::write(entry, damaged(&content)).unwrap();

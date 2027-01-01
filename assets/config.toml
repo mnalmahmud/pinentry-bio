@@ -7,7 +7,8 @@
 
 # true means that only your fingerprint approves, not your login password. What you save while
 # this is on stays that way, even if this is changed later. To undo that, use --forget.
-# On a Mac, --forget and save again what you saved before. No effect on Windows.
+# On a Mac, --forget and save again what you saved before. On Windows, nothing
+# is saved or returned while this is on, because Windows Hello always accepts its PIN too.
 # fingerprint_only = false
 
 # What the system log gets besides each use: off, error, warn, info or debug
