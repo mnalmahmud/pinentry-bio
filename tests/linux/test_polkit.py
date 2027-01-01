@@ -8,7 +8,8 @@ from pathlib import Path
 
 from helpers import desktop
 from helpers.agent import CACHE, tests, typed, wait_until, works
-from helpers.desktop import Agent, DesktopTest, alice, as_user, bob, git, save
+from helpers.desktop import Agent, DesktopTest, alice, as_user, bob, check, git, returns, save, types
+from helpers.machine import approve_all
 from helpers.sandbox import policies
 
 PING = ["dbus-send", "--system", "--print-reply", "--dest=org.freedesktop.PolicyKit1", "/",
@@ -22,9 +23,9 @@ def setUpModule():
 
 class RealPolkit(DesktopTest):
     def start(self):
-        polkit = subprocess.Popen([Path("/usr/lib/polkit-1/polkitd"), "--no-debug"], stdout=subprocess.DEVNULL,
-                                  stderr=subprocess.DEVNULL)
-        self.addCleanup(desktop.stop, polkit)
+        self.polkit = subprocess.Popen([Path("/usr/lib/polkit-1/polkitd"), "--no-debug"], stdout=subprocess.DEVNULL,
+                                       stderr=subprocess.DEVNULL)
+        self.addCleanup(desktop.stop, self.polkit)
         wait_until(lambda: works(*PING))
 
     def shown(self, **env):
@@ -53,6 +54,22 @@ class RealPolkit(DesktopTest):
             Path(work, ".git/COMMIT_EDITMSG").write_text("Fix $(user) <b>\n")
             first, second = self.shown(WORK=work).split("\n\n")
         assert first.startswith("git commit in /tmp/") and second == "On main: Fix $(user) (b)"
+
+    def test_a_rule_that_approves_everything_does_not(self):
+        rule = Path("/usr/local/share/polkit-1/rules.d/10-test.rules")  # it cannot read our copy of /etc
+        rule.parent.mkdir(parents=True, exist_ok=True)
+        self.addCleanup(rule.unlink)
+        rule.write_text("polkit.addRule(function() { return polkit.Result.YES; });")
+        self.start()
+        save()
+        types()
+        assert "approves every use without asking" in check()
+        approve_all(rule)  # what the tests on real systems use
+        desktop.stop(self.polkit)
+        self.start()
+        for _ in range(2):
+            returns()
+            assert "✓ Your system can ask for your approval" in check()
 
     def test_someone_who_came_after_the_installation_gets_the_policys_text(self):
         text = policy.read_text()

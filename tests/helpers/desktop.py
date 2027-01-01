@@ -92,8 +92,8 @@ class Polkit:
 
     @classmethod
     def calls(cls):
-        """Those since the last time."""
-        return drain(cls.folder / "calls").splitlines()
+        """Those since the last time that could show a dialog."""
+        return [call for call in drain(cls.folder / "calls").splitlines() if " 0 " not in call]
 
     @classmethod
     def said(cls):

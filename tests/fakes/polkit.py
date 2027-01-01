@@ -25,7 +25,7 @@ class Authority(dbus.service.Object):
         with open(os.path.join(folder, "request"), "w") as f: f.write(details.get("polkit.message", "").replace("$(request)", details.get("request", "")))
         note(f"{action} {flags} {honest}")
         answer = open(os.path.join(folder, "answer")).read()
-        if not flags & 1 and answer == "yes": answer = "challenge"  # it may not ask
+        if not flags & 1 and answer in ("yes", "dismissed", "hang"): answer = "challenge"  # it may not ask
         if answer == "hang":
             left = []  # it can be reported twice
             bus.watch_name_owner(sender, lambda owner: owner or left or (left.append(1), note("closed")))

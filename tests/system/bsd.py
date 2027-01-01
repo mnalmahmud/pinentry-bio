@@ -70,7 +70,7 @@ print(install_from_pipe(release), end="", flush=True)
 def check():
     output = run(program, "--check", ok=None, **as_alice)
     print(output, end="", flush=True)
-    assert "can't read your saved passphrases" in output and "a Polkit rule on this computer approves" in output
+    assert "can't read your saved passphrases" in output and "✓ Your system can ask for your approval" in output
     assert "✓ GnuPG uses pinentry-bio" in output
     assert "✓ GnuPG uses pinentry-bio" in run("sh", "-c", "pinentry-bio --check", ok=None, **as_alice)  # found through PATH
     assert ("✓ Your passphrases are locked" in output) == tpm

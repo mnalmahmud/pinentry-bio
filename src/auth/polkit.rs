@@ -40,6 +40,7 @@ async fn ask_unlocked(request: &Request<'_>, rule: Rule, limit: Duration) -> Res
     let why = if rule == Rule::Finger {
         "only a fingerprint may approve this"
     } else {
+        would_ask(&request).await?;
         let answer = authorize(&request, true).await?;
         if !answer.needs_dialog {
             return Ok(answer.approved);
@@ -47,6 +48,21 @@ async fn ask_unlocked(request: &Request<'_>, rule: Rule, limit: Duration) -> Res
         "Polkit has no dialog program, and the fingerprint reader can't be used"
     };
     fprintd::ask(&request, limit).await.context(why)
+}
+
+/// An error if Polkit would decide by itself. If it approved, every program could get the
+/// passphrase without anybody noticing.
+async fn would_ask(request: &str) -> Result<Answer> {
+    let answer = authorize(request, false).await?;
+    ensure!(
+        !answer.approved,
+        "a Polkit rule on this computer approves every use without asking"
+    );
+    ensure!(
+        answer.needs_dialog,
+        "a Polkit rule on this computer always refuses"
+    );
+    Ok(answer)
 }
 
 fn has_display() -> bool {
@@ -84,17 +100,9 @@ pub async fn check(report: &mut Report, fingerprint_only: bool) {
 }
 
 async fn describe(report: &Report) -> Result<&'static str> {
-    let answer = tokio::time::timeout(crate::bus::CALL_LIMIT, authorize("a test", false))
+    let answer = tokio::time::timeout(crate::bus::CALL_LIMIT, would_ask("a test"))
         .await
         .context("Polkit did not answer")??;
-    ensure!(
-        !answer.approved,
-        "a Polkit rule on this computer approves every use without asking"
-    );
-    ensure!(
-        answer.needs_dialog,
-        "a Polkit rule on this computer always refuses"
-    );
     if !answer.may_say_what {
         report.note("To see which program wants which key, install pinentry-bio again");
     }

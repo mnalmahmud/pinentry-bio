@@ -40,7 +40,7 @@ class Check(DesktopTest):
         output = self.check("✓ GnuPG uses pinentry-bio", True)
         assert "again for 10 minutes, or up to 2 hours" in output and "default-cache-ttl" not in output
         assert "• No fingerprint reader" in output and "No screen" not in output
-        assert Polkit.calls() == ["io.github.mnalmahmud.pinentry-bio.unlock 0 True"]
+        assert desktop.drain(Polkit.folder / "calls") == "io.github.mnalmahmud.pinentry-bio.unlock 0 True\n"
         assert not files()
 
     def test_no_screen_is_no_problem(self):
