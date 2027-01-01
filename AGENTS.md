@@ -21,20 +21,20 @@ If a task conflicts with one, stop and ask.
 
 ## What to read
 
-These are sections of `DEVELOPMENT.md`. Read only those that fit your task, not the whole file: `grep -n '^#' DEVELOPMENT.md` shows where each starts.
+The names in bold are sections of `DEVELOPMENT.md`. Read only those that fit your task, not the whole file: `grep -n '^#' DEVELOPMENT.md` shows where each starts.
 
-- Before any change: Code
-- If your change touches it: Approval, Saving, Setup, File format, Platforms, Updates
-- Before you merge or release: CI, Releasing
-- Before you report a problem: Surprises, and Limits in `SECURITY.md`. Name the input or situation, and the wrong result.
-- Before you suggest something: Waiting, Planned, Not planned
-- Before you ask a person to try something: Untested
+- Before any change: **Code**
+- If your change touches it: **Approval**, **Saving**, **Setup**, **File format**, **Platforms**, **Updates**
+- Before you merge or release: **CI**, **Releasing**
+- Before you report a problem: **Surprises**, and **Limits** in `SECURITY.md`. Name the input or situation, and the wrong result.
+- Before you suggest something: **Waiting**, **Planned**, **Not planned**
+- Before you ask a person to try something: **Untested**
 
 ## Steps
 
 1. Make the smallest change that solves the whole problem, without extra options, layers or dependencies. Do not change, rename or reformat anything that it does not need.
 2. For a bug, see a test fail without the fix, or say why that is not possible and how you checked.
 3. Test one module with `mise run test-linux test_tpm`. At the end, run `mise exec -- cargo fmt` and `mise run check`, which takes about a minute.
-4. Go through Checklist and Commits, at the end of Code.
+4. Go through **Checklist** and **Commits**, at the end of **Code**.
 5. Report what is untested. CI adds macOS, the BSDs, Windows and SELinux. Only a person can try real fingerprints, TPM chips and Windows Hello, or see how windows look.
 6. Report changes to rights, policies, the entry format, or what is shown or logged.
