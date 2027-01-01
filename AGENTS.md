@@ -1,5 +1,3 @@
-# Instructions for coding agents
-
 pinentry-bio stands between `gpg-agent` and normal pinentry, and returns saved passphrases after approval. A mistake can leak a passphrase or lock somebody out: correct and simple comes before clever.
 
 ## Hard rules
@@ -34,7 +32,7 @@ These are sections of `DEVELOPMENT.md`. Read only those that fit your task, not 
 
 ## Steps
 
-1. Make the smallest change that solves the whole problem, without extra options, layers or dependencies.
+1. Make the smallest change that solves the whole problem, without extra options, layers or dependencies. Do not change, rename or reformat anything that it does not need.
 2. For a bug, see a test fail without the fix, or say why that is not possible and how you checked.
 3. Test one module with `mise run test-linux test_tpm`. At the end, run `mise exec -- cargo fmt` and `mise run check`, which takes about a minute.
 4. Go through Checklist and Commits, at the end of Code.

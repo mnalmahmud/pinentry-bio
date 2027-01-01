@@ -7,11 +7,7 @@ What the code alone does not tell you, and how we change it. [SECURITY.md](SECUR
 - On bad input, return an error, so that normal pinentry opens. A panic ends the program.
 - Keep passphrases and keys in `Secret` or `Zeroizing`, and out of errors and logs.
 - Before you write something, look whether we already have it. Make a helper when two places need the same code and must change together, not for a single caller or for lines that only look alike. Helpers that are easy to miss: `bus::call` for D-Bus, `fill_with_random`, and `outside::read` for the user's files, which SELinux keeps us out of.
-- Keep each part to its job:
-  - `src/proxy`: talks with GnuPG and normal pinentry, and decides what happens when
-  - `src/auth`: asks the person, and says who wants the key
-  - `src/store`: saves, encrypts and decrypts, and asks through `src/auth` before it does
-  - `src/commands.rs`: `--check`, `--list` and `--forget`
+- Keep each file to its job. Most say it in their first line.
 - Put larger code for one system into its own file or `cfg_select!` arm, so that the code around it is the same everywhere. `unsafe` and system calls are fine where they are better.
 - Delete code that only helps users of older versions.
 - Comments say why, for somebody who never saw the old code. Mark a known limit: `shortcut: <the limit>, <when to change it>`.
