@@ -1,13 +1,17 @@
 """The desktop keyring, against a fake one that can misbehave."""
 import json
+import os
 import signal
+import sys
 import time
 from pathlib import Path
 
+import dbus
+
 from helpers import desktop
-from helpers.agent import typed, wait_until
-from helpers.desktop import (Agent, DesktopTest, GnuPG, Polkit, check, drain, files, forget, returns, save, shared,
-                             storage, types)
+from helpers.agent import tests, typed, wait_until
+from helpers.desktop import (SERVICES, SESSION_BUS, Agent, DesktopTest, GnuPG, Polkit, check, drain, files, forget, returns,
+                             save, shared, storage, types)
 
 folder = shared / "keyring"
 mode, items, log = folder / "mode", folder / "items", folder / "log"
@@ -57,6 +61,24 @@ class NoKeyringAtFirst(KeyringTest):
         assert not drain(log)
         clear()
 
+    def test_one_that_the_system_can_start_is_used(self):
+        """As if it ran already. Otherwise the folder would quietly protect less."""
+        address = f"unix:path={SESSION_BUS}"
+        service = SERVICES / "keyring.service"
+        command = f"/usr/bin/env DBUS_SESSION_BUS_ADDRESS={address} {sys.executable} {tests}/fakes/keyring.py {folder}"
+        service.write_text(f"[D-BUS Service]\nName=org.freedesktop.secrets\nExec={command}\n")
+        bus = dbus.bus.BusConnection(address)
+        self.addCleanup(bus.close)
+        reload = lambda: bus.call_blocking("org.freedesktop.DBus", "/", "org.freedesktop.DBus", "ReloadConfig", "", ())
+        self.addCleanup(reload)
+        self.addCleanup(service.unlink)
+        reload()
+        save()
+        self.addCleanup(lambda: os.kill(bus.call_blocking("org.freedesktop.DBus", "/", "org.freedesktop.DBus",
+                                                          "GetConnectionUnixProcessID", "s", ("org.freedesktop.secrets",)), signal.SIGKILL))
+        assert storage() == 2 and len(stored()) == 1
+        returns()
+
 
 class Saving(KeyringTest):
     def test_the_keyring_learns_neither_passphrase_nor_key(self):
@@ -103,10 +125,12 @@ class Saving(KeyringTest):
         forget("n/KEY")
         assert not files() and not stored()
 
-    def test_a_keyring_without_a_place(self):
-        """KeePassXC, until a group is shared."""
-        mode.write_text("no-default")
-        assert "it has no place for new passphrases. In KeePassXC," in check()
+    def test_a_keyring_that_nobody_has_used_yet_is_set_up(self):
+        mode.write_text("new")
+        assert "will ask you to set it up first. In KeePassXC," in check() and not drain(log)
+        save()
+        assert drain(log).startswith("Prompt\n") and storage() == 2
+        returns()
 
     def test_a_keyring_that_never_answers_does_not_keep_gnupg_waiting(self):
         """It gets 8 seconds in debug builds, and a minute in others."""

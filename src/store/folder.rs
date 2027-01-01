@@ -69,9 +69,7 @@ impl Guard {
     pub async fn report(&self, report: &mut Report, _: Rule, _: &[Sealed]) {
         report.works("Other programs can't read your saved passphrases");
         let tpm = &self.tpm;
-        if matches!(tpm, Tpm::Denied) {
-            report.problem("Can't use the TPM chip. Install pinentry-bio again.");
-        } else if let Some(result) = tpm.check().await {
+        if let Some(result) = tpm.check().await {
             report.add("Can't use the TPM chip", result);
         }
         let old = Keyring::connect(false).await.ok().flatten();
@@ -81,7 +79,7 @@ impl Guard {
             old_copies(report, count, "keyring");
         }
         // With a broken TPM, nothing is saved.
-        if matches!(tpm, Tpm::Absent | Tpm::Denied) {
+        if matches!(tpm, Tpm::Absent) {
             report.add(
                 "Your desktop keyring doesn't work",
                 keyring::describe().await,
@@ -107,7 +105,9 @@ impl Guard {
             },
             Protection::Keyring => {
                 let key = EntryKey::read(&sealed.guarded_key)?;
-                let keyring = Keyring::connect(true).await?.context("no session bus")?;
+                let keyring = Keyring::connect(true)
+                    .await?
+                    .context("no keyring is running")?;
                 let found = keyring.load(file, &sealed.version()).await?;
                 found
                     .context("its other half is gone from the keyring")
@@ -131,7 +131,7 @@ impl Guard {
         if let Some(guarded_key) = self.tpm.seal(&key).await? {
             return Ok((key, Protection::Tpm, guarded_key));
         }
-        let protection = if Keyring::connect(false).await?.is_some() {
+        let protection = if Keyring::connect(true).await?.is_some() {
             Protection::Keyring
         } else {
             Protection::FolderOnly
@@ -143,7 +143,7 @@ impl Guard {
     /// An encrypted passphrase, in the keyring.
     #[allow(clippy::unused_self, reason = "as on other systems")]
     pub async fn save(&self, file: &str, version: &str, passphrase: &[u8]) -> Result<()> {
-        let keyring = Keyring::connect(false).await?;
+        let keyring = Keyring::connect(true).await?;
         let keyring = keyring.context("the keyring is gone")?;
         keyring.save(file, version, passphrase).await
     }

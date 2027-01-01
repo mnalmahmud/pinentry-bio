@@ -57,7 +57,8 @@ When and how it asks:
 
 ### Saving
 
-- A TPM that we have no permission for counts as missing, and `--check` reports it. Otherwise some people could never save, such as on FreeBSD when another program owns the TPM. A TPM that fails in any other way stops saving.
+- A TPM that we cannot use stops saving, also if we only lack the permission, such as on FreeBSD when another program owns it. What is in the keyring or the folder still opens.
+- A keyring counts also if it does not run yet, but the system can start it. One that nobody has used yet asks the person to set it up when we first save.
 - Passphrases without a key, such as that of a file from `gpg --symmetric`, are never saved: GnuPG does not tell us whether they were right.
 - Without a system log, saved passphrases are still returned. On Linux, `--check` reports that it is missing.
 - `fingerprint_only` is remembered for each entry, because other programs can change the settings but not our folder. On macOS the chip's key has the rule too, and the entry says which fingers were known, to explain why the chip refuses.
@@ -197,6 +198,7 @@ A real TPM and fingerprint reader worked on Linux with KDE on 2027-01-01, with v
 - A restart of the computer with a real TPM.
 - The Polkit dialog on a BSD desktop: nobody has tried it yet.
 - `fingerprint_only`: whether desktops other than KDE report a closed notification.
+- The window in which a real keyring that nobody has used yet is set up, when we first save.
 - Real keyrings other than GNOME's and KDE's. KeePassXC was tried on 2026-12-30, with a 2.8.0 pre-release built from source.
 
 ### macOS
@@ -208,7 +210,7 @@ Touch ID [worked on a MacBook Pro M4 Pro](https://github.com/mnalmahmud/pinentry
 - A request while the screen is locked.
 - What macOS asks before we read what `pinentry-mac` saved, and whether deleting that asks again.
 - Whether `pinentry-mac` ignores its own Keychain once the key identifier is hidden. Its source says so.
-- ML-KEM in the chip of older Macs. If a chip refuses, entries are saved without it, and `--check` does not mention quantum computers.
+- ML-KEM in the chip of older Macs. If a chip refuses, entries are saved without it, and `--check` says so.
 - System Integrity Protection turned on: `tests/system/macos.py` must show that other programs' code is kept out. GitHub's Macs seem to have it off.
 - Releases: notarizing the macOS build.
 

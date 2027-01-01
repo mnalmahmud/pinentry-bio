@@ -15,7 +15,8 @@ from .sandbox import alice, as_user, bob, check, program, state
 shared = Path("/usr/local/share")  # where the fakes get their answers and note what they were asked
 SYSTEM_BUS, SESSION_BUS = "/run/dbus/system_bus_socket", "/run/dbus/session"
 APPROVED = "io.github.mnalmahmud.pinentry-bio.unlock 1 True"
-BUS = '''<busconfig><type>system</type><listen>unix:path=%s</listen>
+SERVICES = Path("/run/dbus/services")  # what the buses can start
+BUS = '''<busconfig><type>system</type><listen>unix:path=%s</listen><servicedir>/run/dbus/services</servicedir>
 <policy context="default"><allow user="*"/><allow own="*"/><allow send_destination="*"/>
 <allow receive_type="method_call"/><allow receive_type="method_return"/><allow receive_type="error"/>
 <allow receive_type="signal"/></policy></busconfig>'''
@@ -25,6 +26,7 @@ def prepare(polkit=True, session_bus=False):
     """For setUpModule. What it starts ends with the module."""
     sandbox.enter()
     sandbox.install()
+    SERVICES.mkdir()
     start_bus(SYSTEM_BUS)
     if session_bus:
         start_bus(SESSION_BUS)
@@ -92,8 +94,8 @@ class Polkit:
 
     @classmethod
     def calls(cls):
-        """Those since the last time."""
-        return drain(cls.folder / "calls").splitlines()
+        """Those since the last time that could show a dialog."""
+        return [call for call in drain(cls.folder / "calls").splitlines() if " 0 " not in call]
 
     @classmethod
     def said(cls):

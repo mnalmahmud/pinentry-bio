@@ -146,14 +146,15 @@ class Returning(DesktopTest):
         assert len(Polkit.calls()) == 2 and not Polkit.said()
 
     def test_without_approval_the_passphrase_is_typed(self):
-        for answer in ("no", "dismissed", "challenge", "error"):
+        """Also if a rule approves everything: then nobody would notice."""
+        for answer, dialogs in (("no", 0), ("always", 0), ("error", 0), ("dismissed", 1), ("challenge", 1)):
             with self.subTest(answer):
                 Polkit.answers(answer)
                 types()
-                assert self.entry.read_bytes() == self.content and len(Polkit.calls()) == 1
+                assert self.entry.read_bytes() == self.content and len(Polkit.calls()) == dialogs
 
     def test_a_retry_does_not_ask_polkit_again(self):
-        Polkit.answers("no")
+        Polkit.answers("dismissed")
         agent = Agent(pins=["wrong", "typed"])
         agent.getpin()
         agent.ask("SETERROR Bad")

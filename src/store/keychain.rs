@@ -115,6 +115,11 @@ impl Guard {
         report.works("Only this Mac's security chip can open your saved passphrases");
         if local_authentication::resists_quantum_computers() {
             report.works("New ones are also protected from future quantum computers");
+        } else {
+            report.note(
+                "New ones aren't protected from future quantum computers. That needs macOS 26, \
+                 and a security chip that can do it.",
+            );
         }
         let with_password = saved.iter().filter(|sealed| sealed.rule != Rule::Finger);
         if rule == Rule::Finger

@@ -67,6 +67,15 @@ pub async fn is_running(bus: &Connection, service: &str) -> Result<bool> {
     Ok(reply.body().deserialize()?)
 }
 
+/// Whether the bus would start this service when it is needed.
+pub async fn can_start(bus: &Connection, service: &str) -> Result<bool> {
+    let name = "org.freedesktop.DBus";
+    let daemon = Proxy::new(bus, name, "/org/freedesktop/DBus", name).await?;
+    let reply = call(&daemon, "ListActivatableNames", &()).await?;
+    let names: Vec<String> = reply.body().deserialize()?;
+    Ok(names.iter().any(|known| known == service))
+}
+
 /// Other kinds of address can run a command.
 fn is_plain(address: &str) -> bool {
     (address.starts_with("unix:path=") || address.starts_with("unix:abstract="))

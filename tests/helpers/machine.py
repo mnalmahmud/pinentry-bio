@@ -32,6 +32,9 @@ def saves_and_returns(key):
 
 
 def prepare_alice():
+    """Before her session bus starts."""
+    for share in ("/usr/share", "/usr/local/share"):  # or it would be used where the folder is tested
+        Path(share, "dbus-1/services/org.freedesktop.secrets.service").unlink(missing_ok=True)
     as_alice["group"] = pwd.getpwuid(uid).pw_gid
     for folder in (home / ".config/pinentry-bio", home / ".gnupg", fake):
         folder.mkdir(parents=True)
@@ -105,9 +108,14 @@ def returns_after_a_finger(key):
 
 
 def approve_all(rule):
-    """Real approvals need a person, so a Polkit rule stands in for them."""
-    rule.write_text("""polkit.addRule(function(action, subject) {
-    if (action.id == "io.github.mnalmahmud.pinentry-bio.unlock" && subject.user == "alice") return polkit.Result.YES;
+    """Real approvals need a person, so a Polkit rule stands in for them. Each use asks twice: first
+    whether a dialog is needed, which the rule leaves to the policy, then with it. --check only asks the first."""
+    rule.write_text("""var needed = false;
+polkit.addRule(function(action, subject) {
+    if (action.id != "io.github.mnalmahmud.pinentry-bio.unlock" || subject.user != "alice") return;
+    if (action.lookup("request") == "a test") return;
+    needed = !needed;
+    if (!needed) return polkit.Result.YES;
 });""")
 
 

@@ -144,7 +144,7 @@ Your login password also approves, so whoever knows it can use your keys. To all
 - What you save while this is on stays that way, even if somebody changes the setting. To undo it, use `--forget`.
 - **On a Mac**, the security chip itself refuses the password, and the Apple Watch. After you add or remove a finger, you type each passphrase once and save it again. For what you saved before turning this on, use `--forget` and save it again.
 - **On Linux and the BSDs**, a notification asks for your finger. Close it to type the passphrase instead. This is weaker than on a Mac: whoever knows your password can usually add a finger too.
-- **On Windows** this does nothing, because Windows Hello always accepts its PIN too.
+- **On Windows** this cannot work, because Windows Hello always accepts its PIN too. While it is on, nothing is saved or returned.
 
 ### SSH keys
 

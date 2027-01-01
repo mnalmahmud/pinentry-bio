@@ -1,7 +1,7 @@
 //! Windows Hello: a fingerprint, a face or a PIN. It does more than say yes. After approval,
 //! and only then, it gives a key made from a random `salt`, always the same one. Whatever is
 //! encrypted with that key stays closed without approval.
-use super::{NotApproved, Outcome};
+use super::{NotApproved, Outcome, Rule};
 use crate::{
     report::Report,
     secret::{Secret, fill_with_random},
@@ -67,9 +67,19 @@ pub async fn check(report: &mut Report, fingerprint_only: bool) {
     let works = "Windows Hello can ask for your fingerprint, face or PIN";
     report.add("Windows Hello can't ask you", available().map(|()| works));
     if fingerprint_only {
-        report
-            .note("`fingerprint_only` does nothing here: Windows Hello always accepts its PIN too");
+        let kept = can_keep_to(Rule::Finger).map(|()| "Only your fingerprint can approve");
+        report.add("`fingerprint_only` can't work", kept);
     }
+}
+
+/// An error if the rule is stricter than Hello.
+pub fn can_keep_to(rule: Rule) -> Result<()> {
+    ensure!(
+        rule != Rule::Finger,
+        "Windows Hello always accepts its PIN too. Remove it from your settings, and use --forget \
+         for what you saved with it."
+    );
+    Ok(())
 }
 
 pub fn available() -> Result<()> {

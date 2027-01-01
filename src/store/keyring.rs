@@ -24,6 +24,9 @@ const OLD_SCHEMA: &str = "org.gnupg.Passphrase";
 /// How long the person has to unlock the keyring. Shorter in debug builds, for the tests.
 const UNLOCK_LIMIT: Duration = Duration::from_secs(if cfg!(debug_assertions) { 8 } else { 60 });
 
+const NO_PLACE: &str =
+    "it has no place for new passphrases. In KeePassXC, open a database and share a group.";
+
 type Attributes<'a> = HashMap<&'a str, &'a str>;
 /// Session, parameters, value and content type.
 type Item = (OwnedObjectPath, Vec<u8>, Vec<u8>, String);
@@ -43,12 +46,14 @@ pub struct Keyring {
 }
 
 impl Keyring {
-    /// `None` if no keyring is running. With `start`, the system may start one.
+    /// `None` if no keyring is running. With `start`, also one that the system can start counts.
     pub async fn connect(start: bool) -> Result<Option<Self>> {
         let Some(bus) = bus::session().await? else {
             return Ok(None);
         };
-        if !start && !bus::is_running(&bus, SERVICE).await? {
+        let is_there = bus::is_running(&bus, SERVICE).await?
+            || (start && bus::can_start(&bus, SERVICE).await?);
+        if !is_there {
             return Ok(None);
         }
         let input = Variant::from("");
@@ -65,7 +70,7 @@ impl Keyring {
         let target = match found.into_iter().next() {
             Some(item) => item,
             // Some keyrings cannot search while locked.
-            None => self.default_collection().await?,
+            None => self.default_collection().await?.context(NO_PLACE)?,
         };
         self.unlock(&target).await?;
         // Again, because unlocking can give items new paths.
@@ -93,7 +98,10 @@ impl Keyring {
     }
 
     pub async fn save(&self, entry: &str, version: &str, value: &[u8]) -> Result<()> {
-        let collection = self.default_collection().await?;
+        let collection = match self.default_collection().await? {
+            Some(collection) => collection,
+            None => self.set_up().await?,
+        };
         self.unlock(&collection).await?;
         let attributes = attributes(Items::Version(entry, version));
         let properties = HashMap::from([
@@ -231,14 +239,27 @@ impl Keyring {
         Ok(value)
     }
 
-    async fn default_collection(&self) -> Result<OwnedObjectPath> {
+    /// Where new passphrases go. `None` if nobody has used this keyring yet.
+    async fn default_collection(&self) -> Result<Option<OwnedObjectPath>> {
         let (path,): (OwnedObjectPath,) =
             call(&self.bus, ROOT, "Service", "ReadAlias", &("default",)).await?;
-        ensure!(
-            path.as_str() != "/",
-            "it has no place for new passphrases. In KeePassXC, open a database and share a group."
-        );
-        Ok(path)
+        Ok((path.as_str() != "/").then_some(path))
+    }
+
+    /// Lets the keyring ask the person to set it up, as other programs do that save in it.
+    async fn set_up(&self) -> Result<OwnedObjectPath> {
+        let label = Variant::from("Default keyring");
+        let properties = HashMap::from([("org.freedesktop.Secret.Collection.Label", label)]);
+        let (_, prompt): (OwnedObjectPath, OwnedObjectPath) = call(
+            &self.bus,
+            ROOT,
+            "Service",
+            "CreateCollection",
+            &(properties, "default"),
+        )
+        .await?;
+        self.prompt(&prompt).await?;
+        self.default_collection().await?.context(NO_PLACE)
     }
 
     /// Always asks the keyring, because KDE's own "locked" state can be wrong.
@@ -272,9 +293,13 @@ impl Keyring {
 
 /// For `--check`.
 pub async fn describe() -> Result<&'static str> {
-    Ok(if let Some(keyring) = Keyring::connect(false).await? {
-        keyring.default_collection().await?;
-        "New passphrases are saved in your desktop keyring"
+    Ok(if let Some(keyring) = Keyring::connect(true).await? {
+        if keyring.default_collection().await?.is_some() {
+            "New passphrases are saved in your desktop keyring"
+        } else {
+            "New passphrases are saved in your desktop keyring, which will ask you to set it up \
+             first. In KeePassXC, open a database and share a group instead."
+        }
     } else {
         "New passphrases are saved in a folder only pinentry-bio can open. Encrypt your disk, or a \
          thief could read them."
