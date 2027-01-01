@@ -221,7 +221,7 @@ public func fingers(out: UnsafeMutableRawPointer, outSize: Int) -> Int {
         let context = LAContext()
         guard
             context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &problem),
-            let fingers = context.evaluatedPolicyDomainState
+            let fingers = context.domainState.biometry.stateHash
         else { throw problem ?? Problem("macOS gave no reason") }
         return fingers
     }

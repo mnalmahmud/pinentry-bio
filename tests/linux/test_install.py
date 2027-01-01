@@ -89,6 +89,20 @@ class Installing(InstallTest):
             assert text.count("unix-user:65534<") == (extra == "nobody") and text.count(f"unix-user:{alice} ") == 1, text
         install(binary)
 
+    def test_a_system_that_is_too_old(self):
+        with tempfile.TemporaryDirectory() as work:
+            script, text = Path(work, "install.sh"), (repo / "install.sh").read_text()
+            script.write_text(text.replace("PATH=/usr/sbin", f"PATH={work}:/usr/sbin", 1))
+            for system, version, works in (("Darwin", "14.9", False), ("Darwin", "15.1", True), ("Darwin", "26.1.2", True),
+                                           ("FreeBSD", "15.1-RELEASE", False), ("FreeBSD", "15.10-RELEASE-p1", True),
+                                           ("FreeBSD", "9.9-RELEASE", False), ("FreeBSD", "16.0-CURRENT", True)):
+                for name, answer in (("sw_vers", f"echo {version}"), ("uname", f'[ "$1" = -s ] && echo {system} || echo {version}')):
+                    fake = Path(work, name)
+                    fake.write_text(f"#!/bin/sh\n{answer}\n")
+                    fake.chmod(0o755)
+                expected = "there is no download for" if works else "Nothing was changed"  # its computer is unknown too
+                assert expected in run("sh", script, ok=False), (system, version)
+
     def test_a_prefix_that_the_policies_would_not_match(self):
         def ask(prefix, ok):  # it gets as far as reading the prefix, and then changes nothing
             return run("sh", repo / "install.sh", "/nowhere", ok=ok, env={**os.environ, "PREFIX": prefix})
@@ -321,7 +335,7 @@ class TpmDevice(InstallTest):
         assert not rule.exists() and not device.exists() and mode(tpm) == (0o640, 0, alice)
 
     def test_freebsd_gives_the_device_to_our_group(self):
-        self.script.write_text(self.text.replace("$(uname -s)", "FreeBSD"))
+        self.script.write_text(self.text.replace("$(uname -s)", "FreeBSD").replace("$(uname -r)", "15.2-RELEASE"))
         os.makedirs("/var/db", exist_ok=True)
         mount("-t", "tmpfs", "tmpfs", "/var/db")
         self.addCleanup(run, "umount", "/var/db")

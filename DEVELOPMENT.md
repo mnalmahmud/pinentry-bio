@@ -123,6 +123,16 @@ In the keyring and the Keychain, the name of an encrypted passphrase has the fil
 | macOS | Touch ID or password | login Keychain, encrypted by the Secure Enclave | the Hardened Runtime keeps other code out |
 | Windows | Windows Hello | folder, with keys from Windows Hello | none |
 
+We support systems that still get security updates, if our program can run there. Before each release, look whether that changed:
+
+- macOS: the last three versions, as Apple publishes no end dates. The oldest is in `.cargo/config.toml` and `install.sh`.
+- Windows 11 24H2: older ones do not give us keys from Windows Hello. Business editions get updates until October 2027. It is in `install.ps1` and `src/auth/hello.rs`.
+- FreeBSD: the newest version when this was decided, because we build and test on it. It is in `install.sh`.
+- OpenBSD and DragonFly: only the version that we build on, because the download has it in its name.
+- `README.md` names all of them, and `ci.yml` and `release.yml` have the versions that we test and build on.
+
+Raising one is a breaking change.
+
 ## CI
 
 - `ci.yml` tests pull requests, on each system that the change can affect. `.github/needed-systems.sh` knows which files a system never uses. A file that it does not list is tested everywhere.
@@ -179,6 +189,7 @@ These need a person or a computer that CI does not have. [Tell us](https://githu
 
 ### Linux and the BSDs
 
+- Linux distributions older than Ubuntu 26.04 and Fedora 45, which CI uses.
 - A real TPM, and the Polkit dialog on a BSD desktop: nobody has tried these yet.
 - `fingerprint_only`: whether every desktop reports a closed notification.
 - Real keyrings other than GNOME's and KDE's. KeePassXC was tried on 2026-12-30, with a 2.8.0 pre-release built from source.

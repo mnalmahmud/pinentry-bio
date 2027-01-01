@@ -195,34 +195,38 @@ mod tests {
         use std::{
             fs,
             io::Read as _,
+            os::unix::process::CommandExt as _,
             process::{Command, Stdio},
         };
 
         let folder = tempfile::tempdir()?;
         let (gpg, git) = (folder.path().join("gpg-test"), folder.path().join("git"));
-        // Not our own copy: a program that another test starts meanwhile would hold it open.
-        // A shell, because `sleep` can be a part of a program that knows itself by name. The
-        // Mac's `sh` starts another one.
-        let shell = if cfg!(target_os = "macos") {
-            "/bin/bash"
-        } else {
-            "/bin/sh"
-        };
-        for copy in [&gpg, &git] {
-            assert!(Command::new("cp").arg(shell).arg(copy).status()?.success());
-            // macOS kills copies of its own programs, unless they are signed again.
-            if cfg!(target_os = "macos") {
-                let mut sign = Command::new("/usr/bin/codesign");
-                let sign = sign.args(["--force", "--sign", "-"]).arg(copy);
-                assert!(sign.status()?.success());
+        // macOS may kill copies of its own programs, but there the name that one was started as
+        // is enough. Its `sh` starts another one.
+        let is_mac = cfg!(target_os = "macos");
+        if !is_mac {
+            // Not our own copy: a program that another test starts meanwhile would hold it open.
+            // A shell, because `sleep` can be a part of a program that knows itself by name.
+            for copy in [&gpg, &git] {
+                assert!(
+                    Command::new("cp")
+                        .arg("/bin/sh")
+                        .arg(copy)
+                        .status()?
+                        .success()
+                );
             }
         }
         let work = folder.path().canonicalize()?.join("work");
         fs::create_dir(&work)?;
         fs::write(work.join("commit"), "echo\nread x")?; // a script, which `git` runs here
-        let start = |program, words: &[&str]| {
-            let mut command = Command::new(program);
-            command.args(words).current_dir(&work);
+        let start = |program: &Path, words: &[&str]| {
+            let mut command = Command::new(if is_mac {
+                Path::new("/bin/bash")
+            } else {
+                program
+            });
+            command.arg0(program).args(words).current_dir(&work);
             command.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()
         };
         let mut child = start(&gpg, &["-c", "read x"])?;
