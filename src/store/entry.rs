@@ -61,6 +61,29 @@ impl std::ops::Deref for EntryKey {
     }
 }
 
+/// The key as the file has it: as it is, or as the TPM sealed it. Its own type, because nothing
+/// else encrypts it: a passphrase in its place must not compile.
+pub struct GuardedKey(Secret);
+
+impl GuardedKey {
+    /// For when something else keeps other programs out.
+    pub fn plain(key: &EntryKey) -> Self {
+        Self(Secret::new(key))
+    }
+
+    /// From the TPM or a file.
+    pub fn read(bytes: &[u8]) -> Self {
+        Self(Secret::new(bytes))
+    }
+}
+
+impl std::ops::Deref for GuardedKey {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
 /// What one file says, checked but not decrypted.
 pub struct Entry {
     pub id: KeyIdentifier,
@@ -75,8 +98,7 @@ pub struct Entry {
 pub struct Sealed {
     pub protection: Protection,
     pub rule: Rule,
-    /// The key, or what the TPM made of it.
-    pub guarded_key: Secret,
+    pub guarded_key: GuardedKey,
     /// Encrypted. Empty if the keyring has it.
     pub passphrase: Vec<u8>,
     /// How the file starts. The passphrase only opens together with exactly this.
@@ -150,7 +172,7 @@ impl Entry {
                 Some(Sealed {
                     protection,
                     rule,
-                    guarded_key: Secret::new(guarded_key),
+                    guarded_key: GuardedKey::read(guarded_key),
                     passphrase: passphrase.to_vec(),
                     header: Secret::new(header),
                 })
@@ -171,7 +193,7 @@ impl Sealed {
         new: &ToSave<'_>,
         key: &EntryKey,
         protection: Protection,
-        guarded_key: &[u8],
+        guarded_key: GuardedKey,
     ) -> Result<Self> {
         let mut nonce = [0; NONCE_SIZE];
         fill_with_random(&mut nonce)?;
@@ -183,7 +205,7 @@ impl Sealed {
         new: &ToSave<'_>,
         key: &EntryKey,
         protection: Protection,
-        guarded_key: &[u8],
+        guarded_key: GuardedKey,
         nonce: &[u8; NONCE_SIZE],
     ) -> Result<Self> {
         ensure!(
@@ -196,7 +218,7 @@ impl Sealed {
         padded.extend_from_slice(new.passphrase);
         padded.resize(PADDED_SIZE, 0);
         let rule = if new.rule == Rule::Finger { 2 } else { 1 };
-        let header = header(owner, new.id, [protection as u8, rule], guarded_key)?;
+        let header = header(owner, new.id, [protection as u8, rule], &guarded_key)?;
         let payload = Payload {
             msg: &padded,
             aad: &header,
@@ -208,7 +230,7 @@ impl Sealed {
         Ok(Self {
             protection,
             rule: new.rule,
-            guarded_key: Secret::new(guarded_key),
+            guarded_key,
             passphrase: [&nonce[..], &encrypted].concat(),
             header: Secret::new(&header),
         })
@@ -317,10 +339,10 @@ mod tests {
 
     fn entry(passphrase: &[u8], protection: Protection, rule: Rule) -> Result<Entry> {
         let (id, key) = (key("n/ABCD")?, sevens()?);
-        let guarded_key: &[u8] = if protection == Protection::Tpm {
-            b"sealed"
+        let guarded_key = if protection == Protection::Tpm {
+            GuardedKey::read(b"sealed")
         } else {
-            &key
+            GuardedKey::plain(&key)
         };
         let new = ToSave {
             id: &id,
@@ -441,7 +463,15 @@ mod tests {
             rule: Rule::AnyWay,
             taken: false,
         };
-        let seal = |it: &ToSave<'_>| Sealed::new(&owner(), it, &sevens()?, Protection::Tpm, b"");
+        let seal = |it: &ToSave<'_>| {
+            Sealed::new(
+                &owner(),
+                it,
+                &sevens()?,
+                Protection::Tpm,
+                GuardedKey::read(b""),
+            )
+        };
         assert!(seal(&new).is_err());
         let id = key("n/A")?;
         new.id = &id;

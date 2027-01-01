@@ -14,7 +14,7 @@ cfg_select! {
             fn open(_: &str) -> Result<Self> {
                 Err(anyhow!("not supported"))
             }
-            fn seal(&mut self, _: &EntryKey) -> Result<Vec<u8>> {
+            fn seal(&mut self, _: &EntryKey) -> Result<GuardedKey> {
                 Err(anyhow!("not supported"))
             }
             fn unseal(&mut self, _: &[u8]) -> Result<EntryKey> {
@@ -24,7 +24,10 @@ cfg_select! {
     }
 }
 
-use crate::store::{entry::EntryKey, in_thread};
+use crate::store::{
+    entry::{EntryKey, GuardedKey},
+    in_thread,
+};
 use anyhow::{Context as _, Result, anyhow, ensure};
 use std::{
     fs::OpenOptions,
@@ -65,13 +68,13 @@ impl Tpm {
     }
 
     /// `None` if there is no TPM that we may use.
-    pub async fn seal(&self, key: &EntryKey) -> Result<Option<Vec<u8>>> {
+    pub async fn seal(&self, key: &EntryKey) -> Result<Option<GuardedKey>> {
         let key = EntryKey::read(key)?;
         self.run(move |chip| chip.seal(&key)).await?.transpose()
     }
 
     /// The outer error means "not now", the inner one that this TPM cannot unseal it.
-    pub async fn unseal(&self, sealed: &[u8]) -> Result<Result<EntryKey>> {
+    pub async fn unseal(&self, sealed: &GuardedKey) -> Result<Result<EntryKey>> {
         let sealed = sealed.to_vec();
         let key = self.run(move |chip| chip.unseal(&sealed)).await?;
         Ok(key.unwrap_or_else(|| Err(anyhow!("it needs a TPM that we cannot use"))))

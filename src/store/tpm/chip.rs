@@ -1,5 +1,5 @@
 //! What the TPM itself does for us.
-use crate::store::entry::{EntryKey, field};
+use crate::store::entry::{EntryKey, GuardedKey, field};
 use anyhow::{Context as _, Result, bail, ensure};
 use nix::{libc, sys::stat::stat};
 use tss_esapi::{
@@ -72,7 +72,7 @@ impl Chip {
         Ok(Self(chip))
     }
 
-    pub fn seal(&mut self, key: &EntryKey) -> Result<Vec<u8>> {
+    pub fn seal(&mut self, key: &EntryKey) -> Result<GuardedKey> {
         let kind = if self.persistent().is_ok() {
             PERSISTENT
         } else {
@@ -100,7 +100,7 @@ impl Chip {
                 out.extend_from_slice(&u16::try_from(part.len())?.to_be_bytes());
                 out.extend_from_slice(part);
             }
-            Ok(out)
+            Ok(GuardedKey::read(&out))
         })
     }
 

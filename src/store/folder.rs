@@ -1,7 +1,7 @@
 //! One file per entry. The key that opens it, or the passphrase itself, may be elsewhere.
 use super::{
     SavedKey, ToSave, Which,
-    entry::{Entry, EntryKey, Owner, Protection, Sealed, is_in_keyring},
+    entry::{Entry, EntryKey, GuardedKey, Owner, Protection, Sealed, is_in_keyring},
     entry_file,
     keyring::{self, Items, Keyring},
     old_copies,
@@ -165,9 +165,8 @@ impl Store {
         let file = entry_file(new.id);
         let before = self.version_in_keyring(&file);
         let key = EntryKey::new()?;
-        let seal = |protection, guarded_key: &[u8]| {
-            Sealed::new(&self.owner, new, &key, protection, guarded_key)
-        };
+        let seal =
+            |protection, guarded_key| Sealed::new(&self.owner, new, &key, protection, guarded_key);
         let write = |sealed| {
             self.write(&Entry {
                 id: new.id.clone(),
@@ -177,9 +176,9 @@ impl Store {
             })
         };
         if let Some(guarded_key) = self.tpm.seal(&key).await? {
-            write(seal(Protection::Tpm, &guarded_key)?)?;
+            write(seal(Protection::Tpm, guarded_key)?)?;
         } else if let Some(keyring) = Keyring::connect(false).await? {
-            let mut sealed = seal(Protection::Keyring, &key)?;
+            let mut sealed = seal(Protection::Keyring, GuardedKey::plain(&key))?;
             let passphrase = std::mem::take(&mut sealed.passphrase);
             let version = sealed.version();
             // The file last, so that it never refers to an item that is not there.
@@ -192,7 +191,7 @@ impl Store {
                 return result;
             }
         } else {
-            write(seal(Protection::FolderOnly, &key)?)?;
+            write(seal(Protection::FolderOnly, GuardedKey::plain(&key))?)?;
         }
         if let Some(before) = before {
             delete_from_keyring(Items::Version(&file, &before)).await;
