@@ -30,8 +30,8 @@ You need a working GnuPG. The install command downloads the newest release and c
    | System | Run |
    | --- | --- |
    | macOS | `brew install pinentry-mac` |
-   | FreeBSD, DragonFly BSD | `sudo pkg install polkit dbus` |
-   | OpenBSD | `doas pkg_add polkit dbus` |
+   | FreeBSD, DragonFly BSD | `sudo pkg install polkit` |
+   | OpenBSD | `doas pkg_add polkit` |
 
 2. Install pinentry-bio. It asks for your login password, to install for the whole computer.
 
@@ -186,7 +186,12 @@ Saved passphrases are always encrypted. Other users cannot read them, and neithe
 Run `pinentry-bio --check` first. It tells you how to fix most things.
 
 - **You are no longer asked to save a passphrase:** `pinentry-bio --list` shows `never` for that key. Run `--forget` with its name.
-- **No approval window on Linux or a BSD:** your desktop needs a Polkit agent. On Sway, Hyprland and similar, start one yourself. Most others have one. On a BSD, start the desktop with `ck-launch-session`. If only `ssh` gets none, add the lines for [SSH keys](#ssh-keys) to your shell's startup file.
+- **No approval window on Linux or a BSD:** your desktop needs a Polkit agent. Most have one. On Sway, Hyprland and similar, start one yourself. On a BSD, also install `consolekit2` and start the desktop with `ck-launch-session`, unless your login screen already does that.
+- **Only `ssh` gets no approval window:** add the lines for [SSH keys](#ssh-keys) to your shell's startup file.
+- **"D-Bus is not running" on a BSD:** most desktops have you turn it on, but with only a window manager it may be off. Turn it on:
+  - FreeBSD: `sudo service dbus enable && sudo service dbus start`
+  - DragonFly BSD: `sudo rcenable dbus`
+  - OpenBSD: `doas rcctl enable messagebus && doas rcctl start messagebus`
 - **KeePassXC asks again after each approval:** turn off "Confirm when passwords are retrieved by clients" in its Secret Service settings. Every program can then read the group you share, so share one that has nothing else in it. What pinentry-bio saves there is encrypted.
 - **`ssh` says "Permission denied (publickey)":** `gpg-agent` may not be running, and `ssh` can't start it. Run `gpgconf --launch gpg-agent`.
 - **A Mac over SSH only asks for the passphrase:** this is on purpose, because you may not be at its screen. In `screen` and similar programs, but not tmux, first run `export PINENTRY_USER_DATA=USE_CURSES=1`.
@@ -197,15 +202,15 @@ Still stuck? [Open an issue](https://github.com/mnalmahmud/pinentry-bio/issues) 
 
 ## Uninstall
 
-On Linux, macOS and the BSDs, this removes the program and keeps what you saved:
+On Linux, macOS and the BSDs, run your install command again, but end it with `| sh -s -- --uninstall`. With `curl`:
 
 ```sh
 curl -fsSL https://github.com/mnalmahmud/pinentry-bio/releases/latest/download/install.sh | sh -s -- --uninstall
 ```
 
-With `--purge` instead, it also deletes the saved passphrases of **all users**, but on a Mac only yours.
+This keeps what you saved. With `--purge` instead of `--uninstall`, it also deletes the saved passphrases of **all users**, but on a Mac only yours.
 
-On Windows, as administrator. To delete what you saved too, first run `--forget`:
+On Windows, run this as administrator. It keeps what you saved too. To delete that, run `--forget` first:
 
 ```powershell
 & ([scriptblock]::Create((irm https://github.com/mnalmahmud/pinentry-bio/releases/latest/download/install.ps1))) -Uninstall
