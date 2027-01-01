@@ -11,6 +11,13 @@ impl Secret {
         keep_out_of_swap(&copy);
         Self(copy)
     }
+
+    #[cfg(any(all(unix, not(target_os = "macos")), all(windows, test)))]
+    pub fn random(size: usize) -> Result<Self> {
+        let mut secret = Self::new(&vec![0; size]);
+        fill_with_random(&mut secret.0)?;
+        Ok(secret)
+    }
 }
 
 impl std::ops::Deref for Secret {

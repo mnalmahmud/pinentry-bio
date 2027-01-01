@@ -1,7 +1,7 @@
 //! macOS's own dialog: Touch ID or the account password. The Mac's security chip shows it, and
 //! only then opens an entry. So as with Windows Hello, whatever is saved stays closed without
 //! approval, whoever has it. `local_authentication.swift` talks to the chip.
-use super::request::over_ssh;
+use super::{Outcome, request::over_ssh};
 use crate::{report::Report, secret::Secret};
 use anyhow::{Result, anyhow, bail};
 use std::{
@@ -54,13 +54,6 @@ pub enum Rule {
     Finger = 2,
 }
 
-pub enum Answer {
-    Opened(Secret),
-    Refused,
-    /// Damaged, or made by the chip of another Mac.
-    Unreadable(anyhow::Error),
-}
-
 /// Encrypts it so that only this Mac's chip can open it. Asks nobody. Before macOS 26, `quantum`
 /// changes nothing.
 pub fn seal(name: &str, passphrase: &[u8], rule: Rule, quantum: bool) -> Result<Vec<u8>> {
@@ -86,8 +79,9 @@ pub fn resists_quantum_computers() -> bool {
     seal("", b"test", Rule::Nobody, true).is_ok_and(|entry| entry.first() == Some(&QUANTUM_MARK))
 }
 
-/// Asks the person, which blocks this thread. An error means "not now".
-pub fn ask_to_open(name: &str, entry: &[u8], reason: &str, limit: Duration) -> Result<Answer> {
+/// Asks the person, which blocks this thread. An error means "not now", and unreadable that it
+/// is damaged, or made by the chip of another Mac.
+pub fn ask_to_open(name: &str, entry: &[u8], reason: &str, limit: Duration) -> Result<Outcome> {
     let reason = CString::new(reason)?;
     let mut out = buffer();
     // SAFETY: as above, and `reason` ends with a zero.
@@ -104,10 +98,10 @@ pub fn ask_to_open(name: &str, entry: &[u8], reason: &str, limit: Duration) -> R
         )
     };
     match (size, result(&out, size)) {
-        (REFUSED, _) => Ok(Answer::Refused),
+        (REFUSED, _) => Ok(Outcome::Refused),
         (FAILED, Err(error)) => Err(error),
-        (_, Err(error)) => Ok(Answer::Unreadable(error)),
-        (_, Ok(passphrase)) => Ok(Answer::Opened(Secret::new(passphrase))),
+        (_, Err(error)) => Ok(Outcome::Unreadable(error)),
+        (_, Ok(passphrase)) => Ok(Outcome::Secret(Secret::new(passphrase))),
     }
 }
 

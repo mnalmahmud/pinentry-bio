@@ -7,12 +7,13 @@ use super::{
 };
 use crate::{
     auth::{
-        self,
+        self, Outcome,
         request::{Request, asker, key_name, origin},
     },
     config::Config,
+    key::KeyIdentifier,
     secret::Secret,
-    store::{self, Loaded, NotApproved, Store},
+    store::{self, NotApproved, Store},
 };
 use anyhow::{Result, bail};
 use std::time::Duration;
@@ -43,7 +44,7 @@ enum State {
 #[derive(Default)]
 struct Prompt {
     caching_allowed: bool,
-    key: Option<Vec<u8>>,
+    key: Option<KeyIdentifier>,
     /// Still percent-escaped.
     description: Vec<u8>,
     is_retry: bool,
@@ -216,7 +217,9 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
         } else if let Some((b"owner", owner)) = assuan::option(line) {
             self.prompt.owner = owner.to_vec();
         } else if assuan::is(line, "CLEARPASSPHRASE") {
-            self.clear(assuan::parts(line).1).await;
+            if let Some(key) = KeyIdentifier::parse(assuan::parts(line).1) {
+                self.clear(&key).await;
+            }
             self.reply.write_all(b"OK\n").await?;
             return Ok(true);
         } else if assuan::is(line, "GETPIN") {
@@ -225,8 +228,8 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
         Ok(false)
     }
 
-    async fn clear(&mut self, id: &[u8]) {
-        if self.prompt.key.as_deref() == Some(id) {
+    async fn clear(&mut self, id: &KeyIdentifier) {
+        if self.prompt.key.as_ref() == Some(id) {
             self.progress.pending = Pending::None;
         }
         if let Some(store) = &self.store
@@ -288,17 +291,17 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
         let request = Request::new(&asker, name.as_deref());
         let load = async {
             let loaded = store.load(key, &request, limit).await?;
-            if matches!(loaded, Loaded::Passphrase(_)) {
+            if matches!(loaded, Outcome::Secret(_)) {
                 auth::record(key, &asker)?;
             }
             Ok(loaded)
         };
-        let loaded: Result<Loaded> = tokio::select! {
+        let loaded: Result<Outcome> = tokio::select! {
             loaded = load => loaded,
             error = self.agent.gone() => return Err(error),
         };
         match loaded {
-            Ok(Loaded::Passphrase(passphrase)) => {
+            Ok(Outcome::Secret(passphrase)) => {
                 let mut reply = Zeroizing::new(Vec::with_capacity(assuan::MAX_LINE * 2));
                 crate::secret::keep_out_of_swap(reply.spare_capacity_mut());
                 // Without the status `PASSWORD_FROM_CACHE`, with which the agent would give up
@@ -310,11 +313,11 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
                 self.progress.pending = Pending::ReturnedSaved;
                 return Ok(true);
             }
-            Ok(Loaded::Unreadable(error)) => {
+            Ok(Outcome::Unreadable(error)) => {
                 crate::log!(Warn, "cannot read the saved passphrase: {error:#}");
                 self.progress.may_offer = store.may_save(key);
             }
-            Ok(Loaded::Refused) => {}
+            Ok(Outcome::Refused) => {}
             Err(error) => crate::log!(Warn, "cannot use the saved passphrase: {error:#}"),
         }
         Ok(false)
@@ -341,10 +344,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
         }
         match &*command {
             b"SETKEYINFO" => {
-                // `u/` is for a passphrase without a key, such as that of a file. `GnuPG` hands it
-                // on unchecked, so we never learn whether it was right.
-                let has_key = !value.is_empty() && value != b"--clear" && !value.starts_with(b"u/");
-                let key = has_key.then(|| value.to_vec());
+                let key = KeyIdentifier::parse(value);
                 if key != self.prompt.key {
                     self.prompt.key = key;
                     self.progress = Progress::default();
@@ -445,7 +445,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
 
 /// Takes over what normal pinentry saved itself, so that it is protected and needs approval as
 /// if it had been saved here. `false` if there is nothing.
-async fn adopt(store: &Store, key: &[u8], name: Option<&str>) -> Result<bool> {
+async fn adopt(store: &Store, key: &KeyIdentifier, name: Option<&str>) -> Result<bool> {
     let Some(old) = store.load_old(key).await? else {
         return Ok(false);
     };
@@ -456,7 +456,7 @@ async fn adopt(store: &Store, key: &[u8], name: Option<&str>) -> Result<bool> {
 }
 
 /// Otherwise normal pinentry's own copy, which is just as wrong, would be taken over again.
-async fn delete_wrong_old(store: &Store, key: &[u8]) {
+async fn delete_wrong_old(store: &Store, key: &KeyIdentifier) {
     if store.is_taken(key)
         && let Err(error) = store.delete_old(key).await
     {

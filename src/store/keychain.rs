@@ -2,14 +2,16 @@
 //! made it, and asks the user before any other program may read it. What is in them is
 //! encrypted, and only the Mac's security chip can open it. `keychain.swift` has the calls.
 use super::{
-    Loaded, finger, hash, in_thread, is_storable, old_copies,
+    entry_file, finger, in_thread, is_storable, old_copies,
     unix::{check_private, served_user},
 };
 use crate::{
     auth::{
-        local_authentication::{self, Answer, Rule},
+        Outcome,
+        local_authentication::{self, Rule},
         request::Request,
     },
+    key::KeyIdentifier,
     privilege::Privilege,
     report::{CANNOT_SAVE, Report, counted},
     secret::Secret,
@@ -146,18 +148,23 @@ impl Store {
 
     /// Asks nobody, even when the Keychain is locked.
     #[allow(clippy::unused_self, reason = "as on other systems")]
-    pub fn contains(&self, id: &[u8]) -> bool {
-        items(SERVICE, Some(&hash(id))).is_ok_and(|names| !names.is_empty())
+    pub fn contains(&self, id: &KeyIdentifier) -> bool {
+        items(SERVICE, Some(&entry_file(id))).is_ok_and(|names| !names.is_empty())
     }
 
     /// This is what asks the person. An error means "not now": the entry may still be fine.
-    pub async fn load(&self, id: &[u8], request: &Request<'_>, limit: Duration) -> Result<Loaded> {
-        let name = hash(id);
+    pub async fn load(
+        &self,
+        id: &KeyIdentifier,
+        request: &Request<'_>,
+        limit: Duration,
+    ) -> Result<Outcome> {
+        let name = entry_file(id);
         // The chip would refuse, but not say that this is why.
         if let Ok(before) = self.read(&finger(id))
             && local_authentication::fingers()? != **before
         {
-            return Ok(Loaded::Unreadable(anyhow!("your fingerprints changed")));
+            return Ok(Outcome::Unreadable(anyhow!("your fingerprints changed")));
         }
         // macOS puts "pinentry-bio is trying to" before it.
         let reason = format!(
@@ -171,18 +178,16 @@ impl Store {
             move || keychain(Action::Read, SERVICE, Some(&name), &[])
         });
         let Some(entry) = found.await? else {
-            return Ok(Loaded::Unreadable(anyhow!("it is gone from the Keychain")));
+            return Ok(Outcome::Unreadable(anyhow!("it is gone from the Keychain")));
         };
         let opened = in_thread(limit + GRACE, move || {
             local_authentication::ask_to_open(&name, &entry, &reason, limit)
         });
         Ok(match opened.await.context("macOS gave no answer")?? {
-            Answer::Opened(passphrase) if is_storable(&passphrase) => {
-                Loaded::Passphrase(passphrase)
+            Outcome::Secret(text) if !is_storable(&text) => {
+                Outcome::Unreadable(anyhow!("it is not a passphrase we saved"))
             }
-            Answer::Opened(_) => Loaded::Unreadable(anyhow!("it is not a passphrase we saved")),
-            Answer::Refused => Loaded::Refused,
-            Answer::Unreadable(error) => Loaded::Unreadable(error),
+            outcome @ (Outcome::Secret(_) | Outcome::Refused | Outcome::Unreadable(_)) => outcome,
         })
     }
 
@@ -192,18 +197,19 @@ impl Store {
         clippy::unused_async_trait_impl,
         reason = "as on other systems"
     )]
-    pub async fn has_old(&self, id: &[u8]) -> Result<bool> {
-        old_name(id).map_or(Ok(false), |name| {
+    pub async fn has_old(&self, id: &KeyIdentifier) -> Result<bool> {
+        // pinentry-mac leaves out what the key is used for.
+        id.without_usage().map_or(Ok(false), |name| {
             Ok(!items(OLD_SERVICE, Some(name))?.is_empty())
         })
     }
 
     /// macOS asks the person whether we may read it.
-    pub async fn load_old(&self, id: &[u8]) -> Result<Option<Secret>> {
+    pub async fn load_old(&self, id: &KeyIdentifier) -> Result<Option<Secret>> {
         if !self.has_old(id).await? {
             return Ok(None);
         }
-        let name = old_name(id).unwrap_or_default().to_owned();
+        let name = id.without_usage().unwrap_or_default().to_owned();
         with_dialog(move || {
             let found = keychain(Action::Read, OLD_SERVICE, Some(&name), &[])?;
             let found = found.filter(|passphrase| is_storable(passphrase));
@@ -212,14 +218,14 @@ impl Store {
         .await
     }
 
-    pub async fn delete_old(&self, id: &[u8]) -> Result<()> {
-        let name = old_name(id).unwrap_or_default().to_owned();
+    pub async fn delete_old(&self, id: &KeyIdentifier) -> Result<()> {
+        let name = id.without_usage().unwrap_or_default().to_owned();
         with_dialog(move || delete(OLD_SERVICE, &name)).await
     }
 
-    pub async fn save(&self, id: &[u8], passphrase: &[u8]) -> Result<()> {
+    pub async fn save(&self, id: &KeyIdentifier, passphrase: &[u8]) -> Result<()> {
         ensure!(is_storable(passphrase), "this passphrase cannot be stored");
-        let name = hash(id);
+        let name = entry_file(id);
         let (rule, fingers) = if cfg!(test) {
             (Rule::Nobody, None) // who could approve
         } else if self.fingerprint_only {
@@ -250,9 +256,9 @@ impl Store {
     }
 
     /// Keeps a "never" marker, and never shows a dialog.
-    pub async fn delete(&self, id: &[u8]) -> Result<()> {
+    pub async fn delete(&self, id: &KeyIdentifier) -> Result<()> {
         self.remove(&[finger(id)])?;
-        let name = hash(id);
+        let name = entry_file(id);
         with_dialog(move || {
             allow_dialogs(false)?;
             let deleted = delete(SERVICE, &name);
@@ -267,7 +273,7 @@ impl Store {
     }
 
     /// Deletes everything of some keys, or all.
-    pub async fn forget(&self, ids: Option<&[String]>) -> Result<bool> {
+    pub async fn forget(&self, ids: Option<&[KeyIdentifier]>) -> Result<bool> {
         let (markers, entries): (Vec<_>, Vec<_>) = self
             .files_of(ids)?
             .into_iter()
@@ -276,13 +282,6 @@ impl Store {
         self.remove(&markers)?;
         Ok(true)
     }
-}
-
-/// pinentry-mac leaves out the first two letters, which say what the key is for.
-fn old_name(id: &[u8]) -> Option<&str> {
-    let id = str::from_utf8(id).ok()?;
-    let name = id.strip_prefix("n/").or_else(|| id.strip_prefix("s/"));
-    name.filter(|name| !name.is_empty())
 }
 
 /// The names of all entries, or only this one if it exists. Does not read them.
@@ -390,6 +389,10 @@ fn is_hardened() -> bool {
 mod tests {
     use super::*;
 
+    fn key(text: &str) -> Result<KeyIdentifier> {
+        KeyIdentifier::parse(text.as_bytes()).context("no identifier")
+    }
+
     /// Uses the real login Keychain. Our own items cause no dialog.
     #[tokio::test]
     async fn keychain_round_trip() -> Result<()> {
@@ -399,21 +402,21 @@ mod tests {
             fingerprint_only: false,
         };
         let id = format!("test/{}", std::process::id());
-        let id = id.as_bytes();
+        let id = &key(&id)?;
         let asker = crate::auth::request::Asker::default();
         let request = Request::new(&asker, None);
         let load = || store.load(id, &request, Duration::from_secs(10));
         assert!(!store.contains(id));
-        assert!(matches!(load().await?, Loaded::Unreadable(_)));
+        assert!(matches!(load().await?, Outcome::Unreadable(_)));
         store.delete(id).await?;
         for text in [&b"first"[..], b"p\xc3\xa4ss %\n", &[b'x'; 255]] {
             store.save(id, text).await?;
             let loaded = load().await?;
-            assert!(matches!(loaded, Loaded::Passphrase(found) if found[..] == *text));
+            assert!(matches!(loaded, Outcome::Secret(found) if found[..] == *text));
         }
-        assert!(store.contains(id) && !store.contains(b"test/other"));
-        assert_eq!(items(SERVICE, Some(&hash(id)))?.len(), 1);
-        assert!(store.names()?.contains(&hash(id)));
+        assert!(store.contains(id) && !store.contains(&key("test/other")?));
+        assert_eq!(items(SERVICE, Some(&entry_file(id)))?.len(), 1);
+        assert!(store.names()?.contains(&entry_file(id)));
         assert!(store.save(id, &[b'x'; 256]).await.is_err());
         store.delete(id).await?;
         assert!(!store.contains(id));
@@ -429,13 +432,12 @@ mod tests {
             fingerprint_only: false,
         };
         let name = format!("test{}", std::process::id());
-        let (gpg, symmetric) = (format!("n/{name}"), format!("u/{name}"));
+        let gpg = &key(&format!("n/{name}"))?;
         keychain(Action::Add, OLD_SERVICE, Some(&name), b"right")?;
-        let found = store.load_old(gpg.as_bytes()).await?;
+        let found = store.load_old(gpg).await?;
         assert!(found.is_some_and(|found| found[..] == *b"right"));
-        assert!(!store.has_old(symmetric.as_bytes()).await?);
-        store.delete_old(gpg.as_bytes()).await?;
-        assert!(!store.has_old(gpg.as_bytes()).await?);
+        store.delete_old(gpg).await?;
+        assert!(!store.has_old(gpg).await?);
 
         // One that another program made without a name is none of ours.
         let service = c"pinentry-bio-test";
@@ -453,7 +455,7 @@ mod tests {
         let guarded = local_authentication::seal("name", b"secret", Rule::AnyWay, true)?;
         assert!(!guarded.windows(6).any(|part| part == b"secret"));
         let answer = local_authentication::ask_to_open("name", &guarded, "test", second)?;
-        assert!(matches!(answer, Answer::Refused));
+        assert!(matches!(answer, Outcome::Refused));
 
         let open =
             |name, bytes: &[u8]| local_authentication::ask_to_open(name, bytes, "test", second);
@@ -461,13 +463,13 @@ mod tests {
         for quantum in [true, false] {
             let entry = local_authentication::seal("name", b"secret", Rule::Nobody, quantum)?;
             assert!(
-                matches!(open("name", &entry)?, Answer::Opened(text) if text[..] == *b"secret")
+                matches!(open("name", &entry)?, Outcome::Secret(text) if text[..] == *b"secret")
             );
-            assert!(matches!(open("other", &entry)?, Answer::Unreadable(_)));
+            assert!(matches!(open("other", &entry)?, Outcome::Unreadable(_)));
             for size in 0..entry.len() {
                 let part = entry.get(..size).unwrap_or_default();
                 assert!(
-                    matches!(open("name", part)?, Answer::Unreadable(_)),
+                    matches!(open("name", part)?, Outcome::Unreadable(_)),
                     "{size}"
                 );
             }

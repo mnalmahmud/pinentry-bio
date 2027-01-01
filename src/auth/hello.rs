@@ -1,12 +1,13 @@
 //! Windows Hello: a fingerprint, a face or a PIN. It does more than say yes. After approval,
 //! and only then, it gives a key made from a random `salt`, always the same one. Whatever is
 //! encrypted with that key stays closed without approval.
+use super::Outcome;
 use crate::{
     report::Report,
     secret::{Secret, fill_with_random},
     windows::wide,
 };
-use anyhow::{Context as _, Result, ensure};
+use anyhow::{Context as _, Result, anyhow, ensure};
 use std::{ptr, slice, sync::mpsc, thread, time::Duration};
 use windows_sys::{
     Win32::{
@@ -50,7 +51,7 @@ use windows_sys::{
 use zeroize::Zeroize as _;
 
 /// Of a key, and of the `salt` it is made from.
-const KEY: usize = 32;
+const KEY_SIZE: usize = 32;
 /// Of what we pass to Windows.
 const VERSION: u32 = 6;
 /// Of Windows' side. Hello gives keys since the update of February 2026.
@@ -59,13 +60,6 @@ const GIVES_KEYS: u32 = 8;
 const SITE: &str = "pinentry-bio.mnalmahmud.github.io";
 /// The bit that says that the person was really asked.
 const VERIFIED: u8 = 4;
-
-pub enum Answer {
-    Key(Secret),
-    Refused,
-    /// Hello no longer has our key, for example because the person deleted it.
-    Gone,
-}
 
 /// For `--check`. Asks nobody.
 #[allow(clippy::unused_async, reason = "as on other systems")]
@@ -184,13 +178,24 @@ fn create_in(window: HWND, limit: Duration) -> Result<Option<Vec<u8>>> {
     }
 }
 
-/// Asks the person, and then returns the key that belongs to `salt`.
-pub fn ask_for_key(id: &[u8], salt: [u8; KEY], text: &str, limit: Duration) -> Result<Answer> {
+/// Asks the person, and then returns the key that belongs to `salt`. Unreadable if Hello no
+/// longer has our key, for example because the person deleted it.
+pub fn ask_for_key(
+    id: &[u8],
+    salt: [u8; KEY_SIZE],
+    text: &str,
+    limit: Duration,
+) -> Result<Outcome> {
     let id = id.to_vec();
     in_window(text, move |window| ask_in(window, id, salt, limit))?
 }
 
-fn ask_in(window: HWND, mut id: Vec<u8>, mut salt: [u8; KEY], limit: Duration) -> Result<Answer> {
+fn ask_in(
+    window: HWND,
+    mut id: Vec<u8>,
+    mut salt: [u8; KEY_SIZE],
+    limit: Duration,
+) -> Result<Outcome> {
     let (site, kind, hash) = (wide(SITE), wide("public-key"), wide("SHA-256"));
     let mut client = client_data("webauthn.get")?;
     let mut credential = WEBAUTHN_CREDENTIAL {
@@ -233,18 +238,25 @@ fn ask_in(window: HWND, mut id: Vec<u8>, mut salt: [u8; KEY], limit: Duration) -
             &raw mut answer,
         );
         if [NTE_NOT_FOUND, NTE_NO_KEY].contains(&result) {
-            return Ok(Answer::Gone);
+            return Ok(gone());
         }
         if !approved(result)? {
             // Without our key, Windows may ask for another device, and people close that.
-            let gone = is_gone(&id);
-            return Ok(if gone { Answer::Gone } else { Answer::Refused });
+            return Ok(if is_gone(&id) {
+                gone()
+            } else {
+                Outcome::Refused
+            });
         }
         let given = answer.as_ref().context("Windows Hello gave nothing")?;
         let key = read_key(given);
         WebAuthNFreeAssertion(answer);
-        key.map(Answer::Key)
+        key.map(Outcome::Secret)
     }
+}
+
+fn gone() -> Outcome {
+    Outcome::Unreadable(anyhow!("its key was deleted from Windows Hello"))
 }
 
 /// Whether Hello says that it does not have our key. Asks nobody.
@@ -291,7 +303,7 @@ unsafe fn read_key(given: &WEBAUTHN_ASSERTION) -> Result<Secret> {
         let key = bytes(secret.pbFirst, secret.cbFirst).context("Hello gave no key")?;
         let copy = Secret::new(key);
         slice::from_raw_parts_mut(secret.pbFirst, key.len()).zeroize();
-        ensure!(copy.len() == KEY, "Hello gave a key of the wrong size");
+        ensure!(copy.len() == KEY_SIZE, "Hello gave a key of the wrong size");
         ensure!(
             flags.is_some_and(|flags| flags & VERIFIED != 0),
             "Hello did not ask you"

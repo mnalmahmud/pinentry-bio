@@ -1,5 +1,6 @@
 //! The entry file format: see DEVELOPMENT.md.
 use crate::{
+    key::KeyIdentifier,
     secret::{Secret, fill_with_random, keep_out_of_swap},
     store::{MAX_FILE, is_storable},
 };
@@ -12,8 +13,8 @@ use zeroize::Zeroizing;
 
 const MAGIC: &[u8] = b"PBIO";
 const VERSION: u8 = 1;
-pub const KEY: usize = 32;
-const NONCE: usize = 24;
+pub const KEY_SIZE: usize = 32;
+const NONCE_SIZE: usize = 24;
 
 /// Where the encrypted passphrase and its key are. The key is always in the file,
 /// sealed by the TPM if there is one.
@@ -40,33 +41,49 @@ pub struct Sealed {
     pub body: Vec<u8>,
 }
 
-pub fn new_key() -> Result<Zeroizing<[u8; KEY]>> {
-    let mut key = Zeroizing::new([0; KEY]);
-    keep_out_of_swap(&*key);
-    fill_with_random(&mut *key)?;
-    Ok(key)
+/// What encrypts one entry. Always of the right size.
+pub struct EntryKey(Secret);
+
+impl EntryKey {
+    /// On Windows, Hello makes them.
+    #[cfg(any(unix, test))]
+    pub fn new() -> Result<Self> {
+        Ok(Self(Secret::random(KEY_SIZE)?))
+    }
+
+    pub fn read(bytes: &[u8]) -> Result<Self> {
+        ensure!(bytes.len() == KEY_SIZE, "damaged entry");
+        Ok(Self(Secret::new(bytes)))
+    }
+}
+
+impl std::ops::Deref for EntryKey {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        &self.0
+    }
 }
 
 /// `stored` is what the file keeps of the key: the key itself, or its sealed form.
 pub fn seal(
     owner: &Owner,
-    id: &[u8],
+    id: &KeyIdentifier,
     passphrase: &[u8],
-    key: &[u8; KEY],
+    key: &EntryKey,
     storage: Storage,
     stored: &[u8],
 ) -> Result<Sealed> {
-    let mut nonce = [0; NONCE];
+    let mut nonce = [0; NONCE_SIZE];
     fill_with_random(&mut nonce)?;
     encode(owner, id, passphrase, key, &nonce, storage, stored)
 }
 
 fn encode(
     owner: &Owner,
-    id: &[u8],
+    id: &KeyIdentifier,
     passphrase: &[u8],
-    key: &[u8; KEY],
-    nonce: &[u8; NONCE],
+    key: &EntryKey,
+    nonce: &[u8; NONCE_SIZE],
     storage: Storage,
     stored: &[u8],
 ) -> Result<Sealed> {
@@ -77,7 +94,7 @@ fn encode(
     file.extend_from_slice(MAGIC);
     file.extend_from_slice(&[VERSION, storage as u8]);
     file.extend_from_slice(&owner.uid.to_be_bytes());
-    for field in [owner.name.as_bytes(), id, stored] {
+    for field in [owner.name.as_bytes(), id.as_str().as_bytes(), stored] {
         file.extend_from_slice(&u16::try_from(field.len())?.to_be_bytes());
         ensure!(file.len() + field.len() < MAX_FILE / 2, "entry too large");
         file.extend_from_slice(field);
@@ -86,9 +103,9 @@ fn encode(
         msg: passphrase,
         aad: &file,
     };
-    let sealed = XChaCha20Poly1305::new(key.into())
-        .encrypt(nonce.into(), payload)
+    let sealed = XChaCha20Poly1305::new_from_slice(key)
         .ok()
+        .and_then(|cipher| cipher.encrypt(nonce.into(), payload).ok())
         .context("encryption failed")?;
     Ok(Sealed {
         header: file,
@@ -113,7 +130,7 @@ pub struct Entry<'a> {
 }
 
 impl<'a> Entry<'a> {
-    pub fn parse(owner: &Owner, id: &[u8], file: &'a [u8]) -> Result<Self> {
+    pub fn parse(owner: &Owner, id: &KeyIdentifier, file: &'a [u8]) -> Result<Self> {
         ensure!(file.len() <= MAX_FILE, "entry too large");
         let mut rest = file;
         ensure!(take(&mut rest, MAGIC.len())? == MAGIC, "not an entry");
@@ -131,10 +148,13 @@ impl<'a> Entry<'a> {
                 && field(&mut rest)? == owner.name.as_bytes(),
             "entry belongs to another account"
         );
-        ensure!(field(&mut rest)? == id, "entry belongs to another key");
+        ensure!(
+            field(&mut rest)? == id.as_str().as_bytes(),
+            "entry belongs to another key"
+        );
         let stored = field(&mut rest)?;
         ensure!(
-            stored.len() == KEY || !matches!(storage, Storage::Keyring | Storage::Folder),
+            stored.len() == KEY_SIZE || !matches!(storage, Storage::Keyring | Storage::Folder),
             "damaged entry"
         );
         ensure!(
@@ -149,8 +169,8 @@ impl<'a> Entry<'a> {
         })
     }
 
-    pub fn open(&self, key: &[u8], mut body: &[u8]) -> Result<Secret> {
-        let nonce: &XNonce = take(&mut body, NONCE)?.try_into()?;
+    pub fn open(&self, key: &EntryKey, mut body: &[u8]) -> Result<Secret> {
+        let nonce: &XNonce = take(&mut body, NONCE_SIZE)?.try_into()?;
         let payload = Payload {
             msg: body,
             aad: self.header,
@@ -190,6 +210,14 @@ mod tests {
 
     const TPM_SAMPLE: &str = "5042494f0101000003e80005616c69636500066e2f4142434400067365616c65640909090909090909090909090909090909090909090909099e0283f90f8f090a86737b594839be35d361e56e7e168cac4e3a0e0f09";
 
+    fn key(text: &str) -> Result<KeyIdentifier> {
+        KeyIdentifier::parse(text.as_bytes()).context("no identifier")
+    }
+
+    fn sevens() -> Result<EntryKey> {
+        EntryKey::read(&[7; KEY_SIZE])
+    }
+
     fn owner() -> Owner {
         Owner {
             uid: 1000,
@@ -198,26 +226,26 @@ mod tests {
     }
 
     fn sample(storage: Storage) -> Result<Sealed> {
-        let key = [7; KEY];
+        let sevens = sevens()?;
         let stored: &[u8] = if storage == Storage::Tpm {
             b"sealed"
         } else {
-            &key
+            &sevens
         };
         encode(
             &owner(),
-            b"n/ABCD",
+            &key("n/ABCD")?,
             b" pass%phrase ",
-            &key,
-            &[9; NONCE],
+            &sevens,
+            &[9; NONCE_SIZE],
             storage,
             stored,
         )
     }
 
-    fn open(owner: &Owner, id: &[u8], file: &[u8]) -> Result<Secret> {
+    fn open(owner: &Owner, id: &KeyIdentifier, file: &[u8]) -> Result<Secret> {
         let entry = Entry::parse(owner, id, file)?;
-        entry.open(entry.stored, entry.body)
+        entry.open(&EntryKey::read(entry.stored)?, entry.body)
     }
 
     fn hex(bytes: &[u8]) -> Result<String> {
@@ -234,25 +262,25 @@ mod tests {
         let folder = sample(Storage::Folder)?;
         let file = [&folder.header[..], &folder.body].concat();
         assert_eq!(hex(&file)?, SAMPLE);
-        assert_eq!(&*open(&owner(), b"n/ABCD", &file)?, b" pass%phrase ");
+        assert_eq!(&*open(&owner(), &key("n/ABCD")?, &file)?, b" pass%phrase ");
 
         let keyring = sample(Storage::Keyring)?;
         assert_eq!(hex(&keyring.body)?, KEYRING_SAMPLE);
         assert_eq!(keyring.header[5], 2);
         assert_eq!(keyring.header[6..], folder.header[6..]);
-        let entry = Entry::parse(&owner(), b"n/ABCD", &keyring.header)?;
-        assert_eq!(&*entry.open(&[7; KEY], &keyring.body)?, b" pass%phrase ");
+        let entry = Entry::parse(&owner(), &key("n/ABCD")?, &keyring.header)?;
+        assert_eq!(&*entry.open(&sevens()?, &keyring.body)?, b" pass%phrase ");
 
         let tpm = sample(Storage::Tpm)?;
         let tpm = [&tpm.header[..], &tpm.body].concat();
         assert_eq!(hex(&tpm)?, TPM_SAMPLE);
-        let sealed = Entry::parse(&owner(), b"n/ABCD", &tpm)?;
+        let sealed = Entry::parse(&owner(), &key("n/ABCD")?, &tpm)?;
         assert_eq!(sealed.stored, b"sealed");
-        assert_eq!(&*sealed.open(&[7; KEY], sealed.body)?, b" pass%phrase ");
-        assert!(sealed.open(sealed.stored, sealed.body).is_err());
+        assert_eq!(&*sealed.open(&sevens()?, sealed.body)?, b" pass%phrase ");
+        assert!(EntryKey::read(sealed.stored).is_err());
         // The storage type is authenticated.
-        assert!(entry.open(&[7; KEY], &folder.body).is_err());
-        assert!(Entry::parse(&owner(), b"n/ABCD", &folder.header).is_err());
+        assert!(entry.open(&sevens()?, &folder.body).is_err());
+        assert!(Entry::parse(&owner(), &key("n/ABCD")?, &folder.header).is_err());
         Ok(())
     }
 
@@ -261,33 +289,39 @@ mod tests {
         let good = sample(Storage::Folder)?;
         let good = [&good.header[..], &good.body].concat();
         for length in 0..good.len() {
-            assert!(open(&owner(), b"n/ABCD", &good[..length]).is_err());
+            assert!(open(&owner(), &key("n/ABCD")?, &good[..length]).is_err());
         }
         for index in 0..good.len() {
             let mut bad = good.clone();
             bad[index] ^= 1;
-            assert!(open(&owner(), b"n/ABCD", &bad).is_err(), "byte {index}");
+            assert!(
+                open(&owner(), &key("n/ABCD")?, &bad).is_err(),
+                "byte {index}"
+            );
         }
-        assert!(open(&owner(), b"n/ABCD", &[&*good, b"x"].concat()).is_err());
-        assert!(open(&owner(), b"u/ABCD", &good).is_err());
+        assert!(open(&owner(), &key("n/ABCD")?, &[&*good, b"x"].concat()).is_err());
+        assert!(open(&owner(), &key("s/ABCD")?, &good).is_err());
         let mut other = owner();
         other.name = "bob".into();
-        assert!(open(&other, b"n/ABCD", &good).is_err());
+        assert!(open(&other, &key("n/ABCD")?, &good).is_err());
         Ok(())
     }
 
     #[test]
     fn every_entry_gets_its_own_key_and_limits_hold() -> Result<()> {
-        let new = |id: &[u8], passphrase: &[u8]| {
-            let key = new_key()?;
-            seal(&owner(), id, passphrase, &key, Storage::Folder, &*key)
+        let new = |id: &KeyIdentifier, passphrase: &[u8]| {
+            let key = EntryKey::new()?;
+            seal(&owner(), id, passphrase, &key, Storage::Folder, &key)
         };
-        assert_ne!(new(b"n/A", b"x")?.header, new(b"n/A", b"x")?.header);
-        assert!(new(b"n/A", &[b'x'; 255]).is_ok());
+        assert_ne!(
+            new(&key("n/A")?, b"x")?.header,
+            new(&key("n/A")?, b"x")?.header
+        );
+        assert!(new(&key("n/A")?, &[b'x'; 255]).is_ok());
         for bad in [&b""[..], &[b'x'; 256], b"a\0b"] {
-            assert!(new(b"n/A", bad).is_err());
+            assert!(new(&key("n/A")?, bad).is_err());
         }
-        assert!(new(&vec![b'x'; 40_000], b"x").is_err());
+        assert!(new(&key(&"x".repeat(40_000))?, b"x").is_err());
         Ok(())
     }
 }

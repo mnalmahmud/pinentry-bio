@@ -3,11 +3,12 @@
 use crate::{
     auth::{self, request::clean},
     config::Config,
+    key::KeyIdentifier,
     outside,
     privilege::Privilege,
     proxy,
     report::{CANNOT_SAVE, Report, counted, explain},
-    store::{Key, Store},
+    store::{SavedKey, Store},
 };
 use anyhow::{Context as _, Result, bail, ensure};
 use std::{
@@ -245,8 +246,8 @@ pub fn list(privilege: Privilege) -> Result<()> {
 }
 
 /// One line for each key, or nothing if there are none.
-fn table<'a>(keys: impl Iterator<Item = &'a Key> + Clone) -> String {
-    let named = |key: &'a Key| match &*key.name {
+fn table<'a>(keys: impl Iterator<Item = &'a SavedKey> + Clone) -> String {
+    let named = |key: &'a SavedKey| match &*key.name {
         "" => "(no name)",
         name => name,
     };
@@ -256,14 +257,13 @@ fn table<'a>(keys: impl Iterator<Item = &'a Key> + Clone) -> String {
     };
     let width = width.max("NAME".len());
     let rows = keys.map(|key| {
-        let kind = match &*key.id {
-            "" => "?",
-            id if id.starts_with("s/") => "SSH",
-            _ => "GPG",
+        let kind = match &key.id {
+            None => "?",
+            Some(id) if id.is_ssh() => "SSH",
+            Some(_) => "GPG",
         };
         let saved = if key.is_never { "never" } else { "yes" };
-        let grip = key.id.get(2..).filter(|grip| is_keygrip(grip));
-        let id = clean(grip.unwrap_or(&key.id));
+        let id = clean(key.id.as_ref().map_or("", KeyIdentifier::shown));
         format!("{:width$}  {kind:4}  {saved:5}  {id}\n", named(key))
     });
     let title = format!("{:width$}  TYPE  SAVED  KEYGRIP\n", "NAME");
@@ -299,7 +299,8 @@ pub async fn forget(wanted: Option<OsString>, privilege: Privilege) -> Result<()
     };
     println!("This deletes {what}. Your GPG keys stay.");
     if let Some(ids) = ids {
-        print!("{}", table(keys.iter().filter(|key| ids.contains(&key.id))));
+        let chosen = |key: &&SavedKey| key.id.as_ref().is_some_and(|id| ids.contains(id));
+        print!("{}", table(keys.iter().filter(chosen)));
     }
     print!("Type yes to delete: ");
     std::io::stdout().flush()?;
@@ -316,29 +317,23 @@ pub async fn forget(wanted: Option<OsString>, privilege: Privilege) -> Result<()
     Ok(())
 }
 
-fn is_keygrip(text: &str) -> bool {
-    text.len() == 40 && text.bytes().all(|byte| byte.is_ascii_hexdigit())
-}
-
-/// What `GnuPG` puts before the keygrip, depending on what the passphrase is for.
-const KINDS: [&str; 2] = ["n/", "s/"];
-
 /// `wanted` is a keygrip, part of a name or a whole identifier.
-fn identifiers(wanted: &str, keys: &[Key]) -> Result<Vec<String>> {
-    if KINDS.iter().any(|kind| wanted.starts_with(kind)) {
-        return Ok(vec![wanted.into()]);
+fn identifiers(wanted: &str, keys: &[SavedKey]) -> Result<Vec<KeyIdentifier>> {
+    if KeyIdentifier::is_whole(wanted) {
+        return Ok(KeyIdentifier::parse(wanted.as_bytes())
+            .into_iter()
+            .collect());
     }
-    if is_keygrip(wanted) {
-        let grip = wanted.to_ascii_uppercase();
-        return Ok(KINDS.map(|kind| format!("{kind}{grip}")).into());
+    if let Some(both) = KeyIdentifier::of_keygrip(wanted) {
+        return Ok(both.into());
     }
     // As the names are kept, so that "<alice@example.org>" is found too.
     let part = clean(wanted).to_lowercase();
-    let matches = |key: &&Key| key.name.to_lowercase().contains(&part);
+    let matches = |key: &&SavedKey| key.name.to_lowercase().contains(&part);
     let ids: Vec<_> = keys
         .iter()
         .filter(matches)
-        .map(|key| key.id.clone())
+        .filter_map(|key| key.id.clone())
         .collect();
     ensure!(
         !part.trim().is_empty() && !ids.is_empty(),
@@ -379,8 +374,8 @@ mod tests {
     #[test]
     fn keys_to_forget() -> Result<()> {
         let grip = "A".repeat(40);
-        let key = |id: &str, name: &str, is_never| Key {
-            id: id.into(),
+        let key = |id: &str, name: &str, is_never| SavedKey {
+            id: KeyIdentifier::parse(id.as_bytes()),
             name: name.into(),
             is_never,
         };
@@ -389,11 +384,15 @@ mod tests {
             key(&format!("n/{grip}"), "Alice (alice@example.org)", false),
             key("s/B", "\u{e4}lice@laptop", true),
         ];
-        assert_eq!(identifiers("s/Sab", &keys)?, ["s/Sab"]);
-        assert_eq!(identifiers(&"a".repeat(40), &[])?[1], format!("s/{grip}"));
-        assert_eq!(identifiers("LICE", &keys)?.len(), 2);
-        assert_eq!(identifiers("\u{c4}lice", &keys)?, ["s/B"]);
-        assert_eq!(identifiers("<alice@example.org>", &keys)?.len(), 1);
+        let found = |wanted: &str| -> Result<Vec<String>> {
+            let ids = identifiers(wanted, &keys)?;
+            Ok(ids.iter().map(|id| id.as_str().into()).collect())
+        };
+        assert_eq!(found("s/Sab")?, ["s/Sab"]);
+        assert_eq!(found(&"a".repeat(40))?[1], format!("s/{grip}"));
+        assert_eq!(found("LICE")?.len(), 2);
+        assert_eq!(found("\u{c4}lice")?, ["s/B"]);
+        assert_eq!(found("<alice@example.org>")?.len(), 1);
         for bad in ["", " ", "bob", "A/B", &grip[1..]] {
             assert!(identifiers(bad, &keys).is_err());
         }

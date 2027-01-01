@@ -1,5 +1,6 @@
 //! How to find the program that asks, and what it is about to do.
 use super::{Asker, clean, command, git, is_helper, shorten};
+use crate::key::KeyIdentifier;
 use std::{env, iter, path::Path};
 
 // Each has `program`, its `words` (the command line) and its `folder`, for the number of a
@@ -58,12 +59,12 @@ fn detail(chain: &[(u32, String)], program: &str) -> Option<String> {
 /// `owner` is what `GnuPG` says about the program that asks: a process number, `/`, and more.
 /// Nothing if it does not know. `key` is the one it wants. The program waits for us, so it is
 /// still there.
-pub fn asker(owner: &[u8], key: &[u8]) -> Asker {
+pub fn asker(owner: &[u8], key: &KeyIdentifier) -> Asker {
     if cfg!(windows) {
         let system = env::current_dir().ok().and_then(|folder| wsl(&folder));
         // SSH reaches `gpg-agent` in another way than the one that we look at. Whoever else is
         // connected meanwhile did not ask.
-        if system.is_some() || key.starts_with(b"s/") {
+        if system.is_some() || key.is_ssh() {
             return Asker {
                 folder: system,
                 ..Asker::default()
@@ -229,7 +230,8 @@ mod tests {
         // Linux knows a new program's name a moment before its command line.
         let output = committing.stdout.as_mut().context("no output")?;
         output.read_exact(&mut [0])?;
-        let name = |id: u32| asker(format!("{id}/1000 host").as_bytes(), b"n/KEY");
+        let key = &KeyIdentifier::parse(b"n/KEY").context("no identifier")?;
+        let name = |id: u32| asker(format!("{id}/1000 host").as_bytes(), key);
         let (ours, theirs) = (name(std::process::id()), name(child.id()));
         let commit = name(committing.id());
         for started in [&mut child, &mut committing] {
@@ -246,7 +248,7 @@ mod tests {
             (ours.program, ours.starter)
         );
         for unclear in ["", "x", "4294967295/0 host"] {
-            assert_eq!(asker(unclear.as_bytes(), b"n/KEY"), Asker::default());
+            assert_eq!(asker(unclear.as_bytes(), key), Asker::default());
         }
         Ok(())
     }

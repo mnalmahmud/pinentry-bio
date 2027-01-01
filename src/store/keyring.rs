@@ -3,6 +3,7 @@
 use super::is_storable;
 use crate::{
     bus::{self, CALL_LIMIT},
+    key::KeyIdentifier,
     secret::Secret,
 };
 use anyhow::{Context as _, Result, bail, ensure};
@@ -183,20 +184,20 @@ impl Keyring {
 
     /// What normal pinentry saved for this key, or for all. Only if that is unlocked, because
     /// nobody expects a question about it.
-    async fn search_old(&self, id: Option<&str>) -> Result<Vec<OwnedObjectPath>> {
+    async fn search_old(&self, id: Option<&KeyIdentifier>) -> Result<Vec<OwnedObjectPath>> {
         if !self.is_open().await? {
             return Ok(Vec::new());
         }
         let mut attributes = HashMap::from([("xdg:schema", OLD_SCHEMA)]);
-        attributes.extend(id.map(|id| ("keygrip", id)));
+        attributes.extend(id.map(|id| ("keygrip", id.as_str())));
         Ok(self.search_both(&attributes, CALL_LIMIT).await?.0)
     }
 
-    pub async fn count_old(&self, id: Option<&str>) -> Result<usize> {
+    pub async fn count_old(&self, id: Option<&KeyIdentifier>) -> Result<usize> {
         Ok(self.search_old(id).await?.len())
     }
 
-    pub async fn load_old(&self, id: &str) -> Result<Option<Secret>> {
+    pub async fn load_old(&self, id: &KeyIdentifier) -> Result<Option<Secret>> {
         let Some(item) = self.search_old(Some(id)).await?.into_iter().next() else {
             return Ok(None);
         };
@@ -205,7 +206,7 @@ impl Keyring {
     }
 
     /// The keyring may ask the person first.
-    pub async fn delete_old(&self, id: &str) -> Result<()> {
+    pub async fn delete_old(&self, id: &KeyIdentifier) -> Result<()> {
         let items = self.search_old(Some(id)).await?;
         self.delete_items(items, true).await
     }

@@ -20,17 +20,25 @@ cfg_select! {
     }
 }
 
-use anyhow::Result;
+use crate::{key::KeyIdentifier, secret::Secret};
+use anyhow::{Error, Result};
 pub use backend::check;
 use request::Asker;
 
+/// What came of asking for something that needs approval.
+pub enum Outcome {
+    /// The passphrase, or on Windows first the key that opens it.
+    Secret(Secret),
+    /// Denied, cancelled or timed out.
+    Refused,
+    /// Beyond repair, so saving again makes sense.
+    Unreadable(Error),
+}
+
 /// Notes in the system log that a passphrase is about to be returned. Call it before that,
 /// so that a program which got one by trickery cannot stop the note by killing us.
-pub fn record(key: &[u8], asker: &Asker) -> Result<()> {
-    let mut text = format!(
-        "returning the saved passphrase of key {} to {asker}",
-        key.escape_ascii()
-    );
+pub fn record(key: &KeyIdentifier, asker: &Asker) -> Result<()> {
+    let mut text = format!("returning the saved passphrase of key {key} to {asker}");
     if !asker.chain.is_empty() {
         text = format!("{text} ({})", asker.chain);
     }
@@ -40,13 +48,15 @@ pub fn record(key: &[u8], asker: &Asker) -> Result<()> {
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
+    use anyhow::Context as _;
     use std::time::Duration;
 
     /// With the command from the README. The log can take a moment.
     #[test]
     fn the_note_can_be_read() -> Result<()> {
         let key = format!("test/{}", std::process::id());
-        record(key.as_bytes(), &Asker::default())?;
+        let id = KeyIdentifier::parse(key.as_bytes()).context("no identifier")?;
+        record(&id, &Asker::default())?;
         let expected = format!("returning the saved passphrase of key {key} to GnuPG");
         let what = "eventMessage CONTAINS \"returning the saved passphrase\"";
         for _ in 0..10_u8 {

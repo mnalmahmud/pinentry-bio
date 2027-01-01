@@ -1,8 +1,5 @@
 //! What the TPM itself does for us.
-use crate::{
-    secret::Secret,
-    store::format::{KEY, field},
-};
+use crate::store::format::{EntryKey, field};
 use anyhow::{Context as _, Result, bail, ensure};
 use nix::{libc, sys::stat::stat};
 use tss_esapi::{
@@ -75,7 +72,7 @@ impl Chip {
         Ok(Self(chip))
     }
 
-    pub fn seal(&mut self, key: &Secret) -> Result<Vec<u8>> {
+    pub fn seal(&mut self, key: &EntryKey) -> Result<Vec<u8>> {
         let kind = if self.persistent().is_ok() {
             PERSISTENT
         } else {
@@ -107,7 +104,7 @@ impl Chip {
         })
     }
 
-    pub fn unseal(&mut self, sealed: &[u8]) -> Result<Secret> {
+    pub fn unseal(&mut self, sealed: &[u8]) -> Result<EntryKey> {
         let (&kind, mut sealed) = sealed.split_first().context("damaged entry")?;
         let public = PublicBuffer::try_from(field(&mut sealed)?.to_vec())?;
         let private = Private::try_from(field(&mut sealed)?.to_vec())?;
@@ -119,8 +116,7 @@ impl Chip {
             let flushed = tpm.flush_context(object);
             let key = key?;
             flushed?;
-            ensure!(key.len() == KEY, "damaged entry");
-            Ok(Secret::new(&key))
+            EntryKey::read(&key)
         })
     }
 

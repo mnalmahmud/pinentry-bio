@@ -6,18 +6,16 @@
     reason = "as on other systems"
 )]
 use super::{
-    Loaded, MAX_FILE, NotApproved,
-    format::{self, Entry, KEY, Owner, Storage},
-    hash, in_thread,
+    MAX_FILE, NotApproved, entry_file,
+    format::{self, Entry, EntryKey, KEY_SIZE, Owner, Storage},
+    in_thread,
 };
 use crate::{
-    auth::{
-        hello::{self, Answer},
-        request::Request,
-    },
+    auth::{Outcome, hello, request::Request},
+    key::KeyIdentifier,
     privilege::Privilege,
     report::Report,
-    secret::Secret,
+    secret::{Secret, fill_with_random},
     windows::{FOLDERID_LocalAppData, folder, user_id},
 };
 use anyhow::{Context as _, Result, ensure};
@@ -64,14 +62,19 @@ impl Store {
         }
     }
 
-    pub fn contains(&self, id: &[u8]) -> bool {
-        self.exists(&hash(id))
+    pub fn contains(&self, id: &KeyIdentifier) -> bool {
+        self.exists(&entry_file(id))
     }
 
     /// This is what asks the person. An error means "not now": the entry may still be fine.
-    pub async fn load(&self, id: &[u8], request: &Request<'_>, limit: Duration) -> Result<Loaded> {
-        let unreadable = |error| Ok(Loaded::Unreadable(error));
-        let file = match self.read(&hash(id)) {
+    pub async fn load(
+        &self,
+        id: &KeyIdentifier,
+        request: &Request<'_>,
+        limit: Duration,
+    ) -> Result<Outcome> {
+        let unreadable = |error| Ok(Outcome::Unreadable(error));
+        let file = match self.read(&entry_file(id)) {
             Ok(file) => file,
             Err(error) => return unreadable(error),
         };
@@ -85,35 +88,37 @@ impl Store {
             return unreadable(anyhow::anyhow!("damaged entry"));
         };
         match ask(hello_key, salt, request.to_string(), limit).await? {
-            Answer::Key(key) => entry
-                .open(&key, entry.body)
-                .map_or_else(unreadable, |passphrase| Ok(Loaded::Passphrase(passphrase))),
-            Answer::Refused => Ok(Loaded::Refused),
-            Answer::Gone => unreadable(anyhow::anyhow!("its key was deleted from Windows Hello")),
+            Outcome::Secret(key) => EntryKey::read(&key)
+                .and_then(|key| entry.open(&key, entry.body))
+                .map_or_else(unreadable, |passphrase| Ok(Outcome::Secret(passphrase))),
+            outcome @ (Outcome::Refused | Outcome::Unreadable(_)) => Ok(outcome),
         }
     }
 
     /// Windows' pinentries save nothing themselves.
-    pub async fn has_old(&self, _: &[u8]) -> Result<bool> {
+    pub async fn has_old(&self, _: &KeyIdentifier) -> Result<bool> {
         Ok(false)
     }
 
-    pub async fn load_old(&self, _: &[u8]) -> Result<Option<Secret>> {
+    pub async fn load_old(&self, _: &KeyIdentifier) -> Result<Option<Secret>> {
         Ok(None)
     }
 
-    pub async fn delete_old(&self, _: &[u8]) -> Result<()> {
+    pub async fn delete_old(&self, _: &KeyIdentifier) -> Result<()> {
         Ok(())
     }
 
     /// Asks once, and the first time more often: see `new_key`.
-    pub async fn save(&self, id: &[u8], passphrase: &[u8]) -> Result<()> {
-        let salt = format::new_key()?;
+    pub async fn save(&self, id: &KeyIdentifier, passphrase: &[u8]) -> Result<()> {
+        let mut salt = [0; KEY_SIZE];
+        fill_with_random(&mut salt)?;
         let text = "Save your passphrase with Windows Hello";
         let known = match self.read(HELLO) {
             Ok(number) => match ask(&number, &salt, text.into(), LIMIT).await? {
-                Answer::Gone => None,
-                answer @ (Answer::Key(_) | Answer::Refused) => Some((number, approved(answer)?)),
+                Outcome::Unreadable(_) => None,
+                outcome @ (Outcome::Secret(_) | Outcome::Refused) => {
+                    Some((number, approved(outcome)?))
+                }
             },
             Err(_) => None,
         };
@@ -122,14 +127,16 @@ impl Store {
             None => self.new_key(&salt).await?,
         };
         let stored = [&salt[..], &number].concat();
-        let key = (&*key).try_into().context("a key of the wrong size")?;
-        let sealed = format::seal(&self.owner, id, passphrase, key, Storage::Hello, &stored)?;
-        self.write(&hash(id), &[&sealed.header[..], &sealed.body].concat())
+        let sealed = format::seal(&self.owner, id, passphrase, &key, Storage::Hello, &stored)?;
+        self.write(
+            &entry_file(id),
+            &[&sealed.header[..], &sealed.body].concat(),
+        )
     }
 
     /// Makes our key in Hello. Everything saved depends on Hello always giving the same answer
     /// for the same salt, so this is tried first, on each computer.
-    async fn new_key(&self, salt: &[u8; KEY]) -> Result<(Vec<u8>, Secret)> {
+    async fn new_key(&self, salt: &[u8; KEY_SIZE]) -> Result<(Vec<u8>, EntryKey)> {
         let made = in_thread(LIMIT + GRACE, || hello::ask_to_create(LIMIT)).await;
         let number = made.context("Windows Hello did not answer")??;
         let number = number.context(NotApproved)?;
@@ -154,7 +161,7 @@ impl Store {
     }
 
     /// Keeps a "never" marker.
-    pub async fn delete(&self, id: &[u8]) -> Result<()> {
+    pub async fn delete(&self, id: &KeyIdentifier) -> Result<()> {
         self.remove_entry(id)
     }
 
@@ -171,7 +178,7 @@ impl Store {
 
     /// Deletes everything of some keys, or all. There are no other copies. Once nothing is left,
     /// our keys in Hello go too.
-    pub async fn forget(&self, ids: Option<&[String]>) -> Result<bool> {
+    pub async fn forget(&self, ids: Option<&[KeyIdentifier]>) -> Result<bool> {
         self.remove(&self.files_of(ids)?)?;
         if self.names()?.is_empty() {
             hello::delete_all();
@@ -223,7 +230,12 @@ impl Store {
     }
 }
 
-async fn ask(number: &[u8], salt: &[u8; KEY], text: String, limit: Duration) -> Result<Answer> {
+async fn ask(
+    number: &[u8],
+    salt: &[u8; KEY_SIZE],
+    text: String,
+    limit: Duration,
+) -> Result<Outcome> {
     let (number, salt) = (number.to_vec(), *salt);
     in_thread(limit + GRACE, move || {
         hello::ask_for_key(&number, salt, &text, limit)
@@ -232,10 +244,10 @@ async fn ask(number: &[u8], salt: &[u8; KEY], text: String, limit: Duration) -> 
     .context("Windows Hello did not answer")?
 }
 
-fn approved(answer: Answer) -> Result<Secret> {
-    match answer {
-        Answer::Key(key) => Ok(key),
-        Answer::Refused => anyhow::bail!(NotApproved),
-        Answer::Gone => anyhow::bail!("its key was deleted from Windows Hello"),
+fn approved(outcome: Outcome) -> Result<EntryKey> {
+    match outcome {
+        Outcome::Secret(key) => EntryKey::read(&key),
+        Outcome::Refused => anyhow::bail!(NotApproved),
+        Outcome::Unreadable(error) => Err(error),
     }
 }

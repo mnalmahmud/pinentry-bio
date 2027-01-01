@@ -6,6 +6,7 @@ mod auth;
 mod bus;
 mod commands;
 mod config;
+mod key;
 mod log;
 mod outside;
 mod privilege;
