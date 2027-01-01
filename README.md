@@ -102,7 +102,7 @@ The first time you save a passphrase, Windows Hello asks three times, to make a 
 
 ## Upgrade
 
-Run the install command again. Your saved passphrases and settings stay. To hear about new versions, choose Watch > Custom > Releases on GitHub.
+Run the install command again. Your settings stay, and your saved passphrases too, unless the [release notes](https://github.com/mnalmahmud/pinentry-bio/releases) say otherwise. To hear about new versions, choose Watch > Custom > Releases on GitHub.
 
 ## Use
 
