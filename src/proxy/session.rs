@@ -461,7 +461,7 @@ async fn load(store: &Store, key: &KeyIdentifier, prompt: &Prompt, rule: Rule) -
     asker.origin = prompt.origin();
     let name = prompt.key_name();
     let request = Request::new(&asker, name.as_deref());
-    let loaded = store.load(key, &request, limit, rule).await?;
+    let loaded = store.load(key, &request, rule, limit).await?;
     if matches!(loaded, Outcome::Secret(_)) {
         auth::record(key, &asker)?;
     }

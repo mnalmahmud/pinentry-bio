@@ -117,8 +117,8 @@ impl Store {
         &self,
         id: &KeyIdentifier,
         request: &Request<'_>,
-        limit: Duration,
         _: Rule,
+        limit: Duration,
     ) -> Result<Outcome> {
         let unreadable = |error| Ok(Outcome::Unreadable(error));
         let file = match self.folder.read(&entry_file(id)) {

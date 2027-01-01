@@ -18,13 +18,13 @@ struct Answer {
 }
 
 /// Any error means no, also because the screen is locked.
-pub async fn ask(request: &Request<'_>, limit: Duration, rule: Rule) -> Result<()> {
+pub async fn ask(request: &Request<'_>, rule: Rule, limit: Duration) -> Result<()> {
     let asking = async {
         let screen = Screen::find().await;
         ensure!(!screen.is_locked().await, LOCKED);
         tokio::select! {
             () = screen.locked() => bail!(LOCKED),
-            answer = ask_unlocked(request, limit, rule) => answer,
+            answer = ask_unlocked(request, rule, limit) => answer,
         }
     };
     let answer = tokio::time::timeout(limit, asking).await;
@@ -34,7 +34,7 @@ pub async fn ask(request: &Request<'_>, limit: Duration, rule: Rule) -> Result<(
 
 /// Polkit, or the fingerprint reader if Polkit has no dialog program, or if its dialog must not
 /// be used because it accepts the password too. `limit` is only shown.
-async fn ask_unlocked(request: &Request<'_>, limit: Duration, rule: Rule) -> Result<bool> {
+async fn ask_unlocked(request: &Request<'_>, rule: Rule, limit: Duration) -> Result<bool> {
     ensure!(has_display(), "no display to ask on");
     let request = request.to_string();
     let why = if rule == Rule::Finger {

@@ -122,8 +122,8 @@ impl Store {
         &self,
         id: &KeyIdentifier,
         request: &Request<'_>,
-        limit: Duration,
         rule: Rule,
+        limit: Duration,
     ) -> Result<Outcome> {
         let unreadable = |error| Ok(Outcome::Unreadable(error));
         let file = entry_file(id);
@@ -135,7 +135,7 @@ impl Store {
         // Also as it was when this was saved: other programs can change the settings.
         let only_finger = [rule, sealed.rule].contains(&Rule::Finger);
         let rule = if only_finger { Rule::Finger } else { rule };
-        auth::ask(request, limit, rule).await?;
+        auth::ask(request, rule, limit).await?;
         let key = match sealed.protection {
             Protection::Tpm => match self.tpm.unseal(&sealed.guarded_key).await? {
                 Ok(key) => key,

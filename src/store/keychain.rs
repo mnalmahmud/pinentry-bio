@@ -153,8 +153,8 @@ impl Store {
         &self,
         id: &KeyIdentifier,
         request: &Request<'_>,
-        limit: Duration,
         _: Rule,
+        limit: Duration,
     ) -> Result<Outcome> {
         let name = entry_file(id);
         // The chip would refuse, but not say that this is why.
@@ -400,7 +400,7 @@ mod tests {
         let id = &key(&id)?;
         let asker = crate::auth::request::Asker::default();
         let request = Request::new(&asker, None);
-        let load = || store.load(id, &request, Duration::from_secs(1), Rule::AnyWay);
+        let load = || store.load(id, &request, Rule::AnyWay, Duration::from_secs(1));
         assert!(!store.contains(id));
         assert!(matches!(load().await?, Outcome::Unreadable(_)));
         store.delete(id).await?;
