@@ -4,13 +4,13 @@ Thank you for helping! For a security problem, see [SECURITY.md](SECURITY.md) fi
 
 ## Without code
 
-Trying it on real hardware helps most, because the tests use stand-ins for fingerprint readers, TPM chips and Windows Hello. See [what to try on your system](DEVELOPMENT.md#untested), and [tell us](https://github.com/mnalmahmud/pinentry-bio/issues/new/choose) how it went, also if everything worked. Bugs and ideas go there too.
+Trying it on real hardware helps most, because the tests use stand-ins for fingerprint readers, TPM chips and Windows Hello. See [what to try](DEVELOPMENT.md#untested), and [tell us](https://github.com/mnalmahmud/pinentry-bio/issues/new/choose) how it went, also if everything worked. Bugs and ideas go there too.
 
 ## With code
 
 1. For anything bigger than a small fix, open an issue first. Some ideas were [decided against](DEVELOPMENT.md#not-planned).
 2. Read [how we write code](DEVELOPMENT.md#code) and [what counts as a security problem](SECURITY.md#what-counts). Two things must always hold: if pinentry-bio fails, people can still type their passphrase, and nothing is saved before GnuPG accepted it.
-3. [Build](#build) it, and make the change. Add a test that fails without it.
+3. [Build](#build) it, make the change, and add a test that fails without it.
 4. Run the [checks](#test), look through what is [easy to forget](DEVELOPMENT.md#checklist), and [commit](DEVELOPMENT.md#commits).
 5. Open a pull request that says why the change is needed and what you could not test.
 
@@ -20,7 +20,7 @@ Your contribution is under the [MIT license](LICENSE), like the rest.
 
 ## Build
 
-You need [Rust](https://rustup.rs) 1.98 or newer. Linux and FreeBSD also need the TPM library and a few tools, and a Mac needs Apple's:
+You need [Rust](https://rustup.rs) 1.98 or newer, and:
 
 | System | Packages |
 | --- | --- |
@@ -36,7 +36,7 @@ cargo build --locked --release
 sudo ./install.sh
 ```
 
-The last line installs it on your computer, like a release.
+The last line installs it like a release.
 
 ## Test
 
@@ -46,13 +46,13 @@ Install [mise](https://mise.jdx.dev), which brings the right Rust. On Linux, thi
 mise run check
 ```
 
-To run only one, see `mise tasks`. On a Mac or FreeBSD, run `mise run lint` and `mise run test`. OpenBSD and DragonFly BSD have no mise, so run the `cargo` commands of these two from `mise.toml`. CI tests your pull request on every system.
+To run only one, see `mise tasks`. On a Mac or FreeBSD, run `mise run lint` and `mise run test`. OpenBSD and DragonFly BSD have no mise: run the `cargo` commands of these two from `mise.toml`. CI tests your pull request on every system.
 
 | In `tests` | What it has |
 | --- | --- |
 | `proxy.rs` | Passing messages through, on every system: `mise run test` |
-| `linux` | Everything else, in private mounts, so your system is not changed: `mise run test-linux` |
-| `system` | Installing and using it on a whole computer, which this changes |
+| `linux` | Everything else, in private mounts that leave your system alone: `mise run test-linux` |
+| `system` | Installing and using it, which changes the whole computer |
 | `fakes` | Stand-ins for normal pinentry, Polkit, the keyring, the fingerprint reader and Windows Hello |
 | `helpers` | What the Python tests share: `agent.py` stands in for `gpg-agent` |
 

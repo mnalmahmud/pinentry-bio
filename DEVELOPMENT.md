@@ -7,7 +7,11 @@ What the code alone does not tell you, and how we change it. [SECURITY.md](SECUR
 - On bad input, return an error, so that normal pinentry opens. A panic ends the program.
 - Keep passphrases and keys in `Secret` or `Zeroizing`, and out of errors and logs.
 - Before you write something, look whether we already have it. Make a helper when two places need the same code and must change together, not for a single caller or for lines that only look alike. Helpers that are easy to miss: `bus::call` for D-Bus, `fill_with_random`, and `outside::read` for the user's files, which SELinux keeps us out of.
-- Keep each file to its job. Most say it in their first line.
+- Keep each part to its job:
+  - `src/proxy`: talks with GnuPG and normal pinentry, and decides what happens when
+  - `src/auth`: asks the person, and says who wants the key
+  - `src/store`: saves, encrypts and decrypts, and asks through `src/auth` before it does
+  - `src/commands.rs`: `--check`, `--list` and `--forget`
 - Put larger code for one system into its own file or `cfg_select!` arm, so that the code around it is the same everywhere. `unsafe` and system calls are fine where they are better.
 - Delete code that only helps users of older versions.
 - Comments say why, for somebody who never saw the old code. Mark a known limit: `shortcut: <the limit>, <when to change it>`.
@@ -17,7 +21,7 @@ What the code alone does not tell you, and how we change it. [SECURITY.md](SECUR
 
 - A new file, program or D-Bus service that we reach on Linux must be allowed in `assets/pinentry-bio.cil`. Only `tests/system/vm.sh` notices if it is not, which CI runs.
 - What `install.sh` installs, `--uninstall` and `--purge` must remove.
-- CI tries `src/store/keyring.rs` with GNOME's real keyring, and with a stand-in for KeePassXC. After changing it, also run `mise run test-linux test_kde` where KDE's keyring is installed, or say that you could not.
+- CI tries `src/store/keyring.rs` only with GNOME's real keyring and a stand-in for KeePassXC. After changing it, also run `mise run test-linux test_kde` where KDE's keyring is installed, or say that you could not.
 - Correct what becomes wrong in `README.md`, `CONTRIBUTING.md` and `SECURITY.md`. Put surprises and open points into this file. Add no other guides.
 
 ### Commits
@@ -34,10 +38,10 @@ What the code alone does not tell you, and how we change it. [SECURITY.md](SECUR
 
 What it shows:
 
-- Of a command line, only a few known words, also in the log: the rest could be a secret. See `src/auth/request/command.rs`.
+- Of a command line, only the words known to `src/auth/request/command.rs`, also in the log: the rest could be a secret.
 - The commit message only for `git commit`: other commands of git sign before they write it down.
 - No branch or message if `GIT_DIR` or `--git-dir` names the repository. On a Mac, neither in `Desktop`, `Documents`, `Downloads`, `Library` or on another disk, where macOS would ask whether we may look. The log never has them.
-- On Windows, a line of text above Windows Hello's own window, which says little about who asks.
+- On Windows, a text above Windows Hello's own window, which says little about who asks.
 
 Which program asks:
 
@@ -48,7 +52,7 @@ Which program asks:
 When and how it asks:
 
 - Not while the screen is locked, on Linux and the BSDs: a finger that should unlock it must approve nothing. We ask systemd or elogind, and the desktop's `org.freedesktop.ScreenSaver`. Some lock programs, such as `swaylock`, may tell neither.
-- Polkit accepts our text only from users that `install.sh` listed in the policy file. Accounts made later get a general text until it runs again. A listed user's programs can also show this dialog with a text of their own, but approving that gives them nothing.
+- Polkit accepts our text only from users that `install.sh` listed in the policy file. Accounts made later get a general text until it runs again. A listed user's programs can also show this dialog with their own text, but approving that gives them nothing.
 - Without a Polkit agent, a notification asks for the fingerprint reader directly. That needs a notification service.
 
 ### Saving
@@ -59,10 +63,10 @@ When and how it asks:
 - `fingerprint_only` is remembered for each entry, because other programs can change the settings but not our folder. An empty `<name>.finger` file says so. On macOS the chip's key has the rule, and the file only says which fingers were known, to explain why the chip refuses.
 - KeePassXC keeps old encrypted copies after a passphrase is replaced, because it may ask the person before each deletion. `--forget` moves them to its recycle bin.
 
-Normal pinentry can save passphrases in the keyring itself, where other programs can read them. We take over such an old copy: we save the passphrase our way, return it only after approval, and then offer to delete the copy.
+Normal pinentry can save passphrases in the keyring itself, where other programs can read them. We save such an old copy our way, return it only after approval, and then offer to delete it.
 
 - Only from an unlocked keyring: we do not ask to unlock one just to look.
-- Not if `PINENTRY_KDE_USE_WALLET` is set. KDE's pinentry then saves in KDE's wallet in another way, which we cannot read.
+- Not if `PINENTRY_KDE_USE_WALLET` is set. KDE's pinentry then saves in KDE's wallet in a way that we cannot read.
 - An empty `<name>.taken` file says that nobody has decided yet about the old copy. If GnuPG rejects the passphrase, the old copy is deleted without asking.
 - pinentry-mac keeps one passphrase for a key's GPG and SSH use, so deleting its copy deletes it for both.
 
@@ -160,7 +164,7 @@ To update a library yourself, run `cargo update -p <name> --precise <version>`. 
 
 ## Untested
 
-Each needs a person or a computer that CI does not have. [Tell us](https://github.com/mnalmahmud/pinentry-bio/issues/new/choose) how it went.
+These need a person or a computer that CI does not have. [Tell us](https://github.com/mnalmahmud/pinentry-bio/issues/new/choose) how it went.
 
 **On every system:** save a passphrase, run `gpgconf --kill gpg-agent`, approve, and sign. Then cancel, use a wrong finger, and use the login password.
 

@@ -12,12 +12,16 @@ If a task conflicts with one, stop and ask.
 - Write the key and the program to the system log, if there is one, before returning a saved passphrase. Afterwards, malware could stop us first.
 - Never decrypt a saved passphrase before approval. Each `load` in `src/store` asks for it itself, so that no caller can forget. On Windows and macOS, Windows Hello or the security chip must guard the key: every program of the user could read any other.
 
-## On a real computer
+## Never
 
-- Ask before you run `install.sh`, `install.ps1`, `pinentry-bio --forget` or `tests/system`, or change the settings of GnuPG or git. `mise run test-linux` needs no yes: it hides the real system.
-- Test with `tests/fakes` and made-up passphrases, never with a real fingerprint scan or approval window. Never ask for, print or log a real passphrase.
-- A request for a change includes a branch, commits and a pull request. Ask before each merge, tag, release or comment.
-- Everybody can read what you commit or post. Leave out what is private to the user, such as names, e-mail addresses, keys and folders.
+- Ask for, print or log a real passphrase.
+- Put something private to the user in a commit or post, such as names, e-mail addresses, keys or folders. Everybody can read those.
+
+## Ask first
+
+- Before you run `install.sh`, `install.ps1`, `pinentry-bio --forget` or `tests/system`, or change the settings of GnuPG or git. `mise run test-linux` needs no yes: it hides the real system.
+- Before you test with a real fingerprint scan or approval window. Otherwise use `tests/fakes` and made-up passphrases.
+- Before each merge, tag, release or comment. A request for a change includes a branch, commits and a pull request.
 
 ## What to read
 
@@ -26,13 +30,15 @@ The names in bold are sections of `DEVELOPMENT.md`. Read only those that fit you
 - Before any change: **Code**
 - If your change touches it: **Approval**, **Saving**, **Setup**, **File format**, **Platforms**, **Updates**
 - Before you merge or release: **CI**, **Releasing**
-- Before you report a problem: **Surprises**, and **Limits** in `SECURITY.md`. Name the input or situation, and the wrong result.
+- Before you report a problem: **Surprises**, and [the limits](SECURITY.md#limits). Name the input or situation, and the wrong result.
 - Before you suggest something: **Waiting**, **Planned**, **Not planned**
 - Before you ask a person to try something: **Untested**
 
+If a guide and the code disagree, follow the code and tell the user. Code that breaks a hard rule is a bug.
+
 ## Steps
 
-1. Make the smallest change that solves the whole problem, without extra options, layers or dependencies. Do not change, rename or reformat anything that it does not need.
+1. Make the smallest change that solves the whole problem, without extra options, layers or dependencies. Do not change, rename or reformat anything that the task does not need.
 2. For a bug, see a test fail without the fix, or say why that is not possible and how you checked.
 3. Test one module with `mise run test-linux test_tpm`. At the end, run `mise exec -- cargo fmt` and `mise run check`, which takes about a minute.
 4. Go through **Checklist** and **Commits**, at the end of **Code**.

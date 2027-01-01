@@ -42,7 +42,7 @@ jobs:
       - name: Lint workflows
         run: mise run arbitre
       - name: Check links between guides
-        run: mise run links
+        run: mise run guides
 
   # Each system lints once, because the linter only sees the code for the system it runs on.
   linux:

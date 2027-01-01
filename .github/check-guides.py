@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Checks that links between our guides work, and that the sections AGENTS.md names in bold exist."""
+"""Checks that links between our guides work, and that DEVELOPMENT.md has the sections AGENTS.md names in bold."""
 import os
 import re
 import subprocess
@@ -27,7 +27,7 @@ for path in subprocess.check_output(["git", "ls-files", "*.md", "*.yml"], text=T
         if not os.path.exists(target) or anchor and anchor not in anchors(target):
             broken.append(f"{path}: {link}")
 names = re.findall(r"\*\*(.+?)\*\*", open("AGENTS.md").read())
-known = headings("DEVELOPMENT.md") + headings("SECURITY.md")
-broken += [f"AGENTS.md: no section {name}" for name in names if name not in known]
+known = headings("DEVELOPMENT.md")
+broken += [f"AGENTS.md: DEVELOPMENT.md has no section {name}" for name in names if name not in known]
 if broken or not count or not names:
     sys.exit("\n".join(["Broken links:", *broken]))
