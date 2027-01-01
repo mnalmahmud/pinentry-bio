@@ -62,7 +62,7 @@ When and how it asks:
 - Without a system log, saved passphrases are still returned. On Linux, `--check` reports that it is missing.
 - `fingerprint_only` is remembered for each entry, because other programs can change the settings but not our folder. On macOS the chip's key has the rule too, and the entry says which fingers were known, to explain why the chip refuses.
 - With a keyring or the Keychain, the file is written last. After a crash in between, they have an encrypted copy that nothing can open, until `--forget`.
-- An entry that we cannot read, such as one from an older version, counts as not there. Saving replaces it.
+- An entry that we cannot read, such as one from an older version, counts as not there. Saving replaces it, and `--forget-all` deletes all of them. Until then, `--list` shows it without a name.
 - KeePassXC keeps old encrypted copies after a passphrase is replaced, because it may ask the person before each deletion. `--forget` moves them to its recycle bin.
 
 Normal pinentry can save passphrases in the keyring itself, where other programs can read them. We save such an old copy our way, return it only after approval, and then offer to delete it.
@@ -120,7 +120,7 @@ In the keyring and the Keychain, the name of an encrypted passphrase has the fil
 | Linux | Polkit, else fprintd | TPM, else keyring, else folder | SELinux, where it is on |
 | FreeBSD | as on Linux | as on Linux | none |
 | OpenBSD, DragonFly BSD | as on Linux | keyring, else folder | none |
-| macOS | Touch ID or password | login Keychain, encrypted by the Secure Enclave | the Hardened Runtime keeps other code out |
+| macOS | Touch ID or password | login Keychain, and folder with keys from the Secure Enclave | the Hardened Runtime keeps other code out |
 | Windows | Windows Hello | folder, with keys from Windows Hello | none |
 
 We support systems that still get security updates, if our program can run there. Before each release, look whether that changed:
@@ -180,6 +180,8 @@ To update a library yourself, run `cargo update -p <name> --precise <version>`. 
   - When: a release of tpm2-tss [supports Mbed TLS 4](https://github.com/tpm2-software/tpm2-tss/issues/3172). On 2026-12-27 it only worked with 3.6, which gets no fixes after March 2027. Then use `--with-crypto=mbed` in `.github/build-static.sh`, and update `.github/licenses-static.txt`.
 - **CI tests all three BSDs even if a change can only affect FreeBSD**, such as one to `.github/build-static.sh` or `src/store/tpm/chip.rs`. That wastes two machines, but hides nothing.
   - When: such changes become frequent. On 2027-01-01, only 1 of 20 pull requests was one. Then give FreeBSD its own job in `ci.yml` and its own answer in `.github/needed-systems.sh`.
+- **macOS 15 is the oldest version that we support**, and GitHub [removes its machines](https://github.com/actions/runner-images/issues/15456) on 2027-11-29. On some days from 2027-11-01, they fail on purpose.
+  - When: before 2027-11-01. Then require macOS 26, which is a breaking change, and remove macOS 15 from `ci.yml`. If Apple still updates macOS 15, it could also stay without tests, but then say so under **Untested**.
 
 ## Untested
 
@@ -196,7 +198,7 @@ These need a person or a computer that CI does not have. [Tell us](https://githu
 
 ### macOS
 
-Touch ID [works on a MacBook Pro M4 Pro](https://github.com/mnalmahmud/pinentry-bio/issues/14), but a script stood in for `gpg-agent` there.
+Touch ID [worked on a MacBook Pro M4 Pro](https://github.com/mnalmahmud/pinentry-bio/issues/14) with version 2, but a script stood in for `gpg-agent` there. Nobody has tried the new storage of version 3.
 
 - The steps above with real GnuPG, the login password and an Apple Watch.
 - `fingerprint_only`: wrong fingers until Touch ID locks, a new finger, and a closed lid.
@@ -209,8 +211,9 @@ Touch ID [works on a MacBook Pro M4 Pro](https://github.com/mnalmahmud/pinentry-
 
 ### Windows
 
-Windows Hello [works on Windows 11](https://github.com/mnalmahmud/pinentry-bio/issues/16): save, approve, sign, cancel and `--forget`.
+Windows Hello [worked on Windows 11](https://github.com/mnalmahmud/pinentry-bio/issues/16) with version 2: save, approve, sign, cancel and `--forget`.
 
+- The same with the new storage of version 3.
 - After a restart of the computer, in WSL, and over Remote Desktop.
 - A request while the screen is locked.
 - Whether Hello's window comes to the front: from a terminal, an editor, over WSL and while saving. The same for normal pinentry after a cancel. `in_window` in `src/auth/hello.rs` asks for that.
