@@ -55,8 +55,8 @@ output = check()
 print(output, end="")
 assert "✓ Your login Keychain works, with 0 saved passphrases" in output
 assert "✓ Only this Mac's security chip can open your saved passphrases" in output, output
-if int(run("sw_vers", "-productVersion").split(".")[0]) >= 26:
-    assert "✓ New ones are also protected from future quantum computers" in output, output
+new = int(run("sw_vers", "-productVersion").split(".")[0]) >= 26
+assert ("✓ New ones are also protected" if new else "• New ones aren't protected") + " from future quantum computers" in output, output
 
 # Another program cannot run its code inside the installed one, except on Macs without this
 # protection, such as GitHub's.

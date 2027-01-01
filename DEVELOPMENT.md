@@ -208,7 +208,7 @@ Touch ID [worked on a MacBook Pro M4 Pro](https://github.com/mnalmahmud/pinentry
 - A request while the screen is locked.
 - What macOS asks before we read what `pinentry-mac` saved, and whether deleting that asks again.
 - Whether `pinentry-mac` ignores its own Keychain once the key identifier is hidden. Its source says so.
-- ML-KEM in the chip of older Macs. If a chip refuses, entries are saved without it, and `--check` does not mention quantum computers.
+- ML-KEM in the chip of older Macs. If a chip refuses, entries are saved without it, and `--check` says so.
 - System Integrity Protection turned on: `tests/system/macos.py` must show that other programs' code is kept out. GitHub's Macs seem to have it off.
 - Releases: notarizing the macOS build.
 
