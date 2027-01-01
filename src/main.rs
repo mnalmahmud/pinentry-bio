@@ -53,7 +53,7 @@ struct Options {
     forget_all: bool,
 
     /// Use other settings
-    #[arg(long, value_name = "FILE")]
+    #[arg(long, value_name = "FILE", conflicts_with_all = ["list", "forget", "forget_all"])]
     config: Option<PathBuf>,
 
     /// From the first option that is not ours, everything is for normal pinentry.
@@ -180,8 +180,7 @@ mod tests {
         assert!(parse(&["--config=x", "--check"])?.check);
         assert!(parse(&["--list"])?.list);
         assert_eq!(parse(&["--forget", "AB"])?.forget, Some("AB".into()));
-        let both = parse(&["--forget-all", "--config", "x"])?;
-        assert!(both.forget_all && both.config.is_some());
+        assert!(parse(&["--forget-all"])?.forget_all);
         for bad in [
             &["--config"][..],
             // Without a name, never everything.
@@ -191,6 +190,9 @@ mod tests {
             &["--check", "--forget-all"],
             &["--check", "--list"],
             &["--list", "--forget", "AB"],
+            // It would change nothing.
+            &["--list", "--config", "x"],
+            &["--forget-all", "--config", "x"],
         ] {
             assert!(parse(bad).is_err());
         }
