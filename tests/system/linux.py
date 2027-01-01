@@ -32,11 +32,11 @@ def denials():
 
 
 run("useradd", "-m", "-u", str(uid), "-s", "/bin/bash", "alice")
-run("loginctl", "enable-linger", "alice")
 rule = Path("/etc/polkit-1/rules.d/10-test.rules")
 approve_all(rule)
 run("systemctl", "restart", "polkit")
 prepare_alice()
+run("loginctl", "enable-linger", "alice")
 run("restorecon", "-R", home, "/usr/local/bin")
 env.update(XDG_RUNTIME_DIR=f"/run/user/{uid}", DBUS_SESSION_BUS_ADDRESS=f"unix:path=/run/user/{uid}/bus")
 bus = Path(f"/run/user/{uid}/bus")

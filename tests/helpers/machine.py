@@ -32,6 +32,9 @@ def saves_and_returns(key):
 
 
 def prepare_alice():
+    """Before her session bus starts."""
+    for share in ("/usr/share", "/usr/local/share"):  # or it would be used where the folder is tested
+        Path(share, "dbus-1/services/org.freedesktop.secrets.service").unlink(missing_ok=True)
     as_alice["group"] = pwd.getpwuid(uid).pw_gid
     for folder in (home / ".config/pinentry-bio", home / ".gnupg", fake):
         folder.mkdir(parents=True)

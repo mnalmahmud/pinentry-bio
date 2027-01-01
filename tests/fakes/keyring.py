@@ -46,7 +46,11 @@ class Keyring(dbus.service.FallbackObject):
         return (found, []) if mode() in ("open", "keeps", "asks-to-delete") else ([], found)
     @method("Service", "s", "o")
     def ReadAlias(self, alias):
-        return NONE if mode() == "no-default" else dbus.ObjectPath(ROOT + "/collection/login")
+        return NONE if mode() in ("no-default", "new") else dbus.ObjectPath(ROOT + "/collection/login")
+    @method("Service", "a{sv}s", "oo")
+    def CreateCollection(self, properties, alias):
+        assert alias == "default" and list(properties) == [S + "Collection.Label"]
+        return NONE, dbus.ObjectPath(ROOT + "/prompt/1")
     @method("Service", "ao", "aoo")
     def Unlock(self, objects):
         note("Unlock")
@@ -61,7 +65,7 @@ class Keyring(dbus.service.FallbackObject):
         if mode() == "silent": return
         done()
         dismissed = mode() in ("dismissed", "keeps")
-        after = {"locked": "open", "hidden": "open", "keepassxc-closed": "keepassxc", "keepassxc": "open"}
+        after = {"new": "open", "locked": "open", "hidden": "open", "keepassxc-closed": "keepassxc", "keepassxc": "open"}
         if mode() == "asks-to-delete": store({})
         if new := after.get(mode()): open(file("mode"), "w").write(new)
         signal = dbus.lowlevel.SignalMessage(path, S + "Prompt", "Completed")
@@ -99,7 +103,7 @@ class Keyring(dbus.service.FallbackObject):
         return NONE
 
 
-TYPES = dict(OpenSession="sv", SearchItems="a{ss}", ReadAlias="s", Unlock="ao", Prompt="s", GetSecret="o",
+TYPES = dict(OpenSession="sv", SearchItems="a{ss}", ReadAlias="s", CreateCollection="a{sv}s", Unlock="ao", Prompt="s", GetSecret="o",
              CreateItem="a{sv}(oayays)b", Delete="", Dismiss="")
 
 

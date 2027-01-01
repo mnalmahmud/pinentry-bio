@@ -58,6 +58,7 @@ When and how it asks:
 ### Saving
 
 - A TPM that we cannot use stops saving, also if we only lack the permission, such as on FreeBSD when another program owns it. What is in the keyring or the folder still opens.
+- A keyring counts also if it does not run yet, but the system can start it. One that nobody has used yet asks the person to set it up when we first save.
 - Passphrases without a key, such as that of a file from `gpg --symmetric`, are never saved: GnuPG does not tell us whether they were right.
 - Without a system log, saved passphrases are still returned. On Linux, `--check` reports that it is missing.
 - `fingerprint_only` is remembered for each entry, because other programs can change the settings but not our folder. On macOS the chip's key has the rule too, and the entry says which fingers were known, to explain why the chip refuses.
@@ -197,6 +198,7 @@ A real TPM and fingerprint reader worked on Linux with KDE on 2027-01-01, with v
 - A restart of the computer with a real TPM.
 - The Polkit dialog on a BSD desktop: nobody has tried it yet.
 - `fingerprint_only`: whether desktops other than KDE report a closed notification.
+- The window in which a real keyring that nobody has used yet is set up, when we first save.
 - Real keyrings other than GNOME's and KDE's. KeePassXC was tried on 2026-12-30, with a 2.8.0 pre-release built from source.
 
 ### macOS
