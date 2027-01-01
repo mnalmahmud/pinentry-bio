@@ -10,13 +10,12 @@ use std::{
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
-    pub enabled: bool,
     pub pinentry: String,
     /// The login password no longer approves. No effect on Windows, where the PIN always does.
     pub fingerprint_only: bool,
     pub log_level: Level,
-    /// These are the defaults, because the user's settings cannot be read. They may have
-    /// turned us off, so nothing is saved or returned.
+    /// These are the defaults, because the user's settings cannot be read. They may
+    /// allow only a fingerprint, so nothing is saved or returned.
     #[serde(skip)]
     pub is_broken: bool,
 }
@@ -24,7 +23,6 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            enabled: true,
             pinentry: if cfg!(target_os = "macos") {
                 "pinentry-mac"
             } else {
@@ -96,7 +94,7 @@ mod tests {
     #[test]
     fn errors_never_quote_the_file() {
         for text in [
-            "enabled = true\nPBIOsecret = 1",
+            "fingerprint_only = true\nPBIOsecret = 1",
             "\nlog_level = \"PBIOsecret\"",
             "\nPBIOsecret",
         ] {
@@ -107,7 +105,7 @@ mod tests {
     #[test]
     fn missing_fields_use_defaults() -> Result<(), usize> {
         let config = Config::parse("pinentry = \"x\"\nlog_level = \"debug\"")?;
-        assert!(config.enabled && config.pinentry == "x");
+        assert_eq!(config.pinentry, "x");
         assert_eq!(config.log_level, Level::Debug);
         Ok(())
     }

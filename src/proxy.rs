@@ -67,7 +67,7 @@ pub async fn serve(config: &Config, args: &[OsString], privilege: Privilege) -> 
 
 /// Without a store everything else still works.
 fn open_store(config: &Config, privilege: Privilege) -> Option<Store> {
-    if !config.enabled || config.is_broken {
+    if config.is_broken {
         privilege.with_group(|_| ());
         return None;
     }

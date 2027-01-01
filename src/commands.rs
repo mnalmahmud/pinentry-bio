@@ -24,9 +24,6 @@ pub async fn check(config: Result<Config>, privilege: Privilege) -> ExitCode {
         report.problem(&explain(&error));
         Config::default()
     });
-    if !config.enabled {
-        report.note("pinentry-bio is turned off in config.toml");
-    }
 
     let agent = agent_settings().map(|settings| (uses_us(&settings), reuses(&settings)));
     let pinentry = proxy::try_pinentry(&config).await;

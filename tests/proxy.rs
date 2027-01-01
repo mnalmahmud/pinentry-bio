@@ -192,16 +192,6 @@ fn hides_key_and_cache_from_normal_pinentry() {
 }
 
 #[test]
-fn disabled_changes_nothing() {
-    let mut proxy = Proxy::start("enabled = false\npinentry = \"FAKE\"");
-    proxy.expect(&["OK ready"]);
-    let lines = "OPTION allow-external-password-cache\nSETKEYINFO n/A\nCLEARPASSPHRASE n/A\n";
-    proxy.send(lines.as_bytes());
-    proxy.expect(&["OK"; 3]);
-    assert_eq!(proxy.file("log"), lines);
-}
-
-#[test]
 fn disconnect_during_a_prompt_stops_pinentry() {
     for input_stays_open in [false, true] {
         let mut proxy = Proxy::spawn("pinentry = \"FAKE\"", &[], &[]);

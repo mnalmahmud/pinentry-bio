@@ -247,11 +247,11 @@ class Returning(DesktopTest):
         assert not Polkit.calls()
 
     def test_broken_settings_turn_it_off(self):
-        """They may have meant "off". Normal pinentry still learns nothing that would let it save."""
+        """They may have meant to allow only a fingerprint. Normal pinentry still learns nothing that would let it save."""
         settings, pinentry = sandbox.config.read_text(), Path(program).with_name("pinentry")
         self.addCleanup(sandbox.config.write_text, settings)
         self.addCleanup(pinentry.unlink)
-        sandbox.config.write_text("enabled = false\nlog_levle = 'warn'\n")
+        sandbox.config.write_text("fingerprint_only = true\nlog_levle = 'warn'\n")
         pinentry.symlink_to(fake)
         system_log = SystemLog(self)
         for key in ("n/KEY", "n/NEW"):

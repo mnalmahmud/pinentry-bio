@@ -168,7 +168,7 @@ If your passphrase window already saved a passphrase in your desktop keyring or 
 
 ### Settings
 
-You can turn pinentry-bio off, allow only your fingerprint, choose another passphrase window or get more logs. Copy [config.toml](https://github.com/mnalmahmud/pinentry-bio/blob/main/assets/config.toml) to `~/.config/pinentry-bio/config.toml`, or on Windows to `%APPDATA%\pinentry-bio\config.toml`, and change it there.
+You can allow only your fingerprint, choose another passphrase window or get more logs. Copy [config.toml](https://github.com/mnalmahmud/pinentry-bio/blob/main/assets/config.toml) to `~/.config/pinentry-bio/config.toml`, or on Windows to `%APPDATA%\pinentry-bio\config.toml`, and change it there.
 
 ## Security
 

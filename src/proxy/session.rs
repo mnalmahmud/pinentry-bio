@@ -85,8 +85,6 @@ pub struct Session<'a, R, W> {
     agent: Agent<R>,
     reply: W,
     pinentry: &'a mut Pinentry,
-    /// Whether pinentry-bio is on. If not, everything passes through.
-    enabled: bool,
     fingerprint_only: bool,
     store: Option<Store>,
     over_ssh: bool,
@@ -107,7 +105,6 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
             agent,
             reply,
             pinentry,
-            enabled: config.enabled,
             fingerprint_only: config.fingerprint_only,
             store,
             over_ssh,
@@ -133,17 +130,17 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
                     continue;
                 }
                 if assuan::is(&line, "BYE") {
-                    if self.enabled && self.offer_to_save().await {
+                    if self.offer_to_save().await {
                         self.offer_to_delete_old().await;
                     }
                     self.pinentry.send(&line).await?;
                     self.close().await;
                     return Ok(());
                 }
-                if self.enabled && self.answer(&line).await? {
+                if self.answer(&line).await? {
                     continue;
                 }
-                if self.enabled && assuan::is(&line, "SETKEYINFO") {
+                if assuan::is(&line, "SETKEYINFO") {
                     self.pinentry.send(b"SETKEYINFO --clear\n").await?;
                 } else {
                     self.pinentry.send(&line).await?;
