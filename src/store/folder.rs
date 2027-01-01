@@ -104,7 +104,7 @@ impl Store {
     pub async fn load(&self, id: &[u8], request: &Request<'_>, limit: Duration) -> Result<Loaded> {
         // Also as it was when this was saved: other programs can change the settings.
         let fingerprint_only = self.fingerprint_only || self.exists(&finger(id));
-        if !auth::approve(request, limit, fingerprint_only).await? {
+        if !auth::ask(request, limit, fingerprint_only).await? {
             return Ok(Loaded::Refused);
         }
         let unreadable = |error| Ok(Loaded::Unreadable(error));

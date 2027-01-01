@@ -8,14 +8,15 @@ untested=(':!*.md' ':!.gitignore' ':!.github/ISSUE_TEMPLATE' ':!.github/check-gu
     ':!.github/licenses*' ':!.github/renovate.json5' ':!.github/workflows/release.yml')
 linux=(':!assets/pinentry-bio.cil' ':!src/auth/request/programs/linux.rs' ':!tests/linux'
     ':!tests/fakes/dialog.py' ':!tests/fakes/git.py' ':!tests/fakes/keyring.py'
-    ':!tests/fakes/polkit.py' ':!tests/helpers/desktop.py' ':!tests/helpers/private.py'
+    ':!tests/fakes/polkit.py' ':!tests/helpers/desktop.py' ':!tests/helpers/sandbox.py'
     ':!tests/system/linux.py' ':!tests/system/selinux.sh' ':!tests/system/vm.sh')
 bsd=(':!src/auth/request/programs/bsd.rs' ':!tests/system/bsd.py')
 linux_and_bsd=(':!.github/build-static.sh' ':!assets/*.policy' ':!src/auth/fprintd.rs'
     ':!src/auth/polkit.rs' ':!src/auth/screen.rs' ':!src/bus.rs' ':!src/store/folder.rs'
-    ':!src/store/keyring.rs' ':!src/store/tpm*' ':!tests/fakes/reader.py'
+    ':!src/store/keyring.rs' ':!src/store/tpm*' ':!tests/fakes/fprintd.py'
     ':!tests/helpers/machine.py' ':!tests/helpers/tpm.py')
-macos=(':!src/*macos.*' ':!src/store/keychain.*' ':!tests/system/mac.py')
+macos=(':!src/*macos.*' ':!src/auth/local_authentication.*' ':!src/store/keychain.*'
+    ':!tests/system/macos.py')
 windows=(':!install.ps1' ':!src/*windows.rs' ':!src/auth/hello.rs' ':!tests/fakes/webauthn.rs'
     ':!tests/proxy/hello.rs' ':!tests/system/windows.py')
 unix=(':!install.sh' ':!src/*unix.rs' ':!src/account.rs' ':!tests/fakes/pinentry.py')

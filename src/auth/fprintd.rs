@@ -14,7 +14,7 @@ const ME: &str = "";
 
 /// `Ok(false)` means that no try matched. Dropping this future closes our connection,
 /// and fprintd then frees the reader.
-pub async fn verify(request: &str, limit: Duration) -> Result<bool> {
+pub async fn ask(request: &str, limit: Duration) -> Result<bool> {
     let bus = bus::system().await?;
     let (reader, fingers) = find(&bus).await?;
     ensure!(fingers > 0, "no finger is enrolled");
@@ -146,7 +146,7 @@ pub async fn check() -> Result<usize> {
     Ok(find(&bus::system().await?).await?.1)
 }
 
-/// Whether `verify` can work, without asking anybody.
+/// Whether `ask` can work, without asking anybody.
 pub async fn can_ask() -> Result<&'static str> {
     let fingers = check().await;
     let fingers = fingers.inspect_err(|error| crate::log!(Debug, "fingerprint reader: {error:#}"));

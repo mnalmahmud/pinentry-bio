@@ -2,7 +2,7 @@
 import signal
 import time
 
-from helpers import desktop, private
+from helpers import desktop, sandbox
 from helpers.agent import typed, wait_until
 from helpers.desktop import Agent, DesktopTest, Polkit, check, drain, files, forget, returns, save, shared, types
 
@@ -23,7 +23,7 @@ START, STOP = "VerifyStart any", "VerifyStop"
 def setUpModule():
     desktop.prepare(session_bus=True)
     folder.mkdir()
-    desktop.start_fake("reader.py", folder, "reader", "desktop")
+    desktop.start_fake("fprintd.py", folder, "reader", "desktop")
 
 
 def noted():
@@ -36,9 +36,9 @@ class FingerprintOnly(DesktopTest):
     def setUp(self):
         super().setUp()
         script.write_text("verify-match")
-        settings = private.config.read_text()
-        self.addCleanup(private.config.write_text, settings)
-        self.set = lambda on: private.config.write_text(settings + f"fingerprint_only = {on}\n".lower())
+        settings = sandbox.config.read_text()
+        self.addCleanup(sandbox.config.write_text, settings)
+        self.set = lambda on: sandbox.config.write_text(settings + f"fingerprint_only = {on}\n".lower())
         self.set(True)
         noted()
 

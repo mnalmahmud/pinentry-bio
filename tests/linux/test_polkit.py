@@ -9,7 +9,7 @@ from pathlib import Path
 from helpers import desktop
 from helpers.agent import CACHE, tests, typed, wait_until, works
 from helpers.desktop import Agent, DesktopTest, alice, as_user, bob, git, save
-from helpers.private import policies
+from helpers.sandbox import policies
 
 PING = ["dbus-send", "--system", "--print-reply", "--dest=org.freedesktop.PolicyKit1", "/",
         "org.freedesktop.DBus.Peer.Ping"]

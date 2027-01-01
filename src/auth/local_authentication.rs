@@ -1,6 +1,6 @@
 //! macOS's own dialog: Touch ID or the account password. The Mac's security chip shows it, and
 //! only then opens an entry. So as with Windows Hello, whatever is saved stays closed without
-//! approval, whoever has it. `macos.swift` talks to the chip.
+//! approval, whoever has it. `local_authentication.swift` talks to the chip.
 use super::request::over_ssh;
 use crate::{report::Report, secret::Secret};
 use anyhow::{Result, anyhow, bail};
@@ -87,7 +87,7 @@ pub fn resists_quantum_computers() -> bool {
 }
 
 /// Asks the person, which blocks this thread. An error means "not now".
-pub fn open(name: &str, entry: &[u8], reason: &str, limit: Duration) -> Result<Answer> {
+pub fn ask_to_open(name: &str, entry: &[u8], reason: &str, limit: Duration) -> Result<Answer> {
     let reason = CString::new(reason)?;
     let mut out = buffer();
     // SAFETY: as above, and `reason` ends with a zero.

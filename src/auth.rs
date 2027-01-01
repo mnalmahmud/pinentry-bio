@@ -7,8 +7,8 @@ cfg_select! {
         use hello as backend;
     }
     target_os = "macos" => {
-        pub mod macos;
-        use macos as backend;
+        pub mod local_authentication;
+        use local_authentication as backend;
     }
     _ => {
         mod fprintd;
@@ -16,7 +16,7 @@ cfg_select! {
         mod screen;
         use polkit as backend;
         pub use fprintd::can_ask as can_ask_for_finger;
-        pub use polkit::approve;
+        pub use polkit::ask;
     }
 }
 
@@ -34,7 +34,7 @@ pub fn record(key: &[u8], asker: &Asker) -> Result<()> {
     if !asker.chain.is_empty() {
         text = format!("{text} ({})", asker.chain);
     }
-    crate::log::write(&text)
+    crate::log::always(&text)
 }
 
 #[cfg(all(test, target_os = "macos"))]

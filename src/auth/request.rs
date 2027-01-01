@@ -2,8 +2,8 @@
 //! request that was not expected, but proves nothing. A program can take any name, and can
 //! start us itself with any description.
 mod command;
+mod git;
 mod programs;
-mod work;
 
 pub use programs::{asker, over_ssh};
 use std::{
@@ -45,9 +45,9 @@ impl<'a> Request<'a> {
     }
 
     /// Last and on its own line, because a dialog may not have room for all.
-    pub fn work(&self) -> String {
-        let work = self.asker.work.as_ref();
-        work.map_or_default(|work| format!("\n\n{work}"))
+    pub fn branch_and_message(&self) -> String {
+        let text = self.asker.branch_and_message.as_ref();
+        text.map_or_default(|text| format!("\n\n{text}"))
     }
 }
 
@@ -59,7 +59,7 @@ impl Display for Request<'_> {
             ""
         };
         write!(f, "{}{comma} wants to {}", self.asker, self.purpose)?;
-        f.write_str(&self.work())
+        f.write_str(&self.branch_and_message())
     }
 }
 
@@ -75,7 +75,7 @@ pub struct Asker {
     /// for the log: a dialog has no room for it.
     pub chain: String,
     /// What git is about to sign. Only for the dialog: the log keeps no commit messages.
-    work: Option<String>,
+    branch_and_message: Option<String>,
 }
 
 impl Default for Asker {
@@ -86,7 +86,7 @@ impl Default for Asker {
             starter: None,
             origin: None,
             chain: String::new(),
-            work: None,
+            branch_and_message: None,
         }
     }
 }
@@ -286,7 +286,7 @@ mod tests {
             starter: Some("claude".into()),
             origin: None,
             chain: "gpg < git < claude".into(),
-            work: Some("On main: Fix it".into()),
+            branch_and_message: Some("On main: Fix it".into()),
         };
         assert_eq!(
             Request::new(&claude, Some("Alice")).to_string(),

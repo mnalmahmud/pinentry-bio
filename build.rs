@@ -3,7 +3,10 @@
 use std::{env, error::Error, path::Path, process::Command};
 
 fn main() -> Result<(), Box<dyn Error>> {
-    const SOURCES: [&str; 2] = ["src/auth/macos.swift", "src/store/keychain.swift"];
+    const SOURCES: [&str; 2] = [
+        "src/auth/local_authentication.swift",
+        "src/store/keychain.swift",
+    ];
     for source in SOURCES {
         println!("cargo::rerun-if-changed={source}");
     }

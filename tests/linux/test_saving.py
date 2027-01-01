@@ -4,11 +4,11 @@ import signal
 import time
 from pathlib import Path
 
-from helpers import desktop, private
+from helpers import desktop, sandbox
 from helpers.agent import CACHE, fake_answers, run, typed
 from helpers.desktop import (APPROVED, Agent, DesktopTest, GnuPG, Polkit, SystemLog, bob, check, damage, delete_files, files,
                              git, program, returns, save, saved_keys, types)
-from helpers.private import fake
+from helpers.sandbox import fake
 
 
 def setUpModule():
@@ -248,10 +248,10 @@ class Returning(DesktopTest):
 
     def test_broken_settings_turn_it_off(self):
         """They may have meant "off". Normal pinentry still learns nothing that would let it save."""
-        settings, pinentry = private.config.read_text(), Path(program).with_name("pinentry")
-        self.addCleanup(private.config.write_text, settings)
+        settings, pinentry = sandbox.config.read_text(), Path(program).with_name("pinentry")
+        self.addCleanup(sandbox.config.write_text, settings)
         self.addCleanup(pinentry.unlink)
-        private.config.write_text("enabled = false\nlog_levle = 'warn'\n")
+        sandbox.config.write_text("enabled = false\nlog_levle = 'warn'\n")
         pinentry.symlink_to(fake)
         system_log = SystemLog(self)
         for key in ("n/KEY", "n/NEW"):
@@ -261,9 +261,9 @@ class Returning(DesktopTest):
         assert files() == [self.entry]
 
     def test_our_messages_reach_the_system_log(self):
-        settings, log = private.config.read_text(), SystemLog(self)
-        self.addCleanup(private.config.write_text, settings)
-        private.config.write_text(settings.replace('"warn"', '"debug"'))
+        settings, log = sandbox.config.read_text(), SystemLog(self)
+        self.addCleanup(sandbox.config.write_text, settings)
+        sandbox.config.write_text(settings.replace('"warn"', '"debug"'))
         agent = Agent()
         assert agent.getpin() == typed("right")
         agent.bye_unasked()

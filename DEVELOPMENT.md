@@ -104,7 +104,7 @@ These files can be beside it:
 | `<name>.name` | For `--list` and `--forget`: the key identifier, then a line with the name from GnuPG's window |
 | `<name>.finger`, `<name>.taken` | See [Saving](#saving) |
 
-On macOS there are only these files. The entries are Keychain items, whose format is in `src/auth/macos.swift`.
+On macOS there are only these files. The entries are Keychain items, whose format is in `src/auth/local_authentication.swift`.
 
 ## Platforms
 
@@ -186,7 +186,7 @@ Touch ID [works on a MacBook Pro M4 Pro](https://github.com/mnalmahmud/pinentry-
 - What macOS asks before we read what `pinentry-mac` saved, and whether deleting that asks again.
 - Whether `pinentry-mac` ignores its own Keychain once the key identifier is hidden. Its source says so.
 - ML-KEM in the chip of older Macs. If a chip refuses, entries are saved without it, and `--check` does not mention quantum computers.
-- System Integrity Protection turned on: `tests/system/mac.py` must show that other programs' code is kept out. GitHub's Macs seem to have it off.
+- System Integrity Protection turned on: `tests/system/macos.py` must show that other programs' code is kept out. GitHub's Macs seem to have it off.
 - Releases: notarizing the macOS build.
 
 ### Windows

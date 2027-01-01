@@ -1,5 +1,5 @@
 //! "Save this passphrase?", asked through the normal pinentry already running.
-use super::{Native, assuan};
+use super::{Pinentry, assuan};
 use anyhow::{Context as _, Result, ensure};
 use std::time::Duration;
 use tokio::time::{Instant, timeout};
@@ -17,7 +17,11 @@ pub enum Choice {
     Never,
 }
 
-pub async fn ask(native: &mut Native, key: Option<&str>, fingerprint_only: bool) -> Result<Choice> {
+pub async fn ask(
+    pinentry: &mut Pinentry,
+    key: Option<&str>,
+    fingerprint_only: bool,
+) -> Result<Choice> {
     let approval = if cfg!(windows) {
         "Windows Hello: your fingerprint, face or PIN"
     } else if fingerprint_only {
@@ -28,23 +32,23 @@ pub async fn ask(native: &mut Native, key: Option<&str>, fingerprint_only: bool)
     let what = passphrase_of(key);
     let text = format!("SETDESC Save {what}?%0ANext time, just use {approval}.\n");
     let text = text.as_bytes();
-    if !show(native, text, b"_Save", b"Not _now", Some(b"Ne_ver")).await? {
-        show(native, text, b"_Save", b"Not _now", None).await?;
-        return match confirm(native).await? {
+    if !show(pinentry, text, b"_Save", b"Not _now", Some(b"Ne_ver")).await? {
+        show(pinentry, text, b"_Save", b"Not _now", None).await?;
+        return match confirm(pinentry).await? {
             Answer::Ok => Ok(Choice::Save),
             Answer::TimedOut => Ok(Choice::NotNow),
             Answer::Cancel | Answer::Third => {
                 // Escape and closing the window mean the second button, so it changes nothing.
                 let stop = b"SETDESC Stop asking to save this passphrase?\n";
-                show(native, stop, b"_Stop asking", b"_Ask again", None).await?;
-                Ok(match confirm(native).await? {
+                show(pinentry, stop, b"_Stop asking", b"_Ask again", None).await?;
+                Ok(match confirm(pinentry).await? {
                     Answer::Ok => Choice::Never,
                     Answer::Cancel | Answer::Third | Answer::TimedOut => Choice::NotNow,
                 })
             }
         };
     }
-    Ok(match confirm(native).await? {
+    Ok(match confirm(pinentry).await? {
         Answer::Ok => Choice::Save,
         Answer::Third => Choice::Never,
         Answer::Cancel | Answer::TimedOut => Choice::NotNow,
@@ -52,7 +56,7 @@ pub async fn ask(native: &mut Native, key: Option<&str>, fingerprint_only: bool)
 }
 
 /// After normal pinentry's own copy came to us. `false` also if nobody answers.
-pub async fn may_delete_old(native: &mut Native, key: Option<&str>) -> Result<bool> {
+pub async fn ask_to_delete_old(pinentry: &mut Pinentry, key: Option<&str>) -> Result<bool> {
     let what = passphrase_of(key);
     let place = if cfg!(target_os = "macos") {
         "Keychain"
@@ -63,8 +67,8 @@ pub async fn may_delete_old(native: &mut Native, key: Option<&str>) -> Result<bo
         "SETDESC Delete the old copy of {what}?%0AThis window once saved it in your {place}, where \
          other programs may read it. pinentry-bio now keeps its own protected copy.\n"
     );
-    show(native, text.as_bytes(), b"_Delete", b"_Keep", None).await?;
-    Ok(confirm(native).await? == Answer::Ok)
+    show(pinentry, text.as_bytes(), b"_Delete", b"_Keep", None).await?;
+    Ok(confirm(pinentry).await? == Answer::Ok)
 }
 
 fn passphrase_of(key: Option<&str>) -> String {
@@ -75,11 +79,11 @@ fn passphrase_of(key: Option<&str>) -> String {
 }
 
 /// Our own errors go to a log that nobody sees.
-pub async fn tell_not_saved(native: &mut Native) -> Result<()> {
+pub async fn tell_not_saved(pinentry: &mut Pinentry) -> Result<()> {
     let text =
         b"SETDESC Couldn't save your passphrase.%0ATo find out why, run: pinentry-bio --check\n";
-    show(native, text, b"_OK", b"_Cancel", None).await?;
-    timeout(LIMIT + GRACE, command(native, b"MESSAGE\n"))
+    show(pinentry, text, b"_OK", b"_Cancel", None).await?;
+    timeout(LIMIT + GRACE, command(pinentry, b"MESSAGE\n"))
         .await
         .context("no answer")??;
     Ok(())
@@ -87,13 +91,13 @@ pub async fn tell_not_saved(native: &mut Native) -> Result<()> {
 
 /// Sets up a question. Returns false if a third button was asked for, but there is none.
 async fn show(
-    native: &mut Native,
+    pinentry: &mut Pinentry,
     text: &[u8],
     ok: &[u8],
     cancel: &[u8],
     third: Option<&[u8]>,
 ) -> Result<bool> {
-    let flavor = command(native, b"GETINFO flavor\n").await?.1;
+    let flavor = command(pinentry, b"GETINFO flavor\n").await?.1;
     // GNOME's pinentry ignores the third button. So does `pinentry-w32`, which comes with GnuPG
     // and Git for Windows, and it answers "Not now" like others answer the third button.
     let is_w32 = flavor == b"w32";
@@ -106,17 +110,17 @@ async fn show(
         line.retain(|byte| *byte != b'_' || !(is_w32 || cfg!(target_os = "macos")));
         line
     };
-    let reset = command(native, b"RESET\n").await?.0 == 0;
+    let reset = command(pinentry, b"RESET\n").await?.0 == 0;
     ensure!(reset, "normal pinentry cannot be reset");
     let limit = format!("SETTIMEOUT {}\n", LIMIT.as_secs());
-    command(native, limit.as_bytes()).await?;
-    command(native, b"SETTITLE pinentry-bio\n").await?;
-    let shown = command(native, text).await?.0 == 0;
+    command(pinentry, limit.as_bytes()).await?;
+    command(pinentry, b"SETTITLE pinentry-bio\n").await?;
+    let shown = command(pinentry, text).await?.0 == 0;
     ensure!(shown, "normal pinentry refused our question");
-    command(native, &button(b"SETOK ", ok)).await?;
-    command(native, &button(b"SETCANCEL ", cancel)).await?;
+    command(pinentry, &button(b"SETOK ", ok)).await?;
+    command(pinentry, &button(b"SETCANCEL ", cancel)).await?;
     match third {
-        Some(third) => Ok(command(native, &button(b"SETNOTOK ", third)).await?.0 == 0),
+        Some(third) => Ok(command(pinentry, &button(b"SETNOTOK ", third)).await?.0 == 0),
         None => Ok(true),
     }
 }
@@ -129,9 +133,9 @@ enum Answer {
     TimedOut,
 }
 
-async fn confirm(native: &mut Native) -> Result<Answer> {
+async fn confirm(pinentry: &mut Pinentry) -> Result<Answer> {
     let start = Instant::now();
-    let code = timeout(LIMIT + GRACE, command(native, b"CONFIRM\n"))
+    let code = timeout(LIMIT + GRACE, command(pinentry, b"CONFIRM\n"))
         .await
         .context("no answer")??
         .0;
@@ -146,11 +150,11 @@ async fn confirm(native: &mut Native) -> Result<Answer> {
 }
 
 /// Sends one command and returns its error code, 0 for `OK`, and any data.
-async fn command(native: &mut Native, request: &[u8]) -> Result<(u32, Vec<u8>)> {
-    native.send(request).await?;
+async fn command(pinentry: &mut Pinentry, request: &[u8]) -> Result<(u32, Vec<u8>)> {
+    pinentry.send(request).await?;
     let mut data = Vec::new();
     loop {
-        let line = native.next().await?.context("normal pinentry exited")?;
+        let line = pinentry.next().await?.context("normal pinentry exited")?;
         let (word, rest) = assuan::parts(&line);
         match word {
             b"OK" => return Ok((0, data)),
@@ -160,7 +164,7 @@ async fn command(native: &mut Native, request: &[u8]) -> Result<(u32, Vec<u8>)> 
                 return Ok((code.filter(|c| *c != 0).unwrap_or(u32::MAX), data));
             }
             b"D" => data.extend_from_slice(rest),
-            b"INQUIRE" => native.send(b"CAN\n").await?,
+            b"INQUIRE" => pinentry.send(b"CAN\n").await?,
             _ => {}
         }
     }

@@ -91,7 +91,7 @@ def returns_after_a_finger(key):
     (folder / "script").write_text("verify-match")
     (folder / "log").touch()
     (folder / "log").chmod(0o666)
-    command = ["python3", "-c", (tests / "fakes/reader.py").read_text(), folder]  # alice may not reach the file
+    command = ["python3", "-c", (tests / "fakes/fprintd.py").read_text(), folder]  # alice may not reach the file
     reader = subprocess.Popen([*command, "reader"], stdout=subprocess.PIPE, text=True)
     desktop = subprocess.Popen([*command, "desktop"], stdout=subprocess.PIPE, text=True, **as_alice)
     assert reader.stdout.readline() == desktop.stdout.readline() == "ready\n"

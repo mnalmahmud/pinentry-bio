@@ -7,9 +7,9 @@ import time
 import unittest
 from pathlib import Path
 
-from helpers import agent, private
+from helpers import agent, sandbox
 from helpers.agent import repo, run
-from helpers.private import alice, as_user, binary, bob, check, config, mode, mount, policies, program, readable, state
+from helpers.sandbox import alice, as_user, binary, bob, check, config, mode, mount, policies, program, readable, state
 
 carol = 64003  # only getent knows this one
 own, elsewhere = state / str(alice), Path("/var/lib/elsewhere")
@@ -22,7 +22,7 @@ accounts = {}
 
 
 def setUpModule():
-    private.enter()
+    sandbox.enter()
     for name in ("group", "gshadow"):
         path = Path("/etc", name)
         accounts[path] = path.read_text()
@@ -56,7 +56,7 @@ class InstallTest(unittest.TestCase):
 
     def setUp(self):
         self.addCleanup(self.clean)
-        self.output = private.install()
+        self.output = sandbox.install()
 
     def clean(self):
         for path in (state, elsewhere, config.parent, program.parent):

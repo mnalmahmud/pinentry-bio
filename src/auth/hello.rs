@@ -97,7 +97,7 @@ pub fn available() -> Result<()> {
 }
 
 /// Makes a new key in Hello, and returns its number. `None` if the person refused.
-pub fn create(limit: Duration) -> Result<Option<Vec<u8>>> {
+pub fn ask_to_create(limit: Duration) -> Result<Option<Vec<u8>>> {
     let text = "Setting up pinentry-bio, step 1 of 3";
     in_window(text, move |window| create_in(window, limit))?
 }
@@ -185,12 +185,12 @@ fn create_in(window: HWND, limit: Duration) -> Result<Option<Vec<u8>>> {
 }
 
 /// Asks the person, and then returns the key that belongs to `salt`.
-pub fn key(id: &[u8], salt: [u8; KEY], text: &str, limit: Duration) -> Result<Answer> {
+pub fn ask_for_key(id: &[u8], salt: [u8; KEY], text: &str, limit: Duration) -> Result<Answer> {
     let id = id.to_vec();
-    in_window(text, move |window| key_in(window, id, salt, limit))?
+    in_window(text, move |window| ask_in(window, id, salt, limit))?
 }
 
-fn key_in(window: HWND, mut id: Vec<u8>, mut salt: [u8; KEY], limit: Duration) -> Result<Answer> {
+fn ask_in(window: HWND, mut id: Vec<u8>, mut salt: [u8; KEY], limit: Duration) -> Result<Answer> {
     let (site, kind, hash) = (wide(SITE), wide("public-key"), wide("SHA-256"));
     let mut client = client_data("webauthn.get")?;
     let mut credential = WEBAUTHN_CREDENTIAL {

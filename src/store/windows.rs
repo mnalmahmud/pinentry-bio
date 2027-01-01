@@ -130,7 +130,7 @@ impl Store {
     /// Makes our key in Hello. Everything saved depends on Hello always giving the same answer
     /// for the same salt, so this is tried first, on each computer.
     async fn new_key(&self, salt: &[u8; KEY]) -> Result<(Vec<u8>, Secret)> {
-        let made = in_thread(LIMIT + GRACE, || hello::create(LIMIT)).await;
+        let made = in_thread(LIMIT + GRACE, || hello::ask_to_create(LIMIT)).await;
         let number = made.context("Windows Hello did not answer")??;
         let number = number.context(NotApproved)?;
         let text = |step: &str| format!("Setting up pinentry-bio, step {step} of 3");
@@ -226,7 +226,7 @@ impl Store {
 async fn ask(number: &[u8], salt: &[u8; KEY], text: String, limit: Duration) -> Result<Answer> {
     let (number, salt) = (number.to_vec(), *salt);
     in_thread(limit + GRACE, move || {
-        hello::key(&number, salt, &text, limit)
+        hello::ask_for_key(&number, salt, &text, limit)
     })
     .await
     .context("Windows Hello did not answer")?

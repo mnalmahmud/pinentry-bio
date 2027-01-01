@@ -101,7 +101,7 @@ jobs:
         run: mise run lint
       - *test
       - name: Run integration tests
-        run: python3 tests/system/mac.py
+        run: python3 tests/system/macos.py
 
   windows:
     # Nobody can approve here, so a fake library takes the place of Windows Hello.

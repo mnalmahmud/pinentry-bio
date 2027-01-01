@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     auth::{
-        macos::{self, Answer, Rule},
+        local_authentication::{self, Answer, Rule},
         request::Request,
     },
     privilege::Privilege,
@@ -109,7 +109,7 @@ impl Store {
     pub async fn report(&self, report: &mut Report) {
         report.add(CANNOT_SAVE, self.describe());
         report.works("Only this Mac's security chip can open your saved passphrases");
-        if macos::resists_quantum_computers() {
+        if local_authentication::resists_quantum_computers() {
             report.works("New ones are also protected from future quantum computers");
         }
         if self.fingerprint_only
@@ -155,7 +155,7 @@ impl Store {
         let name = hash(id);
         // The chip would refuse, but not say that this is why.
         if let Ok(before) = self.read(&finger(id))
-            && macos::fingers()? != **before
+            && local_authentication::fingers()? != **before
         {
             return Ok(Loaded::Unreadable(anyhow!("your fingerprints changed")));
         }
@@ -164,7 +164,7 @@ impl Store {
             "{} for {}{}",
             request.purpose,
             request.asker,
-            request.work()
+            request.branch_and_message()
         );
         let found = with_dialog({
             let name = name.clone();
@@ -174,7 +174,7 @@ impl Store {
             return Ok(Loaded::Unreadable(anyhow!("it is gone from the Keychain")));
         };
         let opened = in_thread(limit + GRACE, move || {
-            macos::open(&name, &entry, &reason, limit)
+            local_authentication::ask_to_open(&name, &entry, &reason, limit)
         });
         Ok(match opened.await.context("macOS gave no answer")?? {
             Answer::Opened(passphrase) if is_storable(&passphrase) => {
@@ -223,12 +223,12 @@ impl Store {
         let (rule, fingers) = if cfg!(test) {
             (Rule::Nobody, None) // who could approve
         } else if self.fingerprint_only {
-            let fingers = macos::fingers().context("Touch ID can't be used")?;
+            let fingers = local_authentication::fingers().context("Touch ID can't be used")?;
             (Rule::Finger, Some(fingers))
         } else {
             (Rule::AnyWay, None)
         };
-        let sealed = macos::seal(&name, passphrase, rule, true);
+        let sealed = local_authentication::seal(&name, passphrase, rule, true);
         let entry = sealed.context("the security chip failed")?;
         with_dialog(move || {
             // Never update an item. Another program may have made it, and could then read
@@ -330,7 +330,7 @@ fn keychain(
     if size == MISSING {
         return Ok(None);
     }
-    let size = macos::result(&out, size)?.len();
+    let size = local_authentication::result(&out, size)?.len();
     out.truncate(size);
     Ok(Some(out))
 }
@@ -450,15 +450,16 @@ mod tests {
     #[test]
     fn the_chip_opens_nothing_without_approval() -> Result<()> {
         let second = Duration::from_secs(1);
-        let guarded = macos::seal("name", b"secret", Rule::AnyWay, true)?;
+        let guarded = local_authentication::seal("name", b"secret", Rule::AnyWay, true)?;
         assert!(!guarded.windows(6).any(|part| part == b"secret"));
-        let answer = macos::open("name", &guarded, "test", second)?;
+        let answer = local_authentication::ask_to_open("name", &guarded, "test", second)?;
         assert!(matches!(answer, Answer::Refused));
 
-        let open = |name, bytes: &[u8]| macos::open(name, bytes, "test", second);
+        let open =
+            |name, bytes: &[u8]| local_authentication::ask_to_open(name, bytes, "test", second);
         // The second is how older versions of macOS and pinentry-bio saved.
         for quantum in [true, false] {
-            let entry = macos::seal("name", b"secret", Rule::Nobody, quantum)?;
+            let entry = local_authentication::seal("name", b"secret", Rule::Nobody, quantum)?;
             assert!(
                 matches!(open("name", &entry)?, Answer::Opened(text) if text[..] == *b"secret")
             );

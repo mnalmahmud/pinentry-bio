@@ -8,9 +8,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from . import agent, private
+from . import agent, sandbox
 from .agent import in_terminal, run, tests, wait_until, works
-from .private import alice, as_user, bob, check, program, state
+from .sandbox import alice, as_user, bob, check, program, state
 
 shared = Path("/usr/local/share")  # where the fakes get their answers and note what they were asked
 SYSTEM_BUS, SESSION_BUS = "/run/dbus/system_bus_socket", "/run/dbus/session"
@@ -23,8 +23,8 @@ BUS = '''<busconfig><type>system</type><listen>unix:path=%s</listen>
 
 def prepare(polkit=True, session_bus=False):
     """For setUpModule. What it starts ends with the module."""
-    private.enter()
-    private.install()
+    sandbox.enter()
+    sandbox.install()
     start_bus(SYSTEM_BUS)
     if session_bus:
         start_bus(SESSION_BUS)

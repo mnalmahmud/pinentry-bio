@@ -1,6 +1,6 @@
 //! The single controller between the agent and normal pinentry.
 use super::{
-    Native,
+    Pinentry,
     agent::Agent,
     assuan,
     question::{self, Choice},
@@ -84,7 +84,7 @@ struct Progress {
 pub struct Session<'a, R, W> {
     agent: Agent<R>,
     reply: W,
-    native: &'a mut Native,
+    pinentry: &'a mut Pinentry,
     /// Whether pinentry-bio is on. If not, everything passes through.
     enabled: bool,
     fingerprint_only: bool,
@@ -98,7 +98,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
     pub fn new(
         agent: Agent<R>,
         reply: W,
-        native: &'a mut Native,
+        pinentry: &'a mut Pinentry,
         config: &Config,
         store: Option<Store>,
         over_ssh: bool,
@@ -106,7 +106,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
         Self {
             agent,
             reply,
-            native,
+            pinentry,
             enabled: config.enabled,
             fingerprint_only: config.fingerprint_only,
             store,
@@ -126,7 +126,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
             );
             if can_send && let Some(line) = self.agent.line.take() {
                 if let State::Active(active) = &mut state {
-                    self.native.send(&line).await?;
+                    self.pinentry.send(&line).await?;
                     if assuan::is(&line, "END") || assuan::is(&line, "CAN") {
                         active.inquiry = false;
                     }
@@ -136,7 +136,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
                     if self.enabled && self.offer_to_save().await {
                         self.offer_to_delete_old().await;
                     }
-                    self.native.send(&line).await?;
+                    self.pinentry.send(&line).await?;
                     self.close().await;
                     return Ok(());
                 }
@@ -144,9 +144,9 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
                     continue;
                 }
                 if self.enabled && assuan::is(&line, "SETKEYINFO") {
-                    self.native.send(b"SETKEYINFO --clear\n").await?;
+                    self.pinentry.send(b"SETKEYINFO --clear\n").await?;
                 } else {
-                    self.native.send(&line).await?;
+                    self.pinentry.send(&line).await?;
                 }
                 if !assuan::is_silent(&line) {
                     state = State::Active(InFlight {
@@ -161,7 +161,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
                 match &mut state {
                     State::Idle => return Ok(()),
                     State::Active(active) if active.inquiry => {
-                        self.native.send(b"CAN\n").await?; // nobody is left to answer
+                        self.pinentry.send(b"CAN\n").await?; // nobody is left to answer
                         active.inquiry = false;
                     }
                     State::Active(_) => {}
@@ -169,7 +169,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
             }
             tokio::select! {
                 heard = self.agent.listen(!matches!(state, State::Idle)) => heard?,
-                line = self.native.next() => {
+                line = self.pinentry.next() => {
                     let Some(line) = line? else { bail!("normal pinentry exited") };
                     self.reply.write_all(&line).await?;
                     if assuan::is(&line, "OK") || assuan::is(&line, "ERR") {
@@ -387,20 +387,20 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
             return false;
         }
         let name = self.prompt.key_name();
-        let result = match question::ask(self.native, name.as_deref(), self.fingerprint_only).await
-        {
-            Ok(Choice::Save) => {
-                let saved = store.save(key, &typed).await;
-                if let Err(error) = &saved
-                    && !error.is::<NotApproved>()
-                {
-                    let _ = question::tell_not_saved(self.native).await;
+        let result =
+            match question::ask(self.pinentry, name.as_deref(), self.fingerprint_only).await {
+                Ok(Choice::Save) => {
+                    let saved = store.save(key, &typed).await;
+                    if let Err(error) = &saved
+                        && !error.is::<NotApproved>()
+                    {
+                        let _ = question::tell_not_saved(self.pinentry).await;
+                    }
+                    saved.map(|()| Choice::Save)
                 }
-                saved.map(|()| Choice::Save)
-            }
-            Ok(Choice::Never) => store.save_never(key).await.map(|()| Choice::Never),
-            other => other,
-        };
+                Ok(Choice::Never) => store.save_never(key).await.map(|()| Choice::Never),
+                other => other,
+            };
         match result {
             Ok(Choice::NotNow) => false,
             Ok(choice) => {
@@ -422,7 +422,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
         let name = self.prompt.key_name();
         let result = async {
             if store.has_old(key).await? {
-                if question::may_delete_old(self.native, name.as_deref()).await? {
+                if question::ask_to_delete_old(self.pinentry, name.as_deref()).await? {
                     store.delete_old(key).await?;
                 }
                 store.forget_taken(key)?;
@@ -437,10 +437,10 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
     /// The agent stops reading after `BYE`, so failed writes to it are expected.
     async fn close(&mut self) {
         let _ = tokio::time::timeout(CLOSE_LIMIT, async {
-            while let Ok(Some(line)) = self.native.next().await {
+            while let Ok(Some(line)) = self.pinentry.next().await {
                 let _ = self.reply.write_all(&line).await;
             }
-            self.native.wait().await;
+            self.pinentry.wait().await;
         })
         .await;
     }

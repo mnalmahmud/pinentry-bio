@@ -1,5 +1,5 @@
 //! How to find the program that asks, and what it is about to do.
-use super::{Asker, clean, command, is_helper, shorten, work};
+use super::{Asker, clean, command, git, is_helper, shorten};
 use std::{env, iter, path::Path};
 
 // Each has `program`, its `words` (the command line) and its `folder`, for the number of a
@@ -98,7 +98,7 @@ fn describe(chain: &[(u32, String)]) -> Asker {
             && parent == "git"
             && let Some(command) = &detail
         {
-            asker.work = work::describe(&folder, &home, command);
+            asker.branch_and_message = git::describe(&folder, &home, command);
         }
     }
     if let Some(detail) = detail {

@@ -1,5 +1,5 @@
 // The Mac's security chip. Apple offers it only to Swift in a way that needs no paid
-// account. See macos.rs, which calls these.
+// account. See local_authentication.rs, which calls these.
 //
 // Each entry has its own key, which the chip made and only the chip can use, after it asked
 // the person. Encrypting needs only the public half, so saving asks nobody.
@@ -22,7 +22,7 @@ let oneTimeSize = 65
 /// No length of the chip's key starts like this.
 let quantumMark: UInt8 = 0xFF
 
-// The same numbers as in macos.rs. Anything from 0 up is the length of the result.
+// The same numbers as in local_authentication.rs. Anything from 0 up is the length of the result.
 let refused = -1
 let failed = -2
 let unreadable = -3
@@ -102,7 +102,7 @@ func quantumSecret(_ blob: Data, _ encapsulated: Data) throws -> SymmetricKey {
         .decapsulate(encapsulated)
 }
 
-/// What approving means. The numbers are those of `Rule` in macos.rs.
+/// What approving means. The numbers are those of `Rule` in local_authentication.rs.
 func rule(_ number: Int32) throws -> SecAccessControl {
     var problem: Unmanaged<CFError>?
     let flags: SecAccessControlCreateFlags

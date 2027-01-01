@@ -38,8 +38,8 @@ pub async fn serve(config: &Config, args: &[OsString], privilege: Privilege) -> 
     let stopped = system::stopped()?;
 
     let over_ssh = over_ssh();
-    let mut native = match start(config, args, over_ssh) {
-        Ok(native) => native,
+    let mut pinentry = match start(config, args, over_ssh) {
+        Ok(pinentry) => pinentry,
         Err(error) => {
             output.write_all(NO_PINENTRY).await?;
             return Err(error);
@@ -49,7 +49,7 @@ pub async fn serve(config: &Config, args: &[OsString], privilege: Privilege) -> 
     let store = open_store(config, privilege);
     let result = tokio::select! {
         result = async {
-            match greeting(&mut native).await {
+            match greeting(&mut pinentry).await {
                 Ok(line) => output.write_all(&line).await?,
                 Err(error) => {
                     output.write_all(NO_PINENTRY).await?;
@@ -57,11 +57,11 @@ pub async fn serve(config: &Config, args: &[OsString], privilege: Privilege) -> 
                 }
             }
             let agent = Agent::new(input, unread);
-            Session::new(agent, &mut output, &mut native, config, store, over_ssh).run().await
+            Session::new(agent, &mut output, &mut pinentry, config, store, over_ssh).run().await
         } => result,
         why = stopped => Err(why),
     };
-    native.stop().await;
+    pinentry.stop().await;
     result
 }
 
@@ -76,19 +76,19 @@ fn open_store(config: &Config, privilege: Privilege) -> Option<Store> {
         .ok()
 }
 
-fn start(config: &Config, args: &[OsString], over_ssh: bool) -> Result<Native> {
+fn start(config: &Config, args: &[OsString], over_ssh: bool) -> Result<Pinentry> {
     ensure!(
         std::env::var_os(GUARD).is_none(),
         "`pinentry` in the configuration leads back to pinentry-bio"
     );
     #[cfg(windows)]
-    return Native::spawn(&system::find_pinentry(&config.pinentry), args, over_ssh);
+    return Pinentry::spawn(&system::find_pinentry(&config.pinentry), args, over_ssh);
     #[cfg(not(windows))]
-    Native::spawn(&config.pinentry, args, over_ssh)
+    Pinentry::spawn(&config.pinentry, args, over_ssh)
 }
 
-async fn greeting(native: &mut Native) -> Result<Secret> {
-    let line = timeout(GREETING_LIMIT, native.next())
+async fn greeting(pinentry: &mut Pinentry) -> Result<Secret> {
+    let line = timeout(GREETING_LIMIT, pinentry.next())
         .await
         .context("normal pinentry did not answer")??;
     match line {
@@ -99,9 +99,9 @@ async fn greeting(native: &mut Native) -> Result<Secret> {
 
 /// Whether normal pinentry works, for `--check`.
 pub async fn try_pinentry(config: &Config) -> Result<()> {
-    let mut native = start(config, &[], false)?;
-    let result = greeting(&mut native).await;
-    native.stop().await;
+    let mut pinentry = start(config, &[], false)?;
+    let result = greeting(&mut pinentry).await;
+    pinentry.stop().await;
     result.map(|_| ())
 }
 
@@ -110,13 +110,13 @@ pub async fn try_pinentry(config: &Config) -> Result<()> {
 const GUARD: &str = "PINENTRY_BIO_ACTIVE";
 const STOP_LIMIT: Duration = Duration::from_secs(1);
 
-pub struct Native {
+pub struct Pinentry {
     child: Child,
     input: ChildStdin,
     output: LineReader<ChildStdout>,
 }
 
-impl Native {
+impl Pinentry {
     pub fn spawn(program: &str, args: &[OsString], over_ssh: bool) -> Result<Self> {
         let mut command = Command::new(program);
         // Mac apps start gpg-agent with a PATH that lacks these.

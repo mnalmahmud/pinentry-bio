@@ -18,17 +18,13 @@ struct Answer {
 }
 
 /// `Ok(false)` means denied, cancelled or timed out. An error if the screen is locked.
-pub async fn approve(
-    request: &Request<'_>,
-    limit: Duration,
-    fingerprint_only: bool,
-) -> Result<bool> {
+pub async fn ask(request: &Request<'_>, limit: Duration, fingerprint_only: bool) -> Result<bool> {
     let asking = async {
         let screen = Screen::find().await;
         ensure!(!screen.is_locked().await, LOCKED);
         tokio::select! {
             () = screen.locked() => bail!(LOCKED),
-            answer = ask(request, limit, fingerprint_only) => answer,
+            answer = ask_unlocked(request, limit, fingerprint_only) => answer,
         }
     };
     let answer = tokio::time::timeout(limit, asking).await;
@@ -37,7 +33,11 @@ pub async fn approve(
 
 /// Polkit, or the fingerprint reader if Polkit has no dialog program, or if its dialog must not
 /// be used because it accepts the password too. `limit` is only shown.
-async fn ask(request: &Request<'_>, limit: Duration, fingerprint_only: bool) -> Result<bool> {
+async fn ask_unlocked(
+    request: &Request<'_>,
+    limit: Duration,
+    fingerprint_only: bool,
+) -> Result<bool> {
     ensure!(has_display(), "no display to ask on");
     let request = request.to_string();
     let why = if fingerprint_only {
@@ -49,7 +49,7 @@ async fn ask(request: &Request<'_>, limit: Duration, fingerprint_only: bool) -> 
         }
         "Polkit has no dialog program, and the fingerprint reader can't be used"
     };
-    fprintd::verify(&request, limit).await.context(why)
+    fprintd::ask(&request, limit).await.context(why)
 }
 
 fn has_display() -> bool {

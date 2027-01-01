@@ -30,12 +30,12 @@ pub fn tell(level: Level, text: &str) {
         // Parts can come from other programs, which must not add lines.
         let text = format!("{level:?}: {text}").replace(char::is_control, " ");
         eprintln!("pinentry-bio: {text}");
-        let _ = write(&text);
+        let _ = always(&text);
     }
 }
 
 #[cfg(unix)]
-pub fn write(text: &str) -> Result<()> {
+pub fn always(text: &str) -> Result<()> {
     use nix::libc;
     let text = std::ffi::CString::new(text)?;
     // SAFETY: the strings end in a zero byte, and the name is kept but never freed. A fixed
@@ -49,7 +49,7 @@ pub fn write(text: &str) -> Result<()> {
 
 /// The "Application" part of the event log. Only administrators can empty it.
 #[cfg(windows)]
-pub fn write(text: &str) -> Result<()> {
+pub fn always(text: &str) -> Result<()> {
     use crate::windows::wide;
     use std::{io::Error, ptr};
     use windows_sys::Win32::System::EventLog::{
