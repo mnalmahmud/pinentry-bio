@@ -1,10 +1,10 @@
-//! macOS keeps entries in the login Keychain. It hands an item only to the program that
-//! made it, and asks the user before any other program may read it. What is in them is
-//! encrypted, and only the Mac's security chip can open it. `keychain.swift` has the calls.
+//! macOS: the login Keychain has the encrypted passphrases. It hands an item only to the program
+//! that made it, and asks the user before any other program may read it. Only the Mac's security
+//! chip can open the keys to them, which are in our files. `keychain.swift` has the calls.
 use super::{
-    Which, entry_file, in_thread, is_storable,
-    old::finger,
-    old_copies,
+    Which,
+    entry::{EntryKey, GuardedKey, Owner, Protection, Sealed, add_field, field},
+    entry_file, in_thread, is_storable, old_copies,
     unix::{Folder, check_private, served_user},
 };
 use crate::{
@@ -19,6 +19,7 @@ use nix::{
     fcntl::{OFlag, open},
     libc,
     sys::stat::Mode,
+    unistd::getuid,
 };
 use std::{
     ffi::{CStr, CString, c_char, c_void},
@@ -70,14 +71,12 @@ enum Action {
     Delete = 3,
 }
 
-pub struct Store {
-    /// Only for names, "never" markers and what is known of the fingers.
-    pub(super) folder: Folder,
-}
+pub struct Guard;
 
-impl Store {
-    /// macOS keeps entries apart itself and needs no group.
-    pub fn open(privilege: Privilege) -> Result<Self> {
+impl Guard {
+    /// The folder is open to the user's other programs. What is in it is useless without the
+    /// Keychain and the chip.
+    pub fn open(privilege: Privilege) -> Result<(Folder, Owner, Self)> {
         privilege.give_up();
         let user = served_user()?;
         ensure!(
@@ -93,9 +92,16 @@ impl Store {
         let folder =
             open(&path, flags, Mode::empty()).with_context(|| format!("it can't open {shown}"))?;
         check_private(&folder, &shown)?;
-        Ok(Self {
-            folder: Folder(folder),
-        })
+        let owner = Owner {
+            uid: getuid().as_raw(),
+            name: user.name.clone(),
+        };
+        Ok((Folder(folder), owner, Self))
+    }
+
+    #[allow(clippy::unused_self, reason = "as on other systems")]
+    pub const fn can_ask(&self) -> bool {
+        true // or the passphrase is typed each time, as without us
     }
 
     /// For `--check`.
@@ -104,64 +110,46 @@ impl Store {
         clippy::unused_async_trait_impl,
         reason = "as on other systems"
     )]
-    pub async fn report(&self, report: &mut Report, rule: Rule) {
-        report.add(CANNOT_SAVE, self.describe());
+    pub async fn report(&self, report: &mut Report, rule: Rule, saved: &[Sealed]) {
+        report.add(CANNOT_SAVE, describe(saved.len()));
         report.works("Only this Mac's security chip can open your saved passphrases");
         if local_authentication::resists_quantum_computers() {
             report.works("New ones are also protected from future quantum computers");
         }
+        let with_password = saved.iter().filter(|sealed| sealed.rule != Rule::Finger);
         if rule == Rule::Finger
-            && let Ok(names) = self.names()
+            && let count @ 1.. = with_password.count()
         {
-            let entries = names.iter().filter(|name| !name.contains('.'));
-            let with_password = entries.filter(|name| !names.contains(&format!("{name}.finger")));
-            if let count @ 1.. = with_password.count() {
-                report.note(&format!(
-                    "Your login password still opens {}, from before `fingerprint_only`. To \
-                     change that, use --forget and save again.",
-                    counted(count, "saved passphrase")
-                ));
-            }
+            report.note(&format!(
+                "Your login password still opens {}, from before `fingerprint_only`. To change \
+                 that, use --forget and save again.",
+                counted(count, "saved passphrase")
+            ));
         }
         if let Ok(old @ [_, ..]) = items(OLD_SERVICE, None).as_deref() {
             old_copies(report, old.len(), "Keychain");
         }
     }
 
-    fn describe(&self) -> Result<String> {
-        let mut state = 0;
-        // SAFETY: no Keychain means the default one, and only `state` is written to.
-        let status = unsafe { SecKeychainGetStatus(ptr::null(), &raw mut state) };
-        ensure!(
-            status == 0_i32,
-            "there is no login Keychain (error {status})"
-        );
-        let names = self.names().context("the login Keychain can't be used")?;
-        let count = names.iter().filter(|name| !name.contains('.')).count();
-        let saved = counted(count, "saved passphrase");
-        Ok(format!("Your login Keychain works, with {saved}"))
-    }
-
-    /// Asks nobody, even when the Keychain is locked.
+    /// By the rule that the chip knows.
     #[allow(clippy::unused_self, reason = "as on other systems")]
-    pub fn contains(&self, id: &KeyIdentifier) -> bool {
-        items(SERVICE, Some(&entry_file(id))).is_ok_and(|names| !names.is_empty())
-    }
-
-    /// This is what asks the person, by the rule that the chip knows. An error means "not now": the entry may still be fine.
-    pub async fn load(
+    pub async fn ask_to_open(
         &self,
-        id: &KeyIdentifier,
+        file: &str,
+        sealed: &Sealed,
         request: &Request<'_>,
         _: Rule,
         limit: Duration,
     ) -> Result<Outcome> {
-        let name = entry_file(id);
+        let unreadable = |error| Ok(Outcome::Unreadable(error));
+        let mut by_chip = &*sealed.guarded_key;
+        let fingers = match field(&mut by_chip) {
+            Ok(fingers) if sealed.protection == Protection::Chip => fingers,
+            _ => return unreadable(anyhow!("damaged entry")),
+        };
         // The chip would refuse, but not say that this is why.
-        if let Ok(before) = self.folder.read(&finger(id))
-            && local_authentication::fingers()? != **before
-        {
-            return Ok(Outcome::Unreadable(anyhow!("your fingerprints changed")));
+        if sealed.rule == Rule::Finger && local_authentication::fingers()? != fingers {
+            return unreadable(anyhow!("your fingerprints changed"));
         }
         // macOS puts "pinentry-bio is trying to" before it.
         let reason = format!(
@@ -170,27 +158,87 @@ impl Store {
             request.asker,
             request.branch_and_message()
         );
-        let found = with_dialog({
-            let name = name.clone();
-            move || keychain(Action::Read, SERVICE, Some(&name), &[])
-        });
-        let Some(entry) = found.await? else {
-            return Ok(Outcome::Unreadable(anyhow!("it is gone from the Keychain")));
+        let item = item(file, &sealed.version());
+        let found = with_dialog(move || keychain(Action::Read, SERVICE, Some(&item), &[]));
+        let Some(passphrase) = found.await? else {
+            return unreadable(anyhow!("it is gone from the Keychain"));
         };
+        let (name, by_chip) = (file.to_owned(), by_chip.to_vec());
         let opened = in_thread(limit + GRACE, move || {
-            local_authentication::ask_to_open(&name, &entry, &reason, limit)
+            local_authentication::ask_to_open(&name, &by_chip, &reason, limit)
         });
-        Ok(match opened.await.context("macOS gave no answer")?? {
-            Outcome::Secret(text) if !is_storable(&text) => {
-                Outcome::Unreadable(anyhow!("it is not a passphrase we saved"))
-            }
-            outcome @ (Outcome::Secret(_) | Outcome::Unreadable(_)) => outcome,
+        match opened.await.context("macOS gave no answer")?? {
+            Outcome::Secret(key) => EntryKey::read(&key)
+                .and_then(|key| sealed.open(&key, &passphrase))
+                .map_or_else(unreadable, |passphrase| Ok(Outcome::Secret(passphrase))),
+            Outcome::Unreadable(error) => unreadable(error),
+        }
+    }
+
+    /// Only the chip can open it. The file also gets which fingers the chip knows now, if only
+    /// those may approve.
+    #[allow(
+        clippy::unused_async,
+        clippy::unused_async_trait_impl,
+        clippy::unused_self,
+        reason = "as on other systems"
+    )]
+    pub async fn new_key(
+        &self,
+        file: &str,
+        rule: Rule,
+    ) -> Result<(EntryKey, Protection, GuardedKey)> {
+        let fingers = (rule == Rule::Finger).then(local_authentication::fingers);
+        let fingers = fingers.transpose().context("Touch ID can't be used")?;
+        let key = EntryKey::new()?;
+        let by_chip = local_authentication::seal(file, &key, rule, true);
+        let by_chip = by_chip.context("the security chip failed")?;
+        let mut guarded_key = Vec::new();
+        add_field(&mut guarded_key, &fingers.unwrap_or_default())?;
+        guarded_key.extend_from_slice(&by_chip);
+        Ok((key, Protection::Chip, GuardedKey::read(&guarded_key)))
+    }
+
+    /// An encrypted passphrase, in the Keychain. Another program cannot have made this item
+    /// before us to read what we put in it, because its name is new each time.
+    #[allow(clippy::unused_self, reason = "as on other systems")]
+    pub async fn save(&self, file: &str, version: &str, passphrase: &[u8]) -> Result<()> {
+        let (item, passphrase) = (item(file, version), passphrase.to_vec());
+        with_dialog(move || {
+            let added = keychain(Action::Add, SERVICE, Some(&item), &passphrase);
+            let added = added.context("the Keychain did not save it")?;
+            added.map(drop).context("the Keychain did not save it")
         })
+        .await
+    }
+
+    /// From the Keychain: one version, or every one. Never shows a dialog.
+    #[allow(clippy::unused_self, reason = "as on other systems")]
+    pub async fn delete(&self, file: &str, version: Option<&str>) -> Result<()> {
+        let start = version.map_or_else(|| file.into(), |version| item(file, version));
+        with_dialog(move || {
+            allow_dialogs(false)?;
+            let deleted = delete_all(&[start]);
+            let allowed = allow_dialogs(true); // whether or not that worked
+            deleted.and(allowed)
+        })
+        .await
+    }
+
+    /// From the Keychain, which may ask the person.
+    #[allow(clippy::unused_self, reason = "as on other systems")]
+    pub async fn forget(&self, which: &Which, _: &Folder) -> Result<()> {
+        let starts = match which {
+            Which::Everything => vec![String::new()],
+            Which::Keys(ids) => ids.iter().map(entry_file).collect(),
+        };
+        with_dialog(move || delete_all(&starts)).await
     }
 
     /// Whether pinentry-mac saved this key's passphrase itself. Asks nobody.
     #[allow(
         clippy::unused_async,
+        clippy::unused_self,
         clippy::unused_async_trait_impl,
         reason = "as on other systems"
     )]
@@ -215,68 +263,36 @@ impl Store {
         .await
     }
 
+    #[allow(clippy::unused_self, reason = "as on other systems")]
     pub async fn delete_old(&self, id: &KeyIdentifier) -> Result<()> {
         let name = id.without_usage().unwrap_or_default().to_owned();
         with_dialog(move || delete(OLD_SERVICE, &name)).await
     }
+}
 
-    pub(super) async fn save_passphrase(
-        &self,
-        id: &KeyIdentifier,
-        passphrase: &[u8],
-        rule: Rule,
-    ) -> Result<()> {
-        ensure!(is_storable(passphrase), "this passphrase cannot be stored");
-        let name = entry_file(id);
-        let fingers = (rule == Rule::Finger).then(local_authentication::fingers);
-        let fingers = fingers.transpose().context("Touch ID can't be used")?;
-        let sealed = local_authentication::seal(&name, passphrase, rule, true);
-        let entry = sealed.context("the security chip failed")?;
-        with_dialog(move || {
-            // Never update an item. Another program may have made it, and could then read
-            // what we put in it. If one appears in between, adding ours fails.
-            delete(SERVICE, &name)?;
-            let added = keychain(Action::Add, SERVICE, Some(&name), &entry);
-            let added = added.context("the Keychain did not save it")?;
-            added.map(drop).context("the Keychain did not save it")
-        })
-        .await?;
-        // Only a hint here: the chip knows its rule. Update after saving so a failed save
-        // does not disturb an existing entry's hint.
-        if let Some(fingers) = fingers {
-            self.folder.write(&finger(id), &fingers)?;
-        } else {
-            self.folder.remove(&[finger(id)])?;
-        }
-        Ok(())
-    }
+fn describe(count: usize) -> Result<String> {
+    let mut state = 0;
+    // SAFETY: no Keychain means the default one, and only `state` is written to.
+    let status = unsafe { SecKeychainGetStatus(ptr::null(), &raw mut state) };
+    ensure!(
+        status == 0_i32,
+        "there is no login Keychain (error {status})"
+    );
+    items(SERVICE, None).context("the login Keychain can't be used")?;
+    let saved = counted(count, "saved passphrase");
+    Ok(format!("Your login Keychain works, with {saved}"))
+}
 
-    /// Keeps a "never" marker, and never shows a dialog.
-    pub async fn delete(&self, id: &KeyIdentifier) -> Result<()> {
-        self.folder.remove(&[finger(id)])?;
-        let name = entry_file(id);
-        with_dialog(move || {
-            allow_dialogs(false)?;
-            let deleted = delete(SERVICE, &name);
-            let allowed = allow_dialogs(true); // whether or not that worked
-            deleted.and(allowed)
-        })
-        .await
-    }
+/// What the Keychain calls one version of an entry's encrypted passphrase.
+fn item(file: &str, version: &str) -> String {
+    format!("{file}.{version}")
+}
 
-    pub fn names(&self) -> Result<Vec<String>> {
-        Ok([self.folder.files()?, items(SERVICE, None)?].concat())
-    }
-
-    pub async fn forget(&self, which: &Which) -> Result<bool> {
-        let (markers, entries): (Vec<_>, Vec<_>) = self
-            .files_of(which)?
-            .into_iter()
-            .partition(|name| name.contains('.'));
-        with_dialog(move || entries.iter().try_for_each(|name| delete(SERVICE, name))).await?;
-        self.folder.remove(&markers)?;
-        Ok(true)
-    }
+/// Every item of ours whose name starts like one of these.
+fn delete_all(starts: &[String]) -> Result<()> {
+    let mut ours = items(SERVICE, None)?;
+    ours.retain(|name| starts.iter().any(|start| name.starts_with(start)));
+    ours.iter().try_for_each(|name| delete(SERVICE, name))
 }
 
 /// The names of all entries, or only this one if it exists. Does not read them.
@@ -344,11 +360,6 @@ async fn with_dialog<T: Send + 'static>(
     answer.context("nobody answered the Keychain's dialog")?
 }
 
-/// By the chip, whoever reads the Keychain.
-pub const fn is_protected() -> bool {
-    true
-}
-
 /// Whether we are signed so that macOS lets no other code and no debugger into us.
 fn is_hardened() -> bool {
     const CS_OPS_STATUS: libc::c_uint = 0;
@@ -383,63 +394,85 @@ fn is_hardened() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::auth::NotApproved;
+    use crate::{
+        auth::NotApproved,
+        store::{Store, ToSave},
+    };
 
     fn key(text: &str) -> Result<KeyIdentifier> {
         KeyIdentifier::parse(text.as_bytes()).context("no identifier")
+    }
+
+    fn store(folder: &tempfile::TempDir) -> Result<Store> {
+        Ok(Store {
+            folder: Folder(std::fs::File::open(folder.path())?.into()),
+            owner: Owner {
+                uid: 1000,
+                name: "alice".into(),
+            },
+            guard: Guard,
+        })
     }
 
     /// Uses the real login Keychain. Our own items cause no dialog.
     #[tokio::test]
     async fn keychain_round_trip() -> Result<()> {
         let folder = tempfile::tempdir()?;
-        let store = Store {
-            folder: Folder(std::fs::File::open(folder.path())?.into()),
-        };
-        let id = format!("test/{}", std::process::id());
-        let id = &key(&id)?;
+        let store = store(&folder)?;
+        let id = &key(&format!("test/{}", std::process::id()))?;
         let asker = crate::auth::request::Asker::default();
         let request = Request::new(&asker, None);
         let load = || store.load(id, &request, Rule::AnyWay, Duration::from_secs(1));
+        let new = |passphrase, rule| ToSave {
+            id,
+            name: "Alice",
+            passphrase,
+            rule,
+            taken: false,
+        };
+        let count = || -> Result<usize> {
+            let mut ours = items(SERVICE, None)?;
+            ours.retain(|name| name.starts_with(&entry_file(id)));
+            Ok(ours.len())
+        };
         assert!(!store.contains(id));
         assert!(matches!(load().await?, Outcome::Unreadable(_)));
-        store.delete(id).await?;
+        store.clear(id).await?;
         for text in [&b"first"[..], b"p\xc3\xa4ss %\n", &[b'x'; 255]] {
-            store.save_passphrase(id, text, Rule::Nobody).await?;
+            store.save(&new(text, Rule::Nobody)).await?;
             let loaded = load().await?;
             assert!(matches!(loaded, Outcome::Secret(found) if found[..] == *text));
+            assert_eq!(count()?, 1);
         }
         assert!(store.contains(id) && !store.contains(&key("test/other")?));
-        assert_eq!(items(SERVICE, Some(&entry_file(id)))?.len(), 1);
-        assert!(store.names()?.contains(&entry_file(id)));
-        assert!(
-            store
-                .save_passphrase(id, &[b'x'; 256], Rule::Nobody)
-                .await
-                .is_err()
-        );
+        assert!(store.save(&new(&[b'x'; 256], Rule::Nobody)).await.is_err());
+
+        // Without the Keychain's part it cannot be read.
+        store.guard.delete(&entry_file(id), None).await?;
+        assert!(matches!(load().await?, Outcome::Unreadable(_)) && count()? == 0);
+
         // As it is really used. Nobody approves here, so the dialog closes after a second.
-        store.save_passphrase(id, b"guarded", Rule::AnyWay).await?;
+        store.save(&new(b"guarded", Rule::AnyWay)).await?;
         assert!(load().await.is_err_and(|error| error.is::<NotApproved>()));
-        store.delete(id).await?;
-        assert!(!store.contains(id));
+        store.save_never(id, "Alice").await?;
+        assert!(!store.contains(id) && !store.may_save(id) && count()? == 0);
+
+        store.save(&new(b"again", Rule::Nobody)).await?;
+        assert!(store.forget(&Which::Keys(vec![id.clone()])).await?);
+        assert!(!store.contains(id) && store.may_save(id) && count()? == 0);
         Ok(())
     }
 
     /// With an item like pinentry-mac's, but our own, so that macOS does not ask.
     #[tokio::test]
     async fn finds_what_pinentry_mac_saved() -> Result<()> {
-        let folder = tempfile::tempdir()?;
-        let store = Store {
-            folder: Folder(std::fs::File::open(folder.path())?.into()),
-        };
         let name = format!("test{}", std::process::id());
         let gpg = &key(&format!("n/{name}"))?;
         keychain(Action::Add, OLD_SERVICE, Some(&name), b"right")?;
-        let found = store.load_old(gpg).await?;
+        let found = Guard.load_old(gpg).await?;
         assert!(found.is_some_and(|found| found[..] == *b"right"));
-        store.delete_old(gpg).await?;
-        assert!(!store.has_old(gpg).await?);
+        Guard.delete_old(gpg).await?;
+        assert!(!Guard.has_old(gpg).await?);
 
         // One that another program made without a name is none of ours.
         let service = c"pinentry-bio-test";

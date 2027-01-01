@@ -35,9 +35,13 @@ def check(program=installed):
     return run(program, "--check", "--config", config, ok=None, env=env)
 
 
+def file_of(key):
+    return folder / hashlib.sha256(key.encode()).hexdigest()
+
+
 def in_keychain(key):
-    account = hashlib.sha256(key.encode()).hexdigest()
-    return account in run("security", "find-generic-password", "-s", "pinentry-bio", "-a", account, ok=None)
+    """The encrypted passphrase. Only looks at names, so macOS asks nobody."""
+    return f'"{file_of(key).name}.' in run("security", "dump-keychain")
 
 
 # As built it lacks the Hardened Runtime, so it saves nothing.
@@ -68,6 +72,7 @@ print("other programs' code is kept out" if protected else "System Integrity Pro
 
 log = Agent.save(key="n/MAC")
 assert "SETOK Save\n" in log and in_keychain("n/MAC"), log
+assert file_of("n/MAC").read_bytes().startswith(b"PBIO\2\5")
 # Now it wants approval. Nobody gives it here, so normal pinentry opens and nothing changes.
 noted = Agent.types(key="n/MAC").noted()
 assert f'asked by {Path(run("ps", "-o", "comm=", "-p", str(os.getpid())).strip()).name}' in noted and not (work / "user_data").read_text(), noted
@@ -110,7 +115,7 @@ if "Touch ID or" not in check():
     assert "✗ `fingerprint_only` can't work" in output, output
     assert "Your login password still opens 1 saved passphrase" in output, output
     Agent.save(key="n/FINGER", fails=True)
-    assert not in_keychain("n/FINGER")
+    assert not in_keychain("n/FINGER") and not file_of("n/FINGER").exists()
     config.write_text(settings)
     print("fingerprint_only: saves nothing without Touch ID")
 
@@ -121,7 +126,7 @@ assert "works, with 1 saved passphrase\n" in check()
 never = Agent(key="n/NEVER", pins=["right"], confirms="third")
 never.getpin()
 never.bye()
-assert len(list(folder.glob("*.never"))) == 1 and not in_keychain("n/NEVER")
+assert file_of("n/NEVER").read_bytes()[5] == 0 and not in_keychain("n/NEVER")
 assert run(installed, "--list") == "NAME  TYPE  SAVED  KEYGRIP\nkey   GPG   yes    n/MAC\nkey   GPG   never  n/NEVER\n"
 Agent.types(key="n/NEVER")
 print("saving and never saving: work")

@@ -10,7 +10,7 @@ If a task conflicts with one, stop and ask.
 - Never give normal pinentry the real key identifier or the caching option: it could return the passphrase without approval.
 - After two rejected passphrases in a row, do not offer to save. GnuPG allows three tries, and does not tell us whether the last one was right.
 - Write the key and the program to the system log, if there is one, before returning a saved passphrase. Afterwards, malware could stop us first.
-- Never decrypt a saved passphrase before approval. Each `load` in `src/store` asks for it itself, so that no caller can forget. On Windows and macOS, Windows Hello or the security chip must guard the key: every program of the user could read any other.
+- Never decrypt a saved passphrase before approval. Each protection in `src/store` asks for it itself, before it gives the key, so that no caller can forget. On Windows and macOS, Windows Hello or the security chip must guard the key: every program of the user could read any other.
 
 ## Never
 

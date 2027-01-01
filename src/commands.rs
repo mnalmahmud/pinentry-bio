@@ -326,7 +326,12 @@ async fn delete(store: &Store, keys: &[SavedKey], which: &Which) -> Result<()> {
     let all_gone = store.forget(which).await?;
     println!("Deleted");
     if !all_gone {
-        println!("Your keyring still has encrypted copies, but nothing can open them");
+        let place = if cfg!(target_os = "macos") {
+            "Keychain"
+        } else {
+            "keyring"
+        };
+        println!("Your {place} still has encrypted copies, but nothing can open them");
     }
     println!("To make GnuPG forget too, run: gpgconf --reload gpg-agent");
     Ok(())

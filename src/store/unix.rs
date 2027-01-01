@@ -19,12 +19,6 @@ use zeroize::Zeroizing;
 pub struct Folder(pub OwnedFd);
 
 impl Folder {
-    #[cfg(target_os = "macos")]
-    pub fn exists(&self, name: &str) -> bool {
-        use nix::{fcntl::AtFlags, sys::stat::fstatat};
-        fstatat(&self.0, name, AtFlags::AT_SYMLINK_NOFOLLOW).is_ok()
-    }
-
     pub fn read(&self, name: &str) -> Result<Zeroizing<Vec<u8>>> {
         let flags = OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC;
         let file = openat(&self.0, name, flags, Mode::empty())?;

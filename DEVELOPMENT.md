@@ -60,8 +60,8 @@ When and how it asks:
 - A TPM that we have no permission for counts as missing, and `--check` reports it. Otherwise some people could never save, such as on FreeBSD when another program owns the TPM. A TPM that fails in any other way stops saving.
 - Passphrases without a key, such as that of a file from `gpg --symmetric`, are never saved: GnuPG does not tell us whether they were right.
 - Without a system log, saved passphrases are still returned. On Linux, `--check` reports that it is missing.
-- `fingerprint_only` is remembered for each entry, because other programs can change the settings but not our folder. On macOS the chip's key has the rule, and a file only says which fingers were known, to explain why the chip refuses.
-- With a keyring, the file is written last. After a crash in between, the keyring has an encrypted copy that nothing can open, until `--forget`.
+- `fingerprint_only` is remembered for each entry, because other programs can change the settings but not our folder. On macOS the chip's key has the rule too, and the entry says which fingers were known, to explain why the chip refuses.
+- With a keyring or the Keychain, the file is written last. After a crash in between, they have an encrypted copy that nothing can open, until `--forget`.
 - An entry that we cannot read, such as one from an older version, counts as not there. Saving replaces it.
 - KeePassXC keeps old encrypted copies after a passphrase is replaced, because it may ask the person before each deletion. `--forget` moves them to its recycle bin.
 
@@ -83,30 +83,35 @@ Normal pinentry can save passphrases in the keyring itself, where other programs
 
 A change makes saved passphrases unreadable, so it needs a new version number.
 
-On Linux and the BSDs, each key has one file, named by the SHA-256 of the key identifier. Numbers are big-endian. Variable fields start with a 2-byte length.
+Each key has one file, named by the SHA-256 of the key identifier. Numbers are big-endian. Variable fields start with a 2-byte length.
 
 | Field | Size |
 | --- | --- |
 | `PBIO` | 4 bytes |
 | Version, `2` | 1 byte |
-| Protection: 1 TPM, 2 keyring, 3 folder only. 0: never ask to save for this key | 1 byte |
+| Protection: 1 TPM, 2 keyring, 3 folder only, 4 Windows Hello, 5 the Mac's chip and the Keychain. 0: never ask to save for this key | 1 byte |
 | Who may approve: 1 any way, 2 only a finger. 0 with protection 0 | 1 byte |
-| User ID | 4 bytes |
-| Account name | variable |
+| User ID, or 0 on Windows | 4 bytes |
+| Account name, or the SID on Windows | variable |
 | Key identifier | variable |
-| Guarded key: 32 bytes, or what the TPM sealed them into. Empty with protection 0 | variable |
-| Encrypted passphrase. Empty with protection 0, and with 2, where the keyring has it | variable |
+| Guarded key, see below. Empty with protection 0 | variable |
+| Encrypted passphrase. Empty with protection 0, and with 2 and 5, where the keyring or Keychain has it | variable |
 | Name from GnuPG's window, for `--list` and `--forget` | variable |
 | 1 if nobody has decided yet about an [old copy](#saving), else 0 | 1 byte |
 
 - The encrypted passphrase is always 296 bytes, so that it does not show its length: a 24-byte nonce, then the encrypted 256 bytes, then a 16-byte tag. Encrypted are 1 byte with the length, the passphrase, and zeros.
 - Everything before it is authenticated: if a byte changes, the passphrase does not open. What comes after it can change without that, and protects nothing.
 
-Windows and macOS do not use this yet:
+The guarded key:
 
-- Windows has version `1`, in `src/store/format.rs`.
-- On macOS the entries are Keychain items, whose format is in `src/auth/local_authentication.swift`.
-- Both have small files beside that, listed at the end of `src/store/old.rs`.
+| Protection | What the file has |
+| --- | --- |
+| 1 | The key as the TPM sealed it |
+| 2, 3 | The key itself, 32 bytes |
+| 4 | The 32 bytes that Hello makes the key from, then the number of our key in Hello |
+| 5 | Which fingers the chip knew, as a variable field. Empty unless only a finger may approve. Then the key as the chip encrypted it: see `src/auth/local_authentication.swift` |
+
+In the keyring and the Keychain, the name of an encrypted passphrase has the file's name and the SHA-256 of everything before the encrypted passphrase, so that it belongs to only one version of the file.
 
 ## Platforms
 
