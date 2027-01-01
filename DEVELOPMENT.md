@@ -161,6 +161,8 @@ To update a library yourself, run `cargo update -p <name> --precise <version>`. 
   - When: mise and an official Rust exist for them. On 2026-12-26 OpenBSD had neither. Then change the `bsd` job in `.github/workflows/ci.yml`.
 - **OpenSSL is about 5 of the 7 MB of the Linux and FreeBSD programs**, and only the TPM library uses it. Mbed TLS is much smaller.
   - When: a release of tpm2-tss [supports Mbed TLS 4](https://github.com/tpm2-software/tpm2-tss/issues/3172). On 2026-12-27 it only worked with 3.6, which gets no fixes after March 2027. Then use `--with-crypto=mbed` in `.github/build-static.sh`, and update `.github/licenses-static.txt`.
+- **CI tests all three BSDs even if a change can only affect FreeBSD**, such as one to `.github/build-static.sh` or `src/store/tpm/chip.rs`. That wastes two machines, but hides nothing.
+  - When: such changes become frequent. On 2027-01-01, only 1 of 20 pull requests was one. Then give FreeBSD its own job in `ci.yml` and its own answer in `.github/needed-systems.sh`.
 
 ## Untested
 
