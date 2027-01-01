@@ -12,12 +12,12 @@ If you refuse, or anything goes wrong, you type the passphrase as usual.
 
 | System | You approve with | Passphrases are protected by |
 | --- | --- | --- |
-| Linux, and FreeBSD 15.2 or newer | Fingerprint or login password | TPM chip, else desktop keyring, else a protected folder |
+| Linux<br>FreeBSD 15.2 or newer | Fingerprint or login password | TPM chip, else desktop keyring, else a protected folder |
 | OpenBSD 8.0 and DragonFly BSD 6.4 | Fingerprint or login password | Desktop keyring, else a protected folder |
-| macOS on Apple silicon | Touch ID, Apple Watch or login password | The Mac's security chip |
+| macOS 15 or newer, on Apple silicon | Touch ID, Apple Watch or login password | The Mac's security chip |
 | Windows 11 24H2 or newer, and WSL | Windows Hello: fingerprint, face or PIN | Windows Hello |
 
-Systems [differ](#differences-between-systems) in what works.
+On Linux, use a version of your distribution that still gets security updates. Systems [differ](#differences-between-systems) in what works.
 
 ## Install
 

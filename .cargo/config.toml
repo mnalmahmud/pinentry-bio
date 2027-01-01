@@ -1,3 +1,7 @@
 # Without it, the program needs Microsoft's C++ runtime, which not every Windows has.
 [target.'cfg(all(windows, target_env = "msvc"))']
 rustflags = ["-C", "target-feature=+crt-static"]
+
+# The oldest macOS that we support, for Rust and for build.rs. Also in install.sh.
+[env]
+MACOSX_DEPLOYMENT_TARGET = "15.0"

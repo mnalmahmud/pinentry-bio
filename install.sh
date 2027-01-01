@@ -39,6 +39,18 @@ case ${1-} in
 esac
 [ $# -le 1 ] || { usage >&2; exit 2; }
 
+needs() { # the oldest version that works and still gets security fixes, then this one
+    printf '%s\n' "$2" | awk -F '[.-]' -v oldest="$1" \
+        '{ split(oldest, o, "."); exit !($1 > o[1] || ($1 == o[1] && $2 >= o[2])) }' ||
+        die "this needs version $1 or newer of your system, and this is $2. Nothing was changed."
+}
+if [ $action = install ]; then
+    case $system in # OpenBSD and DragonFly need the exact version, which the download has in its name
+        Darwin) needs 15.0 "$(sw_vers -productVersion)" ;;
+        FreeBSD) needs 15.2 "$(uname -r)" ;;
+    esac
+fi
+
 get() { # name; into the folder $work
     if command -v curl >/dev/null 2>&1; then curl -fsSL --proto-redir =https -o "$work/$1" "$url/$1"
     elif command -v wget >/dev/null 2>&1; then wget -qO "$work/$1" "$url/$1"

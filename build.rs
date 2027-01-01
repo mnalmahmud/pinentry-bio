@@ -10,17 +10,20 @@ fn main() -> Result<(), Box<dyn Error>> {
     for source in SOURCES {
         println!("cargo::rerun-if-changed={source}");
     }
+    println!("cargo::rerun-if-changed=.cargo/config.toml");
+    println!("cargo::rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
     if env::var("CARGO_CFG_TARGET_OS")? != "macos" {
         return Ok(());
     }
+    // From `.cargo/config.toml`.
+    let oldest = env::var("MACOSX_DEPLOYMENT_TARGET")?;
     let object = Path::new(&env::var("OUT_DIR")?).join("macos.o");
     let status = Command::new("xcrun")
         .args(["swiftc", "-O", "-parse-as-library", "-warnings-as-errors"])
         .args(["-module-name", "PinentryBio", "-emit-object"])
         .arg("-whole-module-optimization") // for one object of both files
         .args(SOURCES)
-        // The oldest macOS that runs on Apple silicon, and what Rust builds for too.
-        .args(["-target", "arm64-apple-macos11.0", "-o"])
+        .args(["-target", &format!("arm64-apple-macos{oldest}"), "-o"])
         .arg(&object)
         .status()?;
     if !status.success() {
