@@ -42,8 +42,7 @@ const LIMIT: Duration = Duration::from_secs(10);
 
 pub enum Tpm {
     Absent,
-    /// Treated as absent, but `--check` reports it.
-    Denied,
+    /// Also if we have no permission. Then nothing is saved: the next best would quietly protect less.
     Failed(String),
     Ready(Arc<Mutex<Chip>>),
 }
@@ -56,7 +55,7 @@ impl Tpm {
             return if missing && !Path::new(SYSTEM_DEVICE).exists() {
                 Self::Absent
             } else if missing || error.kind() == ErrorKind::PermissionDenied {
-                Self::Denied
+                Self::Failed("pinentry-bio has no permission for it. Install it again.".into())
             } else {
                 Self::Failed(format!("cannot open {DEVICE}: {error}"))
             };
@@ -67,7 +66,7 @@ impl Tpm {
         }
     }
 
-    /// `None` if there is no TPM that we may use.
+    /// `None` if there is no TPM.
     pub async fn seal(&self, key: &EntryKey) -> Result<Option<GuardedKey>> {
         let key = EntryKey::read(key)?;
         self.run(move |chip| chip.seal(&key)).await?.transpose()
@@ -77,13 +76,13 @@ impl Tpm {
     pub async fn unseal(&self, sealed: &GuardedKey) -> Result<Result<EntryKey>> {
         let sealed = sealed.to_vec();
         let key = self.run(move |chip| chip.unseal(&sealed)).await?;
-        Ok(key.unwrap_or_else(|| Err(anyhow!("it needs a TPM that we cannot use"))))
+        Ok(key.unwrap_or_else(|| Err(anyhow!("it needs a TPM, and there is none"))))
     }
 
-    /// For `--check`. Leaves nothing behind in the TPM. `None` if there is none that we may use.
+    /// For `--check`. Leaves nothing behind in the TPM. `None` if there is none.
     pub async fn check(&self) -> Option<Result<String>> {
         match self {
-            Self::Absent | Self::Denied => None,
+            Self::Absent => None,
             Self::Failed(_) | Self::Ready(_) => Some(self.try_out().await),
         }
     }
@@ -104,7 +103,7 @@ impl Tpm {
         action: impl Fn(&mut Chip) -> Result<T> + Send + 'static,
     ) -> Result<Option<Result<T>>> {
         let chip = match self {
-            Self::Absent | Self::Denied => return Ok(None),
+            Self::Absent => return Ok(None),
             Self::Failed(why) => return Err(anyhow!("it doesn't work: {why}")),
             Self::Ready(chip) => Arc::clone(chip),
         };

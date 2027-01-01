@@ -81,7 +81,7 @@ check()
 if tpm:
     saves_and_returns("n/TPM")
     print("TPM: works", flush=True)
-    os.chmod("/dev/tpm0", 0o600)
+    os.remove("/dev/tpm0")
     tpm = False
 saves_and_returns("n/FOLDER")
 Agent.declines(key="n/OTHER")

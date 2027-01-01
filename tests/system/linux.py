@@ -76,6 +76,7 @@ Agent.declines(key="n/OTHER")
 quiet("TPM")
 
 device.unlink()
+Path("/dev/tpmrm0").unlink()  # with a TPM that we cannot use, nothing is saved
 def keyring():
     assert "are saved in your desktop keyring" in check()
     saves_and_returns("n/KEYRING")

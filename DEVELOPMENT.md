@@ -57,7 +57,7 @@ When and how it asks:
 
 ### Saving
 
-- A TPM that we have no permission for counts as missing, and `--check` reports it. Otherwise some people could never save, such as on FreeBSD when another program owns the TPM. A TPM that fails in any other way stops saving.
+- A TPM that we cannot use stops saving, also if we only lack the permission, such as on FreeBSD when another program owns it. What is in the keyring or the folder still opens.
 - Passphrases without a key, such as that of a file from `gpg --symmetric`, are never saved: GnuPG does not tell us whether they were right.
 - Without a system log, saved passphrases are still returned. On Linux, `--check` reports that it is missing.
 - `fingerprint_only` is remembered for each entry, because other programs can change the settings but not our folder. On macOS the chip's key has the rule too, and the entry says which fingers were known, to explain why the chip refuses.

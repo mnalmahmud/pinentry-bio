@@ -159,19 +159,19 @@ KERNEL=="tpmrm0", ACTION=="remove", RUN+="/bin/rm -f $device"
 EOF
             udevadm control --reload >/dev/null 2>&1 || true
         elif [ -e /dev/tpmrm0 ]; then
-            say "Warning: without udev, the TPM can only be used until the next restart"
+            say "Warning: without udev, the TPM can only be used until the next restart. Then run this again, or nothing can be saved."
         fi
         if [ -e /dev/tpmrm0 ]; then
             # stat only knows hexadecimal, and Ubuntu's mknod only decimal.
             major=$((0x$(stat -c %t /dev/tpmrm0))) minor=$((0x$(stat -c %T /dev/tpmrm0)))
             if ! { [ -e "$device" ] || mknod -m 660 "$device" c "$major" "$minor"; } || ! chgrp "$group" "$device"; then
-                say "Warning: can't give pinentry-bio access to the TPM chip"
+                say "Warning: nothing can be saved, because pinentry-bio can't get access to the TPM chip"
             fi
         fi
     elif [ "$system" = FreeBSD ] && ! grep -q "$mark\$" /etc/devfs.conf 2>/dev/null; then
         # A device has one group here, so do not take it from another program.
         if grep -Eq '^[[:space:]]*(own|perm)[[:space:]]+tpm0[[:space:]]' /etc/devfs.conf 2>/dev/null; then
-            say "Warning: the TPM is not used, because /etc/devfs.conf already gives tpm0 to something else"
+            say "Warning: nothing can be saved, because /etc/devfs.conf already gives tpm0 to something else. If nothing needs that, delete its lines for tpm0 and run this again."
         else
             # The last line may lack its end.
             [ -z "$(tail -c 1 /etc/devfs.conf 2>/dev/null)" ] || echo >>/etc/devfs.conf

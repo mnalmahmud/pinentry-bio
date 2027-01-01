@@ -8,7 +8,8 @@ from pathlib import Path
 
 from helpers import desktop
 from helpers.agent import CACHE, attempt, typed, wait_until
-from helpers.desktop import (Agent, DesktopTest, GnuPG, bob, check, delete_files, fields, files, git, program, returns, save, storage)
+from helpers.desktop import (Agent, DesktopTest, GnuPG, bob, check, delete_files, fields, files, git, program, returns, save, storage,
+                             types)
 from helpers.tpm import Emulator
 
 device = Path("/dev/pinentry-bio-tpm")
@@ -48,10 +49,12 @@ class TpmTest(DesktopTest):
 class NoTpm(TpmTest):
     def test_check(self):
         assert "TPM" not in check()
+        save()
         system_device = Path("/dev/tpmrm0")
         system_device.touch()
         self.addCleanup(system_device.unlink)
-        assert "✗ Can't use the TPM chip. Install pinentry-bio again." in check()
+        assert "pinentry-bio has no permission for it. Install it again." in check()
+        returns()  # from the folder
 
     def test_check_does_not_say_that_another_place_is_used_for_a_broken_one(self):
         device.touch()  # a file that is no chip
@@ -144,17 +147,19 @@ class WithoutStandardKey(TpmTest):
         time.sleep(0.5)
         returns()
 
-    def test_no_permission_is_like_no_tpm_but_reported(self):
-        save("sealed")
+    def test_without_permission_nothing_is_saved(self):
+        """Anywhere else would quietly protect less. What was saved before is kept."""
         self.tpm.allow(False)
-        assert "✗ Can't use the TPM chip. Install pinentry-bio again." in check()
-        save()  # over the entry that cannot be read
-        assert storage() == 3
+        output = check()
+        assert "pinentry-bio has no permission for it. Install it again." in output and "are saved in" not in output, output
+        save(fails=True)
+        assert not files()
         self.tpm.allow(True)
-        returns()  # from the folder
-        delete_files()
         save()
-        assert storage() == 1
+        self.tpm.allow(False)
+        types()
+        self.tpm.allow(True)
+        returns()
 
     def test_after_the_chip_was_cleared_it_can_be_saved_again(self):
         save()
