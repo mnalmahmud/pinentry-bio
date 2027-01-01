@@ -180,6 +180,8 @@ To update a library yourself, run `cargo update -p <name> --precise <version>`. 
   - When: a release of tpm2-tss [supports Mbed TLS 4](https://github.com/tpm2-software/tpm2-tss/issues/3172). On 2026-12-27 it only worked with 3.6, which gets no fixes after March 2027. Then use `--with-crypto=mbed` in `.github/build-static.sh`, and update `.github/licenses-static.txt`.
 - **CI tests all three BSDs even if a change can only affect FreeBSD**, such as one to `.github/build-static.sh` or `src/store/tpm/chip.rs`. That wastes two machines, but hides nothing.
   - When: such changes become frequent. On 2027-01-01, only 1 of 20 pull requests was one. Then give FreeBSD its own job in `ci.yml` and its own answer in `.github/needed-systems.sh`.
+- **macOS 15 is the oldest version that we support**, and GitHub [removes its machines](https://github.com/actions/runner-images/issues/15456) on 2027-11-29. On some days from 2027-11-01, they fail on purpose.
+  - When: before 2027-11-01. Then require macOS 26, which is a breaking change, and remove macOS 15 from `ci.yml`. If Apple still updates macOS 15, it could also stay without tests, but then say so under **Untested**.
 
 ## Untested
 
