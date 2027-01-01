@@ -28,6 +28,15 @@ type Attributes<'a> = HashMap<&'a str, &'a str>;
 /// Session, parameters, value and content type.
 type Item = (OwnedObjectPath, Vec<u8>, Vec<u8>, String);
 
+/// Which of our own items.
+#[derive(Clone, Copy)]
+pub enum Items<'a> {
+    All,
+    /// Every version of this entry.
+    Entry(&'a str),
+    Version(&'a str, &'a str),
+}
+
 pub struct Keyring {
     bus: Connection,
     session: OwnedObjectPath,
@@ -50,7 +59,7 @@ impl Keyring {
 
     /// `None` if the keyring is open but has no such item.
     pub async fn load(&self, entry: &str, version: &str) -> Result<Option<Vec<u8>>> {
-        let attributes = attributes(Some(entry), Some(version));
+        let attributes = attributes(Items::Version(entry, version));
         // KeePassXC lets the person unlock it before it answers.
         let found = self.search(&attributes, UNLOCK_LIMIT).await?;
         let target = match found.into_iter().next() {
@@ -86,7 +95,7 @@ impl Keyring {
     pub async fn save(&self, entry: &str, version: &str, value: &[u8]) -> Result<()> {
         let collection = self.default_collection().await?;
         self.unlock(&collection).await?;
-        let attributes = attributes(Some(entry), Some(version));
+        let attributes = attributes(Items::Version(entry, version));
         let properties = HashMap::from([
             (
                 "org.freedesktop.Secret.Item.Label",
@@ -115,31 +124,34 @@ impl Keyring {
         Ok(())
     }
 
-    /// Deletes one version or all of them, for one entry or all. An error if it is locked, or if
-    /// it wants to ask the person and `may_ask` is not set: without our key a leftover item is
+    /// Never asks the person. An error if that is needed: without our key a leftover item is
     /// useless.
-    pub async fn delete(
-        &self,
-        entry: Option<&str>,
-        version: Option<&str>,
-        may_ask: bool,
-    ) -> Result<()> {
-        ensure!(self.is_open().await?, "the keyring is locked");
-        let items = self.search(&attributes(entry, version), CALL_LIMIT).await?;
-        self.delete_items(items, may_ask).await
-    }
-
-    async fn delete_items(&self, items: Vec<OwnedObjectPath>, may_ask: bool) -> Result<()> {
-        for item in items {
-            let (prompt,): (OwnedObjectPath,) =
-                call(&self.bus, &item, "Item", "Delete", &()).await?;
-            ensure!(
-                may_ask || prompt.as_str() == "/",
-                "the keyring wants to ask first"
-            );
-            self.prompt(&prompt).await?;
+    pub async fn delete(&self, items: Items<'_>) -> Result<()> {
+        for item in self.find(items).await? {
+            let prompt = self.delete_item(&item).await?;
+            ensure!(prompt.as_str() == "/", "the keyring wants to ask first");
         }
         Ok(())
+    }
+
+    /// The keyring may ask the person before each one.
+    pub async fn ask_to_delete(&self, items: Items<'_>) -> Result<()> {
+        for item in self.find(items).await? {
+            self.prompt(&self.delete_item(&item).await?).await?;
+        }
+        Ok(())
+    }
+
+    /// An error if the keyring is locked.
+    async fn find(&self, items: Items<'_>) -> Result<Vec<OwnedObjectPath>> {
+        ensure!(self.is_open().await?, "the keyring is locked");
+        self.search(&attributes(items), CALL_LIMIT).await
+    }
+
+    /// The question that the person must answer first, or `/`.
+    async fn delete_item(&self, item: &OwnedObjectPath) -> Result<OwnedObjectPath> {
+        let (prompt,) = call(&self.bus, item, "Item", "Delete", &()).await?;
+        Ok(prompt)
     }
 
     /// Whether anything in it is unlocked. If not, `KeePassXC` would ask the person to unlock
@@ -207,8 +219,10 @@ impl Keyring {
 
     /// The keyring may ask the person first.
     pub async fn delete_old(&self, id: &KeyIdentifier) -> Result<()> {
-        let items = self.search_old(Some(id)).await?;
-        self.delete_items(items, true).await
+        for item in self.search_old(Some(id)).await? {
+            self.prompt(&self.delete_item(&item).await?).await?;
+        }
+        Ok(())
     }
 
     async fn secret(&self, item: &OwnedObjectPath) -> Result<Vec<u8>> {
@@ -267,10 +281,15 @@ pub async fn describe() -> Result<&'static str> {
     })
 }
 
-fn attributes<'a>(entry: Option<&'a str>, version: Option<&'a str>) -> Attributes<'a> {
+fn attributes(items: Items<'_>) -> Attributes<'_> {
     let mut attributes = HashMap::from([("xdg:schema", SCHEMA)]);
-    attributes.extend(entry.map(|entry| ("entry", entry)));
-    attributes.extend(version.map(|version| ("version", version)));
+    match items {
+        Items::All => {}
+        Items::Entry(entry) => attributes.extend([("entry", entry)]),
+        Items::Version(entry, version) => {
+            attributes.extend([("entry", entry), ("version", version)]);
+        }
+    }
     attributes
 }
 

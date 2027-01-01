@@ -7,13 +7,13 @@ use super::{
 };
 use crate::{
     auth::{
-        self, Outcome,
+        self, NotApproved, Outcome, Rule,
         request::{Request, asker, key_name, origin},
     },
     config::Config,
     key::KeyIdentifier,
     secret::Secret,
-    store::{self, NotApproved, Store},
+    store::{self, Store},
 };
 use anyhow::{Result, bail};
 use std::time::Duration;
@@ -73,6 +73,13 @@ enum Pending {
     Typed(Secret),
 }
 
+enum Source {
+    /// Our own.
+    Entry,
+    /// What normal pinentry may have saved itself.
+    OldCopy,
+}
+
 /// What we may do for the current key.
 #[derive(Default)]
 struct Progress {
@@ -86,7 +93,7 @@ pub struct Session<'a, R, W> {
     agent: Agent<R>,
     reply: W,
     pinentry: &'a mut Pinentry,
-    fingerprint_only: bool,
+    rule: Rule,
     store: Option<Store>,
     over_ssh: bool,
     prompt: Prompt,
@@ -106,7 +113,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
             agent,
             reply,
             pinentry,
-            fingerprint_only: config.fingerprint_only,
+            rule: config.rule(),
             store,
             over_ssh,
             prompt: Prompt::default(),
@@ -239,34 +246,45 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
         }
     }
 
-    async fn answer_with_saved(&mut self) -> Result<bool> {
+    /// Where to look for the passphrase, if at all. Also decides whether to offer saving if the
+    /// person then types it.
+    fn source(&mut self) -> Option<Source> {
         self.progress.pending = Pending::None;
         self.progress.may_offer &= self.progress.tried_saved;
         if self.prompt.is_new_passphrase || !self.prompt.caching_allowed {
             self.progress.may_offer = false;
-            return Ok(false);
+            return None;
         }
-        let (Some(store), Some(key)) = (&self.store, &self.prompt.key) else {
-            return Ok(false);
-        };
-        let is_saved = store.contains(key);
-        if !is_saved {
+        let (store, key) = (self.store.as_ref()?, self.prompt.key.as_ref()?);
+        let source = if store.contains(key) {
+            Source::Entry
+        } else {
             self.progress.may_offer = store.may_save(key);
-        }
-        if self.prompt.is_retry
-            || self.progress.tried_saved
-            || !is_saved && !self.progress.may_offer
-        {
-            return Ok(false);
+            if !self.progress.may_offer {
+                return None;
+            }
+            Source::OldCopy
+        };
+        if self.prompt.is_retry || self.progress.tried_saved {
+            return None;
         }
         if self.over_ssh {
             crate::log!(Info, "not asking for approval over SSH");
-            return Ok(false);
+            return None;
         }
-        if !is_saved {
+        Some(source)
+    }
+
+    /// Returns false if normal pinentry must ask for the passphrase.
+    async fn answer_with_saved(&mut self) -> Result<bool> {
+        let source = self.source();
+        let (Some(source), Some(store), Some(key)) = (source, &self.store, &self.prompt.key) else {
+            return Ok(false);
+        };
+        if matches!(source, Source::OldCopy) {
             let name = self.prompt.key_name();
             let adopted = tokio::select! {
-                adopted = adopt(store, key, name.as_deref()) => adopted,
+                adopted = adopt(store, key, name.as_deref(), self.rule) => adopted,
                 error = self.agent.gone() => return Err(error),
             };
             match adopted {
@@ -279,48 +297,36 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
             }
         }
         self.progress.tried_saved = true;
-
-        let limit = Duration::from_secs(match self.prompt.timeout {
-            0 => APPROVAL_LIMIT,
-            seconds => seconds.min(APPROVAL_LIMIT),
-        });
-        let mut asker = asker(&self.prompt.owner, key);
-        crate::log!(Debug, "asked by {asker}");
-        asker.origin = self.prompt.origin();
-        let name = self.prompt.key_name();
-        let request = Request::new(&asker, name.as_deref());
-        let load = async {
-            let loaded = store.load(key, &request, limit).await?;
-            if matches!(loaded, Outcome::Secret(_)) {
-                auth::record(key, &asker)?;
-            }
-            Ok(loaded)
-        };
         let loaded: Result<Outcome> = tokio::select! {
-            loaded = load => loaded,
+            loaded = load(store, key, &self.prompt, self.rule) => loaded,
             error = self.agent.gone() => return Err(error),
         };
         match loaded {
             Ok(Outcome::Secret(passphrase)) => {
-                let mut reply = Zeroizing::new(Vec::with_capacity(assuan::MAX_LINE * 2));
-                crate::secret::keep_out_of_swap(reply.spare_capacity_mut());
-                // Without the status `PASSWORD_FROM_CACHE`, with which the agent would give up
-                // if it is outdated. So it asks again, and the person can type the new one.
-                reply.extend_from_slice(b"D ");
-                assuan::escape_into(&passphrase, &mut reply);
-                reply.extend_from_slice(b"\nOK\n");
-                self.reply.write_all(&reply).await?;
-                self.progress.pending = Pending::ReturnedSaved;
+                self.return_saved(&passphrase).await?;
                 return Ok(true);
             }
             Ok(Outcome::Unreadable(error)) => {
                 crate::log!(Warn, "cannot read the saved passphrase: {error:#}");
                 self.progress.may_offer = store.may_save(key);
             }
-            Ok(Outcome::Refused) => {}
+            Err(error) if error.is::<NotApproved>() => {}
             Err(error) => crate::log!(Warn, "cannot use the saved passphrase: {error:#}"),
         }
         Ok(false)
+    }
+
+    async fn return_saved(&mut self, passphrase: &Secret) -> Result<()> {
+        let mut reply = Zeroizing::new(Vec::with_capacity(assuan::MAX_LINE * 2));
+        crate::secret::keep_out_of_swap(reply.spare_capacity_mut());
+        // Without the status `PASSWORD_FROM_CACHE`, with which the agent would give up
+        // if it is outdated. So it asks again, and the person can type the new one.
+        reply.extend_from_slice(b"D ");
+        assuan::escape_into(passphrase, &mut reply);
+        reply.extend_from_slice(b"\nOK\n");
+        self.reply.write_all(&reply).await?;
+        self.progress.pending = Pending::ReturnedSaved;
+        Ok(())
     }
 
     /// Normal pinentry finished a command. Only now does it take effect for us.
@@ -384,20 +390,19 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
             return false;
         }
         let name = self.prompt.key_name();
-        let result =
-            match question::ask(self.pinentry, name.as_deref(), self.fingerprint_only).await {
-                Ok(Choice::Save) => {
-                    let saved = store.save(key, &typed).await;
-                    if let Err(error) = &saved
-                        && !error.is::<NotApproved>()
-                    {
-                        let _ = question::tell_not_saved(self.pinentry).await;
-                    }
-                    saved.map(|()| Choice::Save)
+        let result = match question::ask(self.pinentry, name.as_deref(), self.rule).await {
+            Ok(Choice::Save) => {
+                let saved = store.save(key, &typed, self.rule).await;
+                if let Err(error) = &saved
+                    && !error.is::<NotApproved>()
+                {
+                    let _ = question::tell_not_saved(self.pinentry).await;
                 }
-                Ok(Choice::Never) => store.save_never(key).await.map(|()| Choice::Never),
-                other => other,
-            };
+                saved.map(|()| Choice::Save)
+            }
+            Ok(Choice::Never) => store.save_never(key).await.map(|()| Choice::Never),
+            other => other,
+        };
         match result {
             Ok(Choice::NotNow) => false,
             Ok(choice) => {
@@ -443,14 +448,32 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Session<'a, R, W> {
     }
 }
 
+/// Asks the person, and writes to the system log before it returns a passphrase.
+async fn load(store: &Store, key: &KeyIdentifier, prompt: &Prompt, rule: Rule) -> Result<Outcome> {
+    let limit = Duration::from_secs(match prompt.timeout {
+        0 => APPROVAL_LIMIT,
+        seconds => seconds.min(APPROVAL_LIMIT),
+    });
+    let mut asker = asker(&prompt.owner, key);
+    crate::log!(Debug, "asked by {asker}");
+    asker.origin = prompt.origin();
+    let name = prompt.key_name();
+    let request = Request::new(&asker, name.as_deref());
+    let loaded = store.load(key, &request, limit, rule).await?;
+    if matches!(loaded, Outcome::Secret(_)) {
+        auth::record(key, &asker)?;
+    }
+    Ok(loaded)
+}
+
 /// Takes over what normal pinentry saved itself, so that it is protected and needs approval as
 /// if it had been saved here. `false` if there is nothing.
-async fn adopt(store: &Store, key: &KeyIdentifier, name: Option<&str>) -> Result<bool> {
+async fn adopt(store: &Store, key: &KeyIdentifier, name: Option<&str>, rule: Rule) -> Result<bool> {
     let Some(old) = store.load_old(key).await? else {
         return Ok(false);
     };
     store.mark_taken(key)?;
-    store.save(key, &old).await?;
+    store.save(key, &old, rule).await?;
     store.remember(key, name);
     Ok(true)
 }

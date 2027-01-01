@@ -1,15 +1,15 @@
 //! One file per entry. The key that opens it, or the passphrase itself, may be elsewhere.
 use super::{
-    entry_file, finger,
+    Which, entry_file, finger,
     format::{self, Entry, EntryKey, Owner, Sealed, Storage},
     hash,
-    keyring::{self, Keyring},
+    keyring::{self, Items, Keyring},
     old_copies,
     tpm::Tpm,
     unix::{check_private, permissions, served_user},
 };
 use crate::{
-    auth::{self, Outcome, request::Request},
+    auth::{self, Outcome, Rule, request::Request},
     key::KeyIdentifier,
     privilege::Privilege,
     report::Report,
@@ -44,14 +44,13 @@ pub const fn is_protected() -> bool {
 
 pub struct Store {
     pub(super) folder: OwnedFd,
-    fingerprint_only: bool,
     owner: Owner,
     tpm: Tpm,
 }
 
 impl Store {
     /// The folder and the TPM stay open, so our group is not needed again.
-    pub fn open(privilege: Privilege, fingerprint_only: bool) -> Result<Self> {
+    pub fn open(privilege: Privilege) -> Result<Self> {
         // Before our group is active, but it must be given up also if this fails.
         let user = served_user();
         // `DragonFly` lists the active group too, as if this user were in it.
@@ -63,17 +62,12 @@ impl Store {
             };
             let folder = open_own(group, &groups?, &owner)?;
             let tpm = Tpm::open();
-            Ok(Self {
-                folder,
-                fingerprint_only,
-                owner,
-                tpm,
-            })
+            Ok(Self { folder, owner, tpm })
         })
     }
 
     /// For `--check`.
-    pub async fn report(&self, report: &mut Report) {
+    pub async fn report(&self, report: &mut Report, _: Rule) {
         report.works("Other programs can't read your saved passphrases");
         let tpm = &self.tpm;
         if matches!(tpm, Tpm::Denied) {
@@ -107,12 +101,15 @@ impl Store {
         id: &KeyIdentifier,
         request: &Request<'_>,
         limit: Duration,
+        rule: Rule,
     ) -> Result<Outcome> {
         // Also as it was when this was saved: other programs can change the settings.
-        let fingerprint_only = self.fingerprint_only || self.exists(&finger(id));
-        if !auth::ask(request, limit, fingerprint_only).await? {
-            return Ok(Outcome::Refused);
-        }
+        let rule = if self.exists(&finger(id)) {
+            Rule::Finger
+        } else {
+            rule
+        };
+        auth::ask(request, limit, rule).await?;
         let unreadable = |error| Ok(Outcome::Unreadable(error));
         let file = match self.read(&entry_file(id)) {
             Ok(file) => file,
@@ -172,29 +169,29 @@ impl Store {
 
     /// Uses the TPM, otherwise the keyring, otherwise only the folder. If the one to
     /// use fails, nothing is saved: the next would quietly give less protection.
-    pub async fn save(&self, id: &KeyIdentifier, passphrase: &[u8]) -> Result<()> {
+    pub async fn save(&self, id: &KeyIdentifier, passphrase: &[u8], rule: Rule) -> Result<()> {
         let name = entry_file(id);
         let had_entry = self.contains(id);
         let old = self.keyring_version(id);
-        if self.fingerprint_only {
+        if rule == Rule::Finger {
             auth::can_ask_for_finger().await?;
             self.write(&finger(id), b"")?;
         }
         let saved = self.save_entry(&name, id, passphrase).await;
         if saved.is_err() {
-            if self.fingerprint_only && !had_entry {
+            if rule == Rule::Finger && !had_entry {
                 let _ = self.remove(&[finger(id)]);
             }
             return saved;
         }
         // Only now, so that the entry before this one never opened with less.
-        if !self.fingerprint_only {
+        if rule != Rule::Finger {
             self.remove(&[finger(id)])?;
         }
         if let Some(old) = old
             && let Ok(Some(keyring)) = Keyring::connect(false).await
         {
-            let _ = keyring.delete(Some(&name), Some(&old), false).await;
+            let _ = keyring.delete(Items::Version(&name, &old)).await;
         }
         Ok(())
     }
@@ -215,7 +212,7 @@ impl Store {
                 result = self.write(name, &sealed.header);
             }
             if result.is_err() {
-                let _ = keyring.delete(Some(name), Some(&version), false).await;
+                let _ = keyring.delete(Items::Version(name, &version)).await;
                 return result;
             }
         } else {
@@ -237,7 +234,7 @@ impl Store {
         self.remove(&[finger(id)])?;
         // Without the file, a leftover item is useless, so failing here is no error.
         if in_keyring && let Ok(Some(keyring)) = Keyring::connect(false).await {
-            let _ = keyring.delete(Some(&entry_file(id)), None, false).await;
+            let _ = keyring.delete(Items::Entry(&entry_file(id))).await;
         }
         Ok(())
     }
@@ -246,28 +243,29 @@ impl Store {
         self.files()
     }
 
-    /// Deletes everything of some keys, or all. `false` if the keyring kept its copies, which
-    /// are useless without the files.
-    pub async fn forget(&self, ids: Option<&[KeyIdentifier]>) -> Result<bool> {
-        let files = self.files_of(ids)?;
+    /// `false` if the keyring kept its copies, which are useless without the files.
+    pub async fn forget(&self, which: &Which) -> Result<bool> {
+        let files = self.files_of(which)?;
         let had_copies = files.iter().any(|name| {
             self.read(name)
                 .is_ok_and(|file| format::is_in_keyring(&file))
         });
         self.remove(&files)?;
-        Ok(forget_in_keyring(ids).await.is_ok() || !had_copies)
+        Ok(forget_in_keyring(which).await.is_ok() || !had_copies)
     }
 }
 
-async fn forget_in_keyring(ids: Option<&[KeyIdentifier]>) -> Result<()> {
+async fn forget_in_keyring(which: &Which) -> Result<()> {
     let keyring = Keyring::connect(false).await?;
     let keyring = keyring.context("no keyring is running")?;
-    let Some(ids) = ids else {
-        return keyring.delete(None, None, true).await;
-    };
-    for id in ids {
-        let entry = entry_file(id);
-        keyring.delete(Some(&entry), None, true).await?;
+    match which {
+        Which::Everything => keyring.ask_to_delete(Items::All).await?,
+        Which::Keys(ids) => {
+            for id in ids {
+                let entry = entry_file(id);
+                keyring.ask_to_delete(Items::Entry(&entry)).await?;
+            }
+        }
     }
     Ok(())
 }

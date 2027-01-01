@@ -24,15 +24,36 @@ use crate::{key::KeyIdentifier, secret::Secret};
 use anyhow::{Error, Result};
 pub use backend::check;
 use request::Asker;
+use std::fmt::{self, Display, Formatter};
 
 /// What came of asking for something that needs approval.
 pub enum Outcome {
     /// The passphrase, or on Windows first the key that opens it.
     Secret(Secret),
-    /// Denied, cancelled or timed out.
-    Refused,
     /// Beyond repair, so saving again makes sense.
     Unreadable(Error),
+}
+
+/// The error if the person refuses, cancels or does not answer in time. Nothing is broken then.
+#[derive(Debug)]
+pub struct NotApproved;
+
+impl Display for NotApproved {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str("not approved")
+    }
+}
+
+/// Who has to approve before an entry opens.
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(i32)]
+pub enum Rule {
+    /// Only for tests and `--check`.
+    #[cfg(target_os = "macos")]
+    Nobody = 0,
+    AnyWay = 1,
+    /// On macOS only those added now. Another finger, or one less, and it opens never again.
+    Finger = 2,
 }
 
 /// Notes in the system log that a passphrase is about to be returned. Call it before that,

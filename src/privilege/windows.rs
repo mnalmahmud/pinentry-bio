@@ -22,7 +22,5 @@ pub fn start() -> Result<Privilege> {
 
 impl Privilege {
     #[expect(clippy::unused_self, reason = "as on other systems")]
-    pub fn with_group<T>(self, action: impl FnOnce(Option<()>) -> T) -> T {
-        action(None)
-    }
+    pub const fn give_up(self) {}
 }

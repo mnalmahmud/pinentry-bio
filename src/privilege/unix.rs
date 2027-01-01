@@ -6,7 +6,7 @@ use nix::{
 };
 
 /// The group given by the installed setgid bit. Held in reserve, not in use, until
-/// `with_group` raises it once and then gives it up for good.
+/// `with_group` raises it once. Either way it is then given up for good.
 pub struct Privilege {
     group: Option<Gid>,
 }
@@ -49,20 +49,25 @@ fn set_group(group: Gid) -> Result<()> {
 
 impl Privilege {
     /// Runs `action` with our group, if we have it, then gives the group up for good.
-    /// Going on without having given it up would be unsafe, so then the program ends.
+    #[cfg(not(target_os = "macos"))]
     pub fn with_group<T>(self, action: impl FnOnce(Option<Gid>) -> T) -> T {
         if let Some(ours) = self.group {
             set_group(ours).expect("our own group can be used");
         }
         let result = action(self.group);
-        if let Some(ours) = self.group {
-            give_up(ours).expect("the group can be given up");
-        }
+        self.give_up();
         result
+    }
+
+    /// Going on without having given the group up would be unsafe, so then the program ends.
+    pub fn give_up(self) {
+        if let Some(ours) = self.group {
+            leave(ours).expect("the group can be given up");
+        }
     }
 }
 
-fn give_up(ours: Gid) -> Result<()> {
+fn leave(ours: Gid) -> Result<()> {
     let own = getgid();
     #[cfg(not(target_os = "macos"))]
     nix::unistd::setresgid(own, own, own)?;

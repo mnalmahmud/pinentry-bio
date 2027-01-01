@@ -1,4 +1,4 @@
-use super::{fprintd, request::Request, screen::Screen};
+use super::{NotApproved, Rule, fprintd, request::Request, screen::Screen};
 use crate::report::{Report, counted};
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use std::{collections::HashMap, time::Duration};
@@ -17,30 +17,27 @@ struct Answer {
     needs_dialog: bool,
 }
 
-/// `Ok(false)` means denied, cancelled or timed out. An error if the screen is locked.
-pub async fn ask(request: &Request<'_>, limit: Duration, fingerprint_only: bool) -> Result<bool> {
+/// Any error means no, also because the screen is locked.
+pub async fn ask(request: &Request<'_>, limit: Duration, rule: Rule) -> Result<()> {
     let asking = async {
         let screen = Screen::find().await;
         ensure!(!screen.is_locked().await, LOCKED);
         tokio::select! {
             () = screen.locked() => bail!(LOCKED),
-            answer = ask_unlocked(request, limit, fingerprint_only) => answer,
+            answer = ask_unlocked(request, limit, rule) => answer,
         }
     };
     let answer = tokio::time::timeout(limit, asking).await;
-    answer.unwrap_or(Ok(false))
+    ensure!(answer.unwrap_or(Ok(false))?, NotApproved);
+    Ok(())
 }
 
 /// Polkit, or the fingerprint reader if Polkit has no dialog program, or if its dialog must not
 /// be used because it accepts the password too. `limit` is only shown.
-async fn ask_unlocked(
-    request: &Request<'_>,
-    limit: Duration,
-    fingerprint_only: bool,
-) -> Result<bool> {
+async fn ask_unlocked(request: &Request<'_>, limit: Duration, rule: Rule) -> Result<bool> {
     ensure!(has_display(), "no display to ask on");
     let request = request.to_string();
-    let why = if fingerprint_only {
+    let why = if rule == Rule::Finger {
         "only a fingerprint may approve this"
     } else {
         let answer = authorize(&request, true).await?;
@@ -60,7 +57,9 @@ fn has_display() -> bool {
 /// For `--check`. Asks nobody.
 pub async fn check(report: &mut Report, fingerprint_only: bool) {
     let (broken, approval) = if fingerprint_only {
-        ("`fingerprint_only` can't work", fprintd::can_ask().await)
+        let works = fprintd::can_ask().await;
+        let works = works.map(|()| "Only your fingerprint can approve");
+        ("`fingerprint_only` can't work", works)
     } else {
         ("Can't ask for your approval", describe(report).await)
     };

@@ -8,12 +8,12 @@ use crate::{
     privilege::Privilege,
     proxy,
     report::{CANNOT_SAVE, Report, counted, explain},
-    store::{SavedKey, Store},
+    store::{SavedKey, Store, Which},
 };
 use anyhow::{Context as _, Result, bail, ensure};
 use std::{
     collections::HashMap,
-    ffi::OsString,
+    ffi::OsStr,
     io::{IsTerminal as _, Write as _},
     iter,
     path::{Path, PathBuf},
@@ -29,7 +29,7 @@ pub async fn check(config: Result<Config>, privilege: Privilege) -> ExitCode {
 
     let agent = agent_settings().map(|settings| (uses_us(&settings), reuses(&settings)));
     let pinentry = proxy::try_pinentry(&config).await;
-    let store = Store::open(privilege, config.fingerprint_only);
+    let store = Store::open(privilege);
 
     match agent {
         Ok((agent, reuse)) => {
@@ -57,7 +57,7 @@ pub async fn check(config: Result<Config>, privilege: Privilege) -> ExitCode {
     #[cfg(target_os = "linux")]
     report_log(&mut report);
     match store {
-        Ok(store) => store.report(&mut report).await,
+        Ok(store) => store.report(&mut report, config.rule()).await,
         Err(error) => report.add(CANNOT_SAVE, Err::<&str, _>(error)),
     }
     auth::check(&mut report, config.fingerprint_only).await;
@@ -236,7 +236,7 @@ fn duration(seconds: u64) -> String {
 }
 
 pub fn list(privilege: Privilege) -> Result<()> {
-    let store = Store::open(privilege, false)?;
+    let store = Store::open(privilege)?;
     let keys = store.keys()?;
     if keys.is_empty() {
         println!("Nothing is saved");
@@ -270,18 +270,30 @@ fn table<'a>(keys: impl Iterator<Item = &'a SavedKey> + Clone) -> String {
     iter::once(title).chain(rows).collect()
 }
 
-/// Deletes what is saved for one key, or everything.
-pub async fn forget(wanted: Option<OsString>, privilege: Privilege) -> Result<()> {
-    let store = Store::open(privilege, false)?;
+/// `wanted` is a keygrip, part of a name or a whole identifier.
+pub async fn forget(wanted: &OsStr, privilege: Privilege) -> Result<()> {
+    let store = Store::open(privilege)?;
     let keys = store.keys()?;
-    let ids = wanted
-        .map(|wanted| identifiers(&wanted.to_string_lossy(), &keys))
-        .transpose()?;
-    let ids = ids.as_deref();
-    let files = store.files_of(ids)?;
+    let ids = identifiers(&wanted.to_string_lossy(), &keys)?;
+    delete(&store, &keys, &Which::Keys(ids)).await
+}
+
+pub async fn forget_all(privilege: Privilege) -> Result<()> {
+    let store = Store::open(privilege)?;
+    delete(&store, &store.keys()?, &Which::Everything).await
+}
+
+/// Says what goes, and asks first.
+async fn delete(store: &Store, keys: &[SavedKey], which: &Which) -> Result<()> {
+    let files = store.files_of(which)?;
     if files.is_empty() {
-        let which = ids.map_or("", |_| " for this key");
-        println!("Nothing is saved{which}");
+        println!(
+            "Nothing is saved{}",
+            match which {
+                Which::Everything => "",
+                Which::Keys(_) => " for this key",
+            }
+        );
         return Ok(());
     }
 
@@ -298,7 +310,7 @@ pub async fn forget(wanted: Option<OsString>, privilege: Privilege) -> Result<()
         (entries, never) => format!("{entries} and {never}"),
     };
     println!("This deletes {what}. Your GPG keys stay.");
-    if let Some(ids) = ids {
+    if let Which::Keys(ids) = which {
         let chosen = |key: &&SavedKey| key.id.as_ref().is_some_and(|id| ids.contains(id));
         print!("{}", table(keys.iter().filter(chosen)));
     }
@@ -308,7 +320,7 @@ pub async fn forget(wanted: Option<OsString>, privilege: Privilege) -> Result<()
     std::io::stdin().read_line(&mut answer)?;
     ensure!(answer.trim() == "yes", "nothing was deleted");
 
-    let all_gone = store.forget(ids).await?;
+    let all_gone = store.forget(which).await?;
     println!("Deleted");
     if !all_gone {
         println!("Your keyring still has encrypted copies, but nothing can open them");

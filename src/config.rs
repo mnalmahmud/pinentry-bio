@@ -1,4 +1,4 @@
-use crate::log::Level;
+use crate::{auth::Rule, log::Level};
 use anyhow::{Context as _, Result, bail};
 use serde::Deserialize;
 use std::{
@@ -37,6 +37,15 @@ impl Default for Config {
 }
 
 impl Config {
+    /// For what is saved from now on.
+    pub const fn rule(&self) -> Rule {
+        if self.fingerprint_only {
+            Rule::Finger
+        } else {
+            Rule::AnyWay
+        }
+    }
+
     /// Uses the first file that exists, without merging.
     pub fn load(explicit: Option<&Path>) -> Result<Self> {
         if let Some(path) = explicit {

@@ -1,7 +1,7 @@
 //! macOS's own dialog: Touch ID or the account password. The Mac's security chip shows it, and
 //! only then opens an entry. So as with Windows Hello, whatever is saved stays closed without
 //! approval, whoever has it. `local_authentication.swift` talks to the chip.
-use super::{Outcome, request::over_ssh};
+use super::{NotApproved, Outcome, Rule, request::over_ssh};
 use crate::{report::Report, secret::Secret};
 use anyhow::{Result, anyhow, bail};
 use std::{
@@ -43,18 +43,7 @@ const SIZE: isize = 16 * 1024;
 /// How an entry starts that a quantum computer should not open either.
 const QUANTUM_MARK: u8 = 0xff;
 
-/// Who has to approve before the chip opens an entry. It never forgets that.
-#[derive(Clone, Copy)]
-#[repr(i32)]
-pub enum Rule {
-    /// Only for tests and `--check`.
-    Nobody = 0,
-    AnyWay = 1,
-    /// Those added now. Another finger, or one less, and it opens never again.
-    Finger = 2,
-}
-
-/// Encrypts it so that only this Mac's chip can open it. Asks nobody. Before macOS 26, `quantum`
+/// Encrypts it so that only this Mac's chip can open it, and never forgets the rule. Asks nobody. Before macOS 26, `quantum`
 /// changes nothing.
 pub fn seal(name: &str, passphrase: &[u8], rule: Rule, quantum: bool) -> Result<Vec<u8>> {
     let mut out = buffer();
@@ -98,7 +87,7 @@ pub fn ask_to_open(name: &str, entry: &[u8], reason: &str, limit: Duration) -> R
         )
     };
     match (size, result(&out, size)) {
-        (REFUSED, _) => Ok(Outcome::Refused),
+        (REFUSED, _) => bail!(NotApproved),
         (FAILED, Err(error)) => Err(error),
         (_, Err(error)) => Ok(Outcome::Unreadable(error)),
         (_, Ok(passphrase)) => Ok(Outcome::Secret(Secret::new(passphrase))),

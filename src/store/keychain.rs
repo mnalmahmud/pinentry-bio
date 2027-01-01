@@ -2,15 +2,11 @@
 //! made it, and asks the user before any other program may read it. What is in them is
 //! encrypted, and only the Mac's security chip can open it. `keychain.swift` has the calls.
 use super::{
-    entry_file, finger, in_thread, is_storable, old_copies,
+    Which, entry_file, finger, in_thread, is_storable, old_copies,
     unix::{check_private, served_user},
 };
 use crate::{
-    auth::{
-        Outcome,
-        local_authentication::{self, Rule},
-        request::Request,
-    },
+    auth::{Outcome, Rule, local_authentication, request::Request},
     key::KeyIdentifier,
     privilege::Privilege,
     report::{CANNOT_SAVE, Report, counted},
@@ -75,13 +71,12 @@ enum Action {
 pub struct Store {
     /// Only for names, "never" markers and what is known of the fingers.
     pub(super) folder: OwnedFd,
-    fingerprint_only: bool,
 }
 
 impl Store {
     /// macOS keeps entries apart itself and needs no group.
-    pub fn open(privilege: Privilege, fingerprint_only: bool) -> Result<Self> {
-        privilege.with_group(|_| ());
+    pub fn open(privilege: Privilege) -> Result<Self> {
+        privilege.give_up();
         let user = served_user()?;
         ensure!(
             is_hardened(),
@@ -96,10 +91,7 @@ impl Store {
         let folder =
             open(&path, flags, Mode::empty()).with_context(|| format!("it can't open {shown}"))?;
         check_private(&folder, &shown)?;
-        Ok(Self {
-            folder,
-            fingerprint_only,
-        })
+        Ok(Self { folder })
     }
 
     /// For `--check`.
@@ -108,13 +100,13 @@ impl Store {
         clippy::unused_async_trait_impl,
         reason = "as on other systems"
     )]
-    pub async fn report(&self, report: &mut Report) {
+    pub async fn report(&self, report: &mut Report, rule: Rule) {
         report.add(CANNOT_SAVE, self.describe());
         report.works("Only this Mac's security chip can open your saved passphrases");
         if local_authentication::resists_quantum_computers() {
             report.works("New ones are also protected from future quantum computers");
         }
-        if self.fingerprint_only
+        if rule == Rule::Finger
             && let Ok(names) = self.names()
         {
             let entries = names.iter().filter(|name| !name.contains('.'));
@@ -152,12 +144,13 @@ impl Store {
         items(SERVICE, Some(&entry_file(id))).is_ok_and(|names| !names.is_empty())
     }
 
-    /// This is what asks the person. An error means "not now": the entry may still be fine.
+    /// This is what asks the person, by the rule that the chip knows. An error means "not now": the entry may still be fine.
     pub async fn load(
         &self,
         id: &KeyIdentifier,
         request: &Request<'_>,
         limit: Duration,
+        _: Rule,
     ) -> Result<Outcome> {
         let name = entry_file(id);
         // The chip would refuse, but not say that this is why.
@@ -187,7 +180,7 @@ impl Store {
             Outcome::Secret(text) if !is_storable(&text) => {
                 Outcome::Unreadable(anyhow!("it is not a passphrase we saved"))
             }
-            outcome @ (Outcome::Secret(_) | Outcome::Refused | Outcome::Unreadable(_)) => outcome,
+            outcome @ (Outcome::Secret(_) | Outcome::Unreadable(_)) => outcome,
         })
     }
 
@@ -223,17 +216,11 @@ impl Store {
         with_dialog(move || delete(OLD_SERVICE, &name)).await
     }
 
-    pub async fn save(&self, id: &KeyIdentifier, passphrase: &[u8]) -> Result<()> {
+    pub async fn save(&self, id: &KeyIdentifier, passphrase: &[u8], rule: Rule) -> Result<()> {
         ensure!(is_storable(passphrase), "this passphrase cannot be stored");
         let name = entry_file(id);
-        let (rule, fingers) = if cfg!(test) {
-            (Rule::Nobody, None) // who could approve
-        } else if self.fingerprint_only {
-            let fingers = local_authentication::fingers().context("Touch ID can't be used")?;
-            (Rule::Finger, Some(fingers))
-        } else {
-            (Rule::AnyWay, None)
-        };
+        let fingers = (rule == Rule::Finger).then(local_authentication::fingers);
+        let fingers = fingers.transpose().context("Touch ID can't be used")?;
         let sealed = local_authentication::seal(&name, passphrase, rule, true);
         let entry = sealed.context("the security chip failed")?;
         with_dialog(move || {
@@ -249,7 +236,7 @@ impl Store {
         // does not disturb an existing entry's hint.
         if let Some(fingers) = fingers {
             self.write(&finger(id), &fingers)?;
-        } else if !cfg!(test) {
+        } else {
             self.remove(&[finger(id)])?;
         }
         Ok(())
@@ -272,10 +259,9 @@ impl Store {
         Ok([self.files()?, items(SERVICE, None)?].concat())
     }
 
-    /// Deletes everything of some keys, or all.
-    pub async fn forget(&self, ids: Option<&[KeyIdentifier]>) -> Result<bool> {
+    pub async fn forget(&self, which: &Which) -> Result<bool> {
         let (markers, entries): (Vec<_>, Vec<_>) = self
-            .files_of(ids)?
+            .files_of(which)?
             .into_iter()
             .partition(|name| name.contains('.'));
         with_dialog(move || entries.iter().try_for_each(|name| delete(SERVICE, name))).await?;
@@ -388,6 +374,7 @@ fn is_hardened() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::auth::NotApproved;
 
     fn key(text: &str) -> Result<KeyIdentifier> {
         KeyIdentifier::parse(text.as_bytes()).context("no identifier")
@@ -399,25 +386,27 @@ mod tests {
         let folder = tempfile::tempdir()?;
         let store = Store {
             folder: std::fs::File::open(folder.path())?.into(),
-            fingerprint_only: false,
         };
         let id = format!("test/{}", std::process::id());
         let id = &key(&id)?;
         let asker = crate::auth::request::Asker::default();
         let request = Request::new(&asker, None);
-        let load = || store.load(id, &request, Duration::from_secs(10));
+        let load = || store.load(id, &request, Duration::from_secs(1), Rule::AnyWay);
         assert!(!store.contains(id));
         assert!(matches!(load().await?, Outcome::Unreadable(_)));
         store.delete(id).await?;
         for text in [&b"first"[..], b"p\xc3\xa4ss %\n", &[b'x'; 255]] {
-            store.save(id, text).await?;
+            store.save(id, text, Rule::Nobody).await?;
             let loaded = load().await?;
             assert!(matches!(loaded, Outcome::Secret(found) if found[..] == *text));
         }
         assert!(store.contains(id) && !store.contains(&key("test/other")?));
         assert_eq!(items(SERVICE, Some(&entry_file(id)))?.len(), 1);
         assert!(store.names()?.contains(&entry_file(id)));
-        assert!(store.save(id, &[b'x'; 256]).await.is_err());
+        assert!(store.save(id, &[b'x'; 256], Rule::Nobody).await.is_err());
+        // As it is really used. Nobody approves here, so the dialog closes after a second.
+        store.save(id, b"guarded", Rule::AnyWay).await?;
+        assert!(load().await.is_err_and(|error| error.is::<NotApproved>()));
         store.delete(id).await?;
         assert!(!store.contains(id));
         Ok(())
@@ -429,7 +418,6 @@ mod tests {
         let folder = tempfile::tempdir()?;
         let store = Store {
             folder: std::fs::File::open(folder.path())?.into(),
-            fingerprint_only: false,
         };
         let name = format!("test{}", std::process::id());
         let gpg = &key(&format!("n/{name}"))?;
@@ -454,8 +442,8 @@ mod tests {
         let second = Duration::from_secs(1);
         let guarded = local_authentication::seal("name", b"secret", Rule::AnyWay, true)?;
         assert!(!guarded.windows(6).any(|part| part == b"secret"));
-        let answer = local_authentication::ask_to_open("name", &guarded, "test", second)?;
-        assert!(matches!(answer, Outcome::Refused));
+        let answer = local_authentication::ask_to_open("name", &guarded, "test", second);
+        assert!(answer.is_err_and(|error| error.is::<NotApproved>()));
 
         let open =
             |name, bytes: &[u8]| local_authentication::ask_to_open(name, bytes, "test", second);

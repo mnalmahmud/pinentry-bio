@@ -1,13 +1,13 @@
 //! Windows Hello: a fingerprint, a face or a PIN. It does more than say yes. After approval,
 //! and only then, it gives a key made from a random `salt`, always the same one. Whatever is
 //! encrypted with that key stays closed without approval.
-use super::Outcome;
+use super::{NotApproved, Outcome};
 use crate::{
     report::Report,
     secret::{Secret, fill_with_random},
     windows::wide,
 };
-use anyhow::{Context as _, Result, anyhow, ensure};
+use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use std::{ptr, slice, sync::mpsc, thread, time::Duration};
 use windows_sys::{
     Win32::{
@@ -90,13 +90,13 @@ pub fn available() -> Result<()> {
     Ok(())
 }
 
-/// Makes a new key in Hello, and returns its number. `None` if the person refused.
-pub fn ask_to_create(limit: Duration) -> Result<Option<Vec<u8>>> {
+/// Makes a new key in Hello, and returns its number.
+pub fn ask_to_create(limit: Duration) -> Result<Vec<u8>> {
     let text = "Setting up pinentry-bio, step 1 of 3";
     in_window(text, move |window| create_in(window, limit))?
 }
 
-fn create_in(window: HWND, limit: Duration) -> Result<Option<Vec<u8>>> {
+fn create_in(window: HWND, limit: Duration) -> Result<Vec<u8>> {
     let (site, name, kind) = (wide(SITE), wide("pinentry-bio"), wide("public-key"));
     let (hash, secret, protect) = (wide("SHA-256"), wide("hmac-secret"), wide("credProtect"));
     // A new one each time: for a user that it knows, Hello replaces the old key, and with it goes
@@ -168,13 +168,11 @@ fn create_in(window: HWND, limit: Duration) -> Result<Option<Vec<u8>>> {
             &raw const options,
             &raw mut made,
         );
-        if !approved(result)? {
-            return Ok(None);
-        }
+        check_approved(result)?;
         let made_ref = made.as_ref().context("Windows Hello gave nothing")?;
         let id = bytes(made_ref.pbCredentialId, made_ref.cbCredentialId).map(<[u8]>::to_vec);
         WebAuthNFreeCredentialAttestation(made);
-        id.context("Windows Hello gave nothing").map(Some)
+        id.context("Windows Hello gave nothing")
     }
 }
 
@@ -240,13 +238,10 @@ fn ask_in(
         if [NTE_NOT_FOUND, NTE_NO_KEY].contains(&result) {
             return Ok(gone());
         }
-        if !approved(result)? {
+        if let Err(error) = check_approved(result) {
             // Without our key, Windows may ask for another device, and people close that.
-            return Ok(if is_gone(&id) {
-                gone()
-            } else {
-                Outcome::Refused
-            });
+            ensure!(error.is::<NotApproved>() && is_gone(&id), error);
+            return Ok(gone());
         }
         let given = answer.as_ref().context("Windows Hello gave nothing")?;
         let key = read_key(given);
@@ -329,22 +324,18 @@ pub fn delete(id: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// Whether the person approved. Anything but a refusal is an error.
-fn approved(result: HRESULT) -> Result<bool> {
+fn check_approved(result: HRESULT) -> Result<()> {
     let from_win32 = |code: u32| (code | 0x8007_0000).cast_signed();
     if !result.is_negative() {
-        return Ok(true);
+        return Ok(());
     }
     let refusals = [
         NTE_USER_CANCELLED,
         from_win32(ERROR_CANCELLED),
         from_win32(ERROR_TIMEOUT),
     ];
-    ensure!(
-        refusals.contains(&result),
-        "Windows Hello failed ({result:#x})"
-    );
-    Ok(false)
+    ensure!(!refusals.contains(&result), NotApproved);
+    bail!("Windows Hello failed ({result:#x})")
 }
 
 /// What a website would send. Nobody checks it here, but Hello wants it.

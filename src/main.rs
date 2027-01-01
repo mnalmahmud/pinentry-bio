@@ -74,11 +74,6 @@ impl Options {
                 .error(ErrorKind::UnknownArgument, text)
                 .exit();
         }
-        if !is_ours && io::stdin().is_terminal() {
-            eprintln!(
-                "GnuPG starts this program for you. For help, press Ctrl+C and run: pinentry-bio --help"
-            );
-        }
     }
 }
 
@@ -92,20 +87,27 @@ fn main() -> ExitCode {
     };
     let options = Options::parse();
     options.refuse_unknown();
-    run(options, privilege)
+    run(&options, privilege)
 }
 
 #[tokio::main(flavor = "current_thread")]
-async fn run(options: Options, privilege: Privilege) -> ExitCode {
+async fn run(options: &Options, privilege: Privilege) -> ExitCode {
     let config = options.config.as_deref();
     if options.check {
         return commands::check(Config::load(config), privilege).await;
     }
     let result = if options.list {
         commands::list(privilege)
-    } else if options.forget_all || options.forget.is_some() {
-        commands::forget(options.forget, privilege).await
+    } else if let Some(key) = &options.forget {
+        commands::forget(key, privilege).await
+    } else if options.forget_all {
+        commands::forget_all(privilege).await
     } else {
+        if io::stdin().is_terminal() {
+            eprintln!(
+                "GnuPG starts this program for you. For help, press Ctrl+C and run: pinentry-bio --help"
+            );
+        }
         let config = configure(config);
         if let Err(error) = proxy::serve(&config, &options.others, privilege).await {
             crate::log!(Error, "{error:#}");

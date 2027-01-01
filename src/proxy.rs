@@ -68,10 +68,10 @@ pub async fn serve(config: &Config, args: &[OsString], privilege: Privilege) -> 
 /// Without a store everything else still works.
 fn open_store(config: &Config, privilege: Privilege) -> Option<Store> {
     if config.is_broken {
-        privilege.with_group(|_| ());
+        privilege.give_up();
         return None;
     }
-    Store::open(privilege, config.fingerprint_only)
+    Store::open(privilege)
         .inspect_err(|error| crate::log!(Warn, "nothing will be saved: {error:#}"))
         .ok()
 }

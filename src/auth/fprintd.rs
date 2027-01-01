@@ -147,14 +147,14 @@ pub async fn check() -> Result<usize> {
 }
 
 /// Whether `ask` can work, without asking anybody.
-pub async fn can_ask() -> Result<&'static str> {
+pub async fn can_ask() -> Result<()> {
     let fingers = check().await;
     let fingers = fingers.inspect_err(|error| crate::log!(Debug, "fingerprint reader: {error:#}"));
     ensure!(fingers.is_ok(), "there is no fingerprint reader");
     ensure!(fingers? > 0, "you haven't added a finger yet");
     let shown = async { call(&desktop().await?, "GetServerInformation", &()).await }.await;
     shown.context("no program here shows notifications")?;
-    Ok("Only your fingerprint can approve")
+    Ok(())
 }
 
 /// The name of our button.

@@ -29,24 +29,16 @@ use crate::{auth::request::clean, key::KeyIdentifier};
 use anyhow::Result;
 pub use backend::Store;
 use sha2::{Digest as _, Sha256};
-use std::{
-    fmt::{self, Write as _},
-    thread,
-    time::Duration,
-};
+use std::{fmt::Write as _, thread, time::Duration};
 use tokio::{sync::oneshot, time::timeout};
 
 const MAX_PASSPHRASE: usize = 255;
 const MAX_FILE: usize = 16 * 1024;
 
-/// The error if the person cancels while saving, or does not answer. Only Windows asks then.
-#[derive(Debug)]
-pub struct NotApproved;
-
-impl fmt::Display for NotApproved {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("not approved")
-    }
+/// What to delete.
+pub enum Which {
+    Everything,
+    Keys(Vec<KeyIdentifier>),
 }
 
 /// What people see of a key that has an entry or a "never" marker.
@@ -144,10 +136,10 @@ impl Store {
         self.remove(&files)
     }
 
-    /// Every entry, or those of some keys, including "never" markers.
-    pub fn files_of(&self, ids: Option<&[KeyIdentifier]>) -> Result<Vec<String>> {
+    /// Their entries, "never" markers and everything else we keep.
+    pub fn files_of(&self, which: &Which) -> Result<Vec<String>> {
         let mut files = self.names()?;
-        if let Some(ids) = ids {
+        if let Which::Keys(ids) = which {
             let names: Vec<_> = ids.iter().map(entry_file).collect();
             files.retain(|file| names.iter().any(|name| file.starts_with(name)));
         }

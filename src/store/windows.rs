@@ -6,12 +6,12 @@
     reason = "as on other systems"
 )]
 use super::{
-    MAX_FILE, NotApproved, entry_file,
+    MAX_FILE, Which, entry_file,
     format::{self, Entry, EntryKey, KEY_SIZE, Owner, Storage},
     in_thread,
 };
 use crate::{
-    auth::{Outcome, hello, request::Request},
+    auth::{Outcome, Rule, hello, request::Request},
     key::KeyIdentifier,
     privilege::Privilege,
     report::Report,
@@ -43,7 +43,7 @@ pub struct Store {
 }
 
 impl Store {
-    pub fn open(_: Privilege, _fingerprint_only: bool) -> Result<Self> {
+    pub fn open(_: Privilege) -> Result<Self> {
         let folder = folder(&FOLDERID_LocalAppData)?.join("pinentry-bio");
         fs::create_dir_all(&folder)
             .with_context(|| format!("cannot create {}", folder.display()))?;
@@ -55,7 +55,7 @@ impl Store {
 
     /// For `--check`.
     #[allow(clippy::needless_pass_by_ref_mut, reason = "as on other systems")]
-    pub async fn report(&self, report: &mut Report) {
+    pub async fn report(&self, report: &mut Report, _: Rule) {
         let works = "Only Windows Hello can open your saved passphrases";
         if hello::available().is_ok() {
             report.works(works);
@@ -66,12 +66,13 @@ impl Store {
         self.exists(&entry_file(id))
     }
 
-    /// This is what asks the person. An error means "not now": the entry may still be fine.
+    /// This is what asks the person. Hello always accepts the PIN, whatever the rule. An error means "not now": the entry may still be fine.
     pub async fn load(
         &self,
         id: &KeyIdentifier,
         request: &Request<'_>,
         limit: Duration,
+        _: Rule,
     ) -> Result<Outcome> {
         let unreadable = |error| Ok(Outcome::Unreadable(error));
         let file = match self.read(&entry_file(id)) {
@@ -91,7 +92,7 @@ impl Store {
             Outcome::Secret(key) => EntryKey::read(&key)
                 .and_then(|key| entry.open(&key, entry.body))
                 .map_or_else(unreadable, |passphrase| Ok(Outcome::Secret(passphrase))),
-            outcome @ (Outcome::Refused | Outcome::Unreadable(_)) => Ok(outcome),
+            Outcome::Unreadable(error) => unreadable(error),
         }
     }
 
@@ -109,16 +110,14 @@ impl Store {
     }
 
     /// Asks once, and the first time more often: see `new_key`.
-    pub async fn save(&self, id: &KeyIdentifier, passphrase: &[u8]) -> Result<()> {
+    pub async fn save(&self, id: &KeyIdentifier, passphrase: &[u8], _: Rule) -> Result<()> {
         let mut salt = [0; KEY_SIZE];
         fill_with_random(&mut salt)?;
         let text = "Save your passphrase with Windows Hello";
         let known = match self.read(HELLO) {
             Ok(number) => match ask(&number, &salt, text.into(), LIMIT).await? {
                 Outcome::Unreadable(_) => None,
-                outcome @ (Outcome::Secret(_) | Outcome::Refused) => {
-                    Some((number, approved(outcome)?))
-                }
+                Outcome::Secret(key) => Some((number, EntryKey::read(&key)?)),
             },
             Err(_) => None,
         };
@@ -139,11 +138,10 @@ impl Store {
     async fn new_key(&self, salt: &[u8; KEY_SIZE]) -> Result<(Vec<u8>, EntryKey)> {
         let made = in_thread(LIMIT + GRACE, || hello::ask_to_create(LIMIT)).await;
         let number = made.context("Windows Hello did not answer")??;
-        let number = number.context(NotApproved)?;
         let text = |step: &str| format!("Setting up pinentry-bio, step {step} of 3");
         let tried = async {
-            let first = approved(ask(&number, salt, text("2"), LIMIT).await?)?;
-            let second = approved(ask(&number, salt, text("3"), LIMIT).await?)?;
+            let first = key_in(ask(&number, salt, text("2"), LIMIT).await?)?;
+            let second = key_in(ask(&number, salt, text("3"), LIMIT).await?)?;
             ensure!(
                 *first == *second,
                 "Windows Hello gives a different key each time, so nothing could be opened again"
@@ -176,10 +174,9 @@ impl Store {
         Ok(files)
     }
 
-    /// Deletes everything of some keys, or all. There are no other copies. Once nothing is left,
-    /// our keys in Hello go too.
-    pub async fn forget(&self, ids: Option<&[KeyIdentifier]>) -> Result<bool> {
-        self.remove(&self.files_of(ids)?)?;
+    /// There are no other copies. Once nothing is left, our keys in Hello go too.
+    pub async fn forget(&self, which: &Which) -> Result<bool> {
+        self.remove(&self.files_of(which)?)?;
         if self.names()?.is_empty() {
             hello::delete_all();
             self.remove(&[HELLO.into()])?;
@@ -244,10 +241,9 @@ async fn ask(
     .context("Windows Hello did not answer")?
 }
 
-fn approved(outcome: Outcome) -> Result<EntryKey> {
+fn key_in(outcome: Outcome) -> Result<EntryKey> {
     match outcome {
         Outcome::Secret(key) => EntryKey::read(&key),
-        Outcome::Refused => anyhow::bail!(NotApproved),
         Outcome::Unreadable(error) => Err(error),
     }
 }
