@@ -118,7 +118,7 @@ On macOS there are only these files. The entries are Keychain items, whose forma
 
 ## CI
 
-- `ci.yml` tests pull requests. If only texts changed, that takes a minute.
+- `ci.yml` tests pull requests, on each system that the change can affect. `.github/needed-systems.sh` knows which files a system never uses. A file that it does not list is tested everywhere.
 - A rule on GitHub only lets commits into `main` after the check `passed` succeeded for them. So nothing runs on `main` itself.
 - `release.yml` builds tags, and does not test again.
 - If a problem in one of our libraries becomes known, every pull request fails until it is [updated](#updates), even if the problem does not concern us.

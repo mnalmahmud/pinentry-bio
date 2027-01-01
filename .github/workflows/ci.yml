@@ -15,22 +15,22 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     outputs:
-      code: ${{ steps.changes.outputs.code }}
+      linux: ${{ steps.changes.outputs.linux }}
+      macos: ${{ steps.changes.outputs.macos }}
+      windows: ${{ steps.changes.outputs.windows }}
+      bsd: ${{ steps.changes.outputs.bsd }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 2 # a pull request is checked out merged, so the commit before is main
-      - name: Look for changes that the other jobs test
+      - name: Look for the systems that this can change
         id: changes
         run: |
-          code=true # also if git fails
-          if git diff --quiet HEAD^1 HEAD -- . ':!*.md' \
-              ':!.github/ISSUE_TEMPLATE' ':!.github/renovate.json5' ':!.gitignore'; then
-              code=false
-          fi
-          echo "code=$code" >>"$GITHUB_OUTPUT"
+          # No pipe: it would hide a failure, and then no system would be tested.
+          .github/needed-systems.sh HEAD^1 >>"$GITHUB_OUTPUT"
+          cat "$GITHUB_OUTPUT"
       - name: Set up mise
         uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
@@ -48,7 +48,7 @@ jobs:
   linux:
     name: linux (${{ matrix.arch }})
     needs: checks
-    if: needs.checks.outputs.code == 'true'
+    if: needs.checks.outputs.linux == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -89,7 +89,7 @@ jobs:
 
   macos:
     needs: checks
-    if: needs.checks.outputs.code == 'true'
+    if: needs.checks.outputs.macos == 'true'
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -107,7 +107,7 @@ jobs:
     # Nobody can approve here, so a fake library takes the place of Windows Hello.
     name: windows (${{ matrix.arch }})
     needs: checks
-    if: needs.checks.outputs.code == 'true'
+    if: needs.checks.outputs.windows == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -143,7 +143,7 @@ jobs:
   bsd:
     name: bsd (${{ matrix.bsd }})
     needs: checks
-    if: needs.checks.outputs.code == 'true'
+    if: needs.checks.outputs.bsd == 'true'
     strategy:
       fail-fast: false
       matrix:
