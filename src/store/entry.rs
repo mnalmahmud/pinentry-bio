@@ -16,13 +16,13 @@ const MAGIC: &[u8] = b"PBIO";
 const VERSION: u8 = 2;
 /// In place of a protection and a rule, if there is no passphrase.
 const NEVER: u8 = 0;
-const KEY_SIZE: usize = 32;
+pub const KEY_SIZE: usize = 32;
 const NONCE_SIZE: usize = 24;
 /// The length of the passphrase, the passphrase, then zeros. So nobody can see how long it is.
 const PADDED_SIZE: usize = 1 + MAX_PASSPHRASE;
 const SEALED_SIZE: usize = NONCE_SIZE + PADDED_SIZE + 16;
 
-/// What guards the key that opens a passphrase.
+/// What guards the key that opens a passphrase. Each system only has some of them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Protection {
@@ -32,6 +32,29 @@ pub enum Protection {
     Keyring = 2,
     /// The file has both. Only our folder keeps other programs out.
     FolderOnly = 3,
+    /// Windows Hello makes the key. The file has what Hello needs for that.
+    Hello = 4,
+    /// The file has the key as the Mac's security chip encrypted it, and the Keychain the
+    /// encrypted passphrase.
+    Chip = 5,
+}
+
+impl Protection {
+    const ALL: [Self; 5] = [
+        Self::Tpm,
+        Self::Keyring,
+        Self::FolderOnly,
+        Self::Hello,
+        Self::Chip,
+    ];
+
+    pub const fn keeps_passphrase_elsewhere(self) -> bool {
+        matches!(self, Self::Keyring | Self::Chip)
+    }
+
+    fn read(byte: u8) -> Option<Self> {
+        Self::ALL.into_iter().find(|known| *known as u8 == byte)
+    }
 }
 
 /// Whose entry this is. The name stops a new account that inherits an old user ID.
@@ -44,6 +67,8 @@ pub struct Owner {
 pub struct EntryKey(Secret);
 
 impl EntryKey {
+    /// On Windows, Hello makes them.
+    #[cfg(unix)]
     pub fn new() -> Result<Self> {
         Ok(Self(Secret::random(KEY_SIZE)?))
     }
@@ -61,17 +86,18 @@ impl std::ops::Deref for EntryKey {
     }
 }
 
-/// The key as the file has it: as it is, or as the TPM sealed it. Its own type, because nothing
-/// else encrypts it: a passphrase in its place must not compile.
+/// The key as the file has it: see `Protection`. Its own type, because nothing encrypts it once
+/// more: a passphrase in its place must not compile.
 pub struct GuardedKey(Secret);
 
 impl GuardedKey {
     /// For when something else keeps other programs out.
+    #[cfg(any(test, not(any(windows, target_os = "macos"))))]
     pub fn plain(key: &EntryKey) -> Self {
         Self(Secret::new(key))
     }
 
-    /// From the TPM or a file.
+    /// From the TPM, the Mac's chip, Windows Hello or a file.
     pub fn read(bytes: &[u8]) -> Self {
         Self(Secret::new(bytes))
     }
@@ -99,7 +125,7 @@ pub struct Sealed {
     pub protection: Protection,
     pub rule: Rule,
     pub guarded_key: GuardedKey,
-    /// Encrypted. Empty if the keyring has it.
+    /// Encrypted. Empty if it is elsewhere.
     pub passphrase: Vec<u8>,
     /// How the file starts. The passphrase only opens together with exactly this.
     header: Secret,
@@ -130,12 +156,7 @@ impl Entry {
         let guard = match take(&mut rest, 2)? {
             [NEVER, NEVER] => None,
             [protection, rule] => Some((
-                match protection {
-                    1 => Protection::Tpm,
-                    2 => Protection::Keyring,
-                    3 => Protection::FolderOnly,
-                    _ => bail!("unknown protection"),
-                },
+                Protection::read(*protection).context("unknown protection")?,
                 match rule {
                     1 => Rule::AnyWay,
                     2 => Rule::Finger,
@@ -166,7 +187,7 @@ impl Entry {
                 None
             }
             Some((protection, rule)) => {
-                let is_elsewhere = protection == Protection::Keyring;
+                let is_elsewhere = protection.keeps_passphrase_elsewhere();
                 let size = if is_elsewhere { 0 } else { SEALED_SIZE };
                 ensure!(passphrase.len() == size, "damaged entry");
                 Some(Sealed {
@@ -236,7 +257,7 @@ impl Sealed {
         })
     }
 
-    /// `passphrase` is ours, or what the keyring had.
+    /// `passphrase` is ours, or what the keyring or Keychain had.
     pub fn open(&self, key: &EntryKey, mut passphrase: &[u8]) -> Result<Secret> {
         ensure!(passphrase.len() == SEALED_SIZE, "damaged entry");
         let nonce: &XNonce = take(&mut passphrase, NONCE_SIZE)?.try_into()?;
@@ -257,17 +278,20 @@ impl Sealed {
         Ok(Secret::new(text))
     }
 
-    /// Different each time something is saved. The keyring's half has it, to tell which file it
-    /// belongs to.
+    /// Different each time something is saved. An encrypted passphrase elsewhere has it, to tell
+    /// which file it belongs to.
     pub fn version(&self) -> String {
         hash(&self.header)
     }
 }
 
-/// Whether the keyring has the other half. Without checking anything else, so also of a former
-/// account or version.
-pub fn is_in_keyring(file: &[u8]) -> bool {
-    file.get(MAGIC.len() + 1) == Some(&(Protection::Keyring as u8))
+/// Whether the encrypted passphrase is not in this file. Without checking anything else, so also
+/// of a former account or version.
+pub fn is_elsewhere(file: &[u8]) -> bool {
+    let protection = file.get(MAGIC.len() + 1);
+    protection
+        .and_then(|byte| Protection::read(*byte))
+        .is_some_and(Protection::keeps_passphrase_elsewhere)
 }
 
 /// Full capacity at once: growing would leave an unwiped copy of the key.
@@ -294,7 +318,7 @@ fn header(
     Ok(file)
 }
 
-fn add_field(file: &mut Vec<u8>, field: &[u8]) -> Result<()> {
+pub fn add_field(file: &mut Vec<u8>, field: &[u8]) -> Result<()> {
     // With room for what has a fixed size.
     ensure!(file.len() + field.len() + 8 < MAX_FILE, "entry too large");
     file.extend_from_slice(&u16::try_from(field.len())?.to_be_bytes());
@@ -404,7 +428,7 @@ mod tests {
         let mut entry = entry(b"right", Protection::Keyring, Rule::AnyWay)?;
         let in_keyring = std::mem::take(&mut entry.sealed.as_mut().context("never")?.passphrase);
         let file = entry.to_file(&owner())?;
-        assert!(is_in_keyring(&file));
+        assert!(is_elsewhere(&file));
         let sealed = Entry::from_file(&owner(), &file)?.sealed.context("never")?;
         assert_eq!(&*sealed.open(&sevens()?, &in_keyring)?, b"right");
         assert!(sealed.open(&sevens()?, &[]).is_err());
@@ -414,7 +438,7 @@ mod tests {
     #[test]
     fn a_key_that_the_tpm_sealed() -> Result<()> {
         let file = entry(b"right", Protection::Tpm, Rule::Finger)?.to_file(&owner())?;
-        assert!(!is_in_keyring(&file));
+        assert!(!is_elsewhere(&file));
         let sealed = Entry::from_file(&owner(), &file)?.sealed.context("never")?;
         assert!(*sealed.guarded_key == *b"sealed" && sealed.rule == Rule::Finger);
         assert_eq!(&*sealed.open(&sevens()?, &sealed.passphrase)?, b"right");

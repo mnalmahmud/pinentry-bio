@@ -1,4 +1,3 @@
-#[cfg(not(target_os = "macos"))]
 use anyhow::{Result, anyhow};
 use zeroize::Zeroizing;
 
@@ -12,7 +11,7 @@ impl Secret {
         Self(copy)
     }
 
-    #[cfg(any(all(unix, not(target_os = "macos")), all(windows, test)))]
+    #[cfg(unix)]
     pub fn random(size: usize) -> Result<Self> {
         let mut secret = Self::new(&vec![0; size]);
         fill_with_random(&mut secret.0)?;
@@ -27,7 +26,6 @@ impl std::ops::Deref for Secret {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
 pub fn fill_with_random(bytes: &mut [u8]) -> Result<()> {
     chacha20poly1305::aead::common::getrandom::fill(bytes)
         .map_err(|error| anyhow!("no random numbers: {error}"))

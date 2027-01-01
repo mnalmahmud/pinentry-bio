@@ -1,14 +1,15 @@
 // The Mac's security chip. Apple offers it only to Swift in a way that needs no paid
 // account. See local_authentication.rs, which calls these.
 //
-// Each entry has its own key, which the chip made and only the chip can use, after it asked
-// the person. Encrypting needs only the public half, so saving asks nobody.
+// They encrypt a small text, which is the key of one saved passphrase. Each time the chip makes
+// a new key for that, which only the chip can use, after it asked the person. Encrypting needs
+// only the public half, so saving asks nobody.
 //
-// An entry: the length of the chip's key (2 bytes, big-endian), that key, encrypted by the
-// chip for itself, a one-time public key (65 bytes), and the encrypted passphrase.
+// An "entry" here: the length of the chip's key (2 bytes, big-endian), that key, encrypted by
+// the chip for itself, a one-time public key (65 bytes), and the encrypted text.
 //
 // A quantum computer could work out the secret of those two keys. So from macOS 26 on, the
-// passphrase is also encrypted with a secret from ML-KEM, which should resist one. Then the
+// text is also encrypted with a secret from ML-KEM, which should resist one. Then the
 // entry starts with 0xFF, the chip's second key and what that opens, each after its length.
 // The chip uses the second key without asking, so that there is still only one dialog.
 import CryptoKit

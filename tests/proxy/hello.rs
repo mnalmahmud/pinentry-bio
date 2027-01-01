@@ -64,13 +64,15 @@ fn entries() -> Vec<PathBuf> {
     let files = fs::read_dir(folder())
         .unwrap()
         .map(|file| file.unwrap().path());
-    let is_entry = |file: &PathBuf| !file.ends_with("hello.key") && !is_name(file);
-    files.filter(is_entry).collect()
+    files.filter(|file| !file.ends_with("hello.key")).collect()
 }
 
-fn is_name(file: &Path) -> bool {
-    file.extension()
-        .is_some_and(|extension| extension == "name")
+/// Changes the encrypted passphrase, which the name and one more byte follow.
+fn damaged(content: &[u8]) -> Vec<u8> {
+    let mut content = content.to_vec();
+    let last = content.len() - "\0\x03key\0".len() - 1;
+    content[last] ^= 1;
+    content
 }
 
 #[test]
@@ -105,10 +107,11 @@ fn only_hello_opens_what_is_saved() {
         let (_, log, windows) = hello.request("w32", "typed", confirms);
         assert_eq!((log.matches("CONFIRM").count(), windows.len()), (2, 0));
         assert!(log.contains("SETOK Stop asking"), "{log}");
-        let files = fs::read_dir(folder()).unwrap();
-        let files = files.map(|file| file.unwrap().path());
-        let never = files.filter(|file| file.extension().is_some_and(|it| it == "never"));
-        assert_eq!(never.count(), kept);
+        let never = entries()
+            .iter()
+            .filter(|file| fs::read(file).unwrap()[5] == 0)
+            .count();
+        assert_eq!((never, entries().len()), (kept, kept));
     }
     fs::remove_dir_all(folder()).unwrap();
 
@@ -127,7 +130,7 @@ fn only_hello_opens_what_is_saved() {
         panic!("not one entry")
     };
     let content = fs::read(entry).unwrap();
-    assert!(content.starts_with(b"PBIO\x01\x04"));
+    assert!(content.starts_with(b"PBIO\x02\x04"));
     assert!(!content.windows(5).any(|part| part == b"right"));
     hello.saved();
     let mut list = Command::new(env!("CARGO_BIN_EXE_pinentry-bio"));
@@ -146,7 +149,7 @@ fn only_hello_opens_what_is_saved() {
     }
 
     // A damaged entry, or one whose key is gone, can be saved again.
-    fs::write(entry, &content[..content.len() - 1]).unwrap();
+    fs::write(entry, damaged(&content)).unwrap();
     let windows = hello.save("");
     assert!(windows[0] == USE && windows[1..] == [SAVE], "{windows:?}");
     hello.saved();
@@ -154,7 +157,7 @@ fn only_hello_opens_what_is_saved() {
     // Without the number of our key, there is a new one. The old one stays and still opens.
     let older = fs::read(entry).unwrap();
     fs::remove_file(folder().join("hello.key")).unwrap();
-    fs::write(entry, &older[..older.len() - 1]).unwrap();
+    fs::write(entry, damaged(&older)).unwrap();
     assert_eq!(hello.save("").len(), 4);
     assert_eq!(count(), 2);
     hello.saved();

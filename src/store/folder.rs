@@ -1,7 +1,8 @@
-//! One file per entry. The key that opens it, or the passphrase itself, may be elsewhere.
+//! Linux and the BSDs: our folder, which other programs cannot open, and the TPM or the desktop
+//! keyring, if there is one.
 use super::{
-    SavedKey, ToSave, Which,
-    entry::{Entry, EntryKey, GuardedKey, Owner, Protection, Sealed, is_in_keyring},
+    Which,
+    entry::{EntryKey, GuardedKey, Owner, Protection, Sealed},
     entry_file,
     keyring::{self, Items, Keyring},
     old_copies,
@@ -9,16 +10,13 @@ use super::{
     unix::{Folder, check_private, permissions, served_user},
 };
 use crate::{
-    auth::{
-        self, Outcome, Rule,
-        request::{Request, clean},
-    },
+    auth::{self, Outcome, Rule, request::Request},
     key::KeyIdentifier,
     privilege::Privilege,
     report::Report,
     secret::Secret,
 };
-use anyhow::{Context as _, Result, ensure};
+use anyhow::{Context as _, Result, anyhow, ensure};
 use nix::{
     errno::Errno,
     fcntl::{OFlag, open, openat},
@@ -40,15 +38,13 @@ const PARENT: &str = if cfg!(target_os = "linux") {
     "/var/db/pinentry-bio"
 };
 
-pub struct Store {
-    folder: Folder,
-    owner: Owner,
+pub struct Guard {
     tpm: Tpm,
 }
 
-impl Store {
+impl Guard {
     /// The folder and the TPM stay open, so our group is not needed again.
-    pub fn open(privilege: Privilege) -> Result<Self> {
+    pub fn open(privilege: Privilege) -> Result<(Folder, Owner, Self)> {
         // Before our group is active, but it must be given up also if this fails.
         let user = served_user();
         // `DragonFly` lists the active group too, as if this user were in it.
@@ -60,12 +56,17 @@ impl Store {
             };
             let folder = Folder(open_own(group, &groups?, &owner)?);
             let tpm = Tpm::open();
-            Ok(Self { folder, owner, tpm })
+            Ok((folder, owner, Self { tpm }))
         })
     }
 
+    #[allow(clippy::unused_self, reason = "as on other systems")]
+    pub const fn can_ask(&self) -> bool {
+        true // or the passphrase is typed each time, as without us
+    }
+
     /// For `--check`.
-    pub async fn report(&self, report: &mut Report, _: Rule) {
+    pub async fn report(&self, report: &mut Report, _: Rule, _: &[Sealed]) {
         report.works("Other programs can't read your saved passphrases");
         let tpm = &self.tpm;
         if matches!(tpm, Tpm::Denied) {
@@ -88,155 +89,92 @@ impl Store {
         }
     }
 
-    /// An error also if the file is of another key, account or version. Then it counts as not
-    /// there, and saving replaces it.
-    fn entry(&self, file: &str) -> Result<Entry> {
-        let entry = Entry::from_file(&self.owner, &self.folder.read(file)?)?;
-        ensure!(
-            entry_file(&entry.id) == file,
-            "entry belongs to another key"
-        );
-        Ok(entry)
-    }
-
-    fn write(&self, entry: &Entry) -> Result<()> {
-        let bytes = entry.to_file(&self.owner)?;
-        self.folder.write(&entry_file(&entry.id), &bytes)
-    }
-
-    pub fn contains(&self, id: &KeyIdentifier) -> bool {
-        self.entry(&entry_file(id))
-            .is_ok_and(|entry| entry.sealed.is_some())
-    }
-
-    /// Unless the person chose "never".
-    pub fn may_save(&self, id: &KeyIdentifier) -> bool {
-        !self
-            .entry(&entry_file(id))
-            .is_ok_and(|entry| entry.sealed.is_none())
-    }
-
-    /// Asks the person first, and may then show the keyring's unlock dialog. An error means
-    /// "not now": the entry may still be fine.
-    pub async fn load(
+    /// May then show the keyring's unlock dialog.
+    pub async fn ask_to_open(
         &self,
-        id: &KeyIdentifier,
+        file: &str,
+        sealed: &Sealed,
         request: &Request<'_>,
         rule: Rule,
         limit: Duration,
     ) -> Result<Outcome> {
         let unreadable = |error| Ok(Outcome::Unreadable(error));
-        let file = entry_file(id);
-        let sealed = self.entry(&file).map(|entry| entry.sealed);
-        let sealed = match sealed.and_then(|sealed| sealed.context("nothing is saved")) {
-            Ok(sealed) => sealed,
-            Err(error) => return unreadable(error),
-        };
-        // Also as it was when this was saved: other programs can change the settings.
-        let only_finger = [rule, sealed.rule].contains(&Rule::Finger);
-        let rule = if only_finger { Rule::Finger } else { rule };
         auth::ask(request, rule, limit).await?;
-        let key = match sealed.protection {
-            Protection::Tpm => match self.tpm.unseal(&sealed.guarded_key).await? {
-                Ok(key) => key,
-                Err(error) => return unreadable(error),
-            },
-            Protection::Keyring | Protection::FolderOnly => EntryKey::read(&sealed.guarded_key)?,
-        };
         let passphrase = match sealed.protection {
-            Protection::Tpm | Protection::FolderOnly => sealed.open(&key, &sealed.passphrase),
+            Protection::Tpm => match self.tpm.unseal(&sealed.guarded_key).await? {
+                Ok(key) => sealed.open(&key, &sealed.passphrase),
+                Err(error) => Err(error),
+            },
             Protection::Keyring => {
+                let key = EntryKey::read(&sealed.guarded_key)?;
                 let keyring = Keyring::connect(true).await?.context("no session bus")?;
-                let found = keyring.load(&file, &sealed.version()).await?;
+                let found = keyring.load(file, &sealed.version()).await?;
                 found
                     .context("its other half is gone from the keyring")
                     .and_then(|found| sealed.open(&key, &found))
             }
+            Protection::FolderOnly => {
+                let key = EntryKey::read(&sealed.guarded_key)?;
+                sealed.open(&key, &sealed.passphrase)
+            }
+            Protection::Hello | Protection::Chip => Err(anyhow!("it is from another system")),
         };
         passphrase.map_or_else(unreadable, |passphrase| Ok(Outcome::Secret(passphrase)))
     }
 
-    /// Uses the TPM, otherwise the keyring, otherwise only the folder. If the one to
-    /// use fails, nothing is saved: the next would quietly give less protection.
-    pub async fn save(&self, new: &ToSave<'_>) -> Result<()> {
-        if new.rule == Rule::Finger {
+    /// The TPM if there is one, otherwise the keyring, otherwise only the folder.
+    pub async fn new_key(&self, _: &str, rule: Rule) -> Result<(EntryKey, Protection, GuardedKey)> {
+        if rule == Rule::Finger {
             auth::can_ask_for_finger().await?;
         }
-        let file = entry_file(new.id);
-        let before = self.version_in_keyring(&file);
         let key = EntryKey::new()?;
-        let seal =
-            |protection, guarded_key| Sealed::new(&self.owner, new, &key, protection, guarded_key);
-        let write = |sealed| {
-            self.write(&Entry {
-                id: new.id.clone(),
-                name: new.name.into(),
-                taken: new.taken,
-                sealed: Some(sealed),
-            })
-        };
         if let Some(guarded_key) = self.tpm.seal(&key).await? {
-            write(seal(Protection::Tpm, guarded_key)?)?;
-        } else if let Some(keyring) = Keyring::connect(false).await? {
-            let mut sealed = seal(Protection::Keyring, GuardedKey::plain(&key))?;
-            let passphrase = std::mem::take(&mut sealed.passphrase);
-            let version = sealed.version();
-            // The file last, so that it never refers to an item that is not there.
-            let mut result = keyring.save(&file, &version, &passphrase).await;
-            if result.is_ok() {
-                result = write(sealed);
-            }
-            if result.is_err() {
-                let _ = keyring.delete(Items::Version(&file, &version)).await;
-                return result;
-            }
+            return Ok((key, Protection::Tpm, guarded_key));
+        }
+        let protection = if Keyring::connect(false).await?.is_some() {
+            Protection::Keyring
         } else {
-            write(seal(Protection::FolderOnly, GuardedKey::plain(&key))?)?;
-        }
-        if let Some(before) = before {
-            delete_from_keyring(Items::Version(&file, &before)).await;
+            Protection::FolderOnly
+        };
+        let guarded_key = GuardedKey::plain(&key);
+        Ok((key, protection, guarded_key))
+    }
+
+    /// An encrypted passphrase, in the keyring.
+    #[allow(clippy::unused_self, reason = "as on other systems")]
+    pub async fn save(&self, file: &str, version: &str, passphrase: &[u8]) -> Result<()> {
+        let keyring = Keyring::connect(false).await?;
+        let keyring = keyring.context("the keyring is gone")?;
+        keyring.save(file, version, passphrase).await
+    }
+
+    /// From the keyring: one version, or every one. Asks nobody.
+    #[allow(clippy::unused_self, reason = "as on other systems")]
+    pub async fn delete(&self, file: &str, version: Option<&str>) -> Result<()> {
+        let keyring = Keyring::connect(false).await?;
+        let keyring = keyring.context("no keyring is running")?;
+        let items = version.map_or(Items::Entry(file), |version| Items::Version(file, version));
+        keyring.delete(items).await
+    }
+
+    /// From the keyring, which may ask the person.
+    #[allow(clippy::unused_self, reason = "as on other systems")]
+    pub async fn forget(&self, which: &Which, _: &Folder) -> Result<()> {
+        let keyring = Keyring::connect(false).await?;
+        let keyring = keyring.context("no keyring is running")?;
+        match which {
+            Which::Everything => keyring.ask_to_delete(Items::All).await?,
+            Which::Keys(ids) => {
+                for id in ids {
+                    let entry = entry_file(id);
+                    keyring.ask_to_delete(Items::Entry(&entry)).await?;
+                }
+            }
         }
         Ok(())
     }
 
-    /// Instead of a passphrase, also one that cannot be read. That would still ask for approval
-    /// each time.
-    pub async fn save_never(&self, id: &KeyIdentifier, name: &str) -> Result<()> {
-        let file = entry_file(id);
-        let before = self.version_in_keyring(&file);
-        self.write(&Entry {
-            id: id.clone(),
-            name: name.into(),
-            taken: false,
-            sealed: None,
-        })?;
-        if before.is_some() {
-            delete_from_keyring(Items::Entry(&file)).await;
-        }
-        Ok(())
-    }
-
-    /// Deletes a passphrase, but not the choice never to save one.
-    pub async fn clear(&self, id: &KeyIdentifier) -> Result<()> {
-        if !self.may_save(id) {
-            return Ok(());
-        }
-        let in_keyring = self.version_in_keyring(&entry_file(id)).is_some();
-        self.folder
-            .remove(&self.files_of(&Which::Keys(vec![id.clone()]))?)?;
-        if in_keyring {
-            delete_from_keyring(Items::Entry(&entry_file(id))).await;
-        }
-        Ok(())
-    }
-
-    /// Of the keyring's half, if it has one.
-    fn version_in_keyring(&self, file: &str) -> Option<String> {
-        let sealed = self.entry(file).ok()?.sealed?;
-        (sealed.protection == Protection::Keyring).then(|| sealed.version())
-    }
-
-    /// Whether normal pinentry saved this key's passphrase itself, where every program can read it.
+    #[allow(clippy::unused_self, reason = "as on other systems")]
     pub async fn has_old(&self, id: &KeyIdentifier) -> Result<bool> {
         let Some(keyring) = Keyring::connect(false).await? else {
             return Ok(false);
@@ -244,6 +182,7 @@ impl Store {
         Ok(keyring.count_old(Some(id)).await? > 0)
     }
 
+    #[allow(clippy::unused_self, reason = "as on other systems")]
     pub async fn load_old(&self, id: &KeyIdentifier) -> Result<Option<Secret>> {
         match Keyring::connect(false).await? {
             Some(keyring) => keyring.load_old(id).await,
@@ -251,94 +190,13 @@ impl Store {
         }
     }
 
+    #[allow(clippy::unused_self, reason = "as on other systems")]
     pub async fn delete_old(&self, id: &KeyIdentifier) -> Result<()> {
         if let Some(keyring) = Keyring::connect(false).await? {
             keyring.delete_old(id).await?;
         }
         Ok(())
     }
-
-    /// See `ToSave`.
-    pub fn is_taken(&self, id: &KeyIdentifier) -> bool {
-        self.entry(&entry_file(id)).is_ok_and(|entry| entry.taken)
-    }
-
-    pub fn forget_taken(&self, id: &KeyIdentifier) -> Result<()> {
-        let mut entry = self.entry(&entry_file(id))?;
-        if entry.taken {
-            entry.taken = false;
-            self.write(&entry)?;
-        }
-        Ok(())
-    }
-
-    /// Everything saved, by name.
-    pub fn keys(&self) -> Result<Vec<SavedKey>> {
-        let mut keys = Vec::new();
-        for file in self.folder.files()? {
-            if file.contains('.') {
-                continue; // unfinished
-            }
-            let entry = self.entry(&file).ok();
-            keys.push(SavedKey {
-                file,
-                is_never: entry.as_ref().is_some_and(|entry| entry.sealed.is_none()),
-                name: entry
-                    .as_ref()
-                    .map_or_else(String::new, |it| clean(&it.name)),
-                id: entry.map(|entry| entry.id),
-            });
-        }
-        keys.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
-        Ok(keys)
-    }
-
-    pub fn has_files_of(&self, which: &Which) -> Result<bool> {
-        Ok(!self.files_of(which)?.is_empty())
-    }
-
-    /// Their entries, and unfinished copies of them.
-    fn files_of(&self, which: &Which) -> Result<Vec<String>> {
-        let mut files = self.folder.files()?;
-        if let Which::Keys(ids) = which {
-            let names: Vec<_> = ids.iter().map(entry_file).collect();
-            files.retain(|file| names.iter().any(|name| file.starts_with(name)));
-        }
-        Ok(files)
-    }
-
-    /// `false` if the keyring kept its copies, which are useless without the files.
-    pub async fn forget(&self, which: &Which) -> Result<bool> {
-        let files = self.files_of(which)?;
-        let had_copies = files.iter().any(|name| {
-            let file = self.folder.read(name);
-            file.is_ok_and(|file| is_in_keyring(&file))
-        });
-        self.folder.remove(&files)?;
-        Ok(forget_in_keyring(which).await.is_ok() || !had_copies)
-    }
-}
-
-/// Without the file, a leftover item is useless, so failing here is no error.
-async fn delete_from_keyring(items: Items<'_>) {
-    if let Ok(Some(keyring)) = Keyring::connect(false).await {
-        let _ = keyring.delete(items).await;
-    }
-}
-
-async fn forget_in_keyring(which: &Which) -> Result<()> {
-    let keyring = Keyring::connect(false).await?;
-    let keyring = keyring.context("no keyring is running")?;
-    match which {
-        Which::Everything => keyring.ask_to_delete(Items::All).await?,
-        Which::Keys(ids) => {
-            for id in ids {
-                let entry = entry_file(id);
-                keyring.ask_to_delete(Items::Entry(&entry)).await?;
-            }
-        }
-    }
-    Ok(())
 }
 
 /// Whether install.sh gave us our rights, but the file system we are on takes them away.

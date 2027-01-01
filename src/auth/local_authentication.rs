@@ -38,22 +38,22 @@ unsafe extern "C" {
 const REFUSED: isize = -1;
 const FAILED: isize = -2;
 
-/// More than an entry, a passphrase or the text of an error needs.
+/// More than an entry, its text or the text of an error needs.
 const SIZE: isize = 16 * 1024;
 /// How an entry starts that a quantum computer should not open either.
 const QUANTUM_MARK: u8 = 0xff;
 
 /// Encrypts it so that only this Mac's chip can open it, which never forgets the rule. Asks
 /// nobody. Before macOS 26, `quantum` changes nothing.
-pub fn seal(name: &str, passphrase: &[u8], rule: Rule, quantum: bool) -> Result<Vec<u8>> {
+pub fn seal(name: &str, text: &[u8], rule: Rule, quantum: bool) -> Result<Vec<u8>> {
     let mut out = buffer();
     // SAFETY: every pointer is valid for the size after it, and only `out` is written to.
     let size = unsafe {
         pinentry_bio_seal(
             name.as_ptr().cast(),
             name.len().cast_signed(),
-            passphrase.as_ptr().cast(),
-            passphrase.len().cast_signed(),
+            text.as_ptr().cast(),
+            text.len().cast_signed(),
             rule as i32,
             quantum,
             out.as_mut_ptr().cast(),
@@ -90,7 +90,7 @@ pub fn ask_to_open(name: &str, entry: &[u8], reason: &str, limit: Duration) -> R
         (REFUSED, _) => bail!(NotApproved),
         (FAILED, Err(error)) => Err(error),
         (_, Err(error)) => Ok(Outcome::Unreadable(error)),
-        (_, Ok(passphrase)) => Ok(Outcome::Secret(Secret::new(passphrase))),
+        (_, Ok(text)) => Ok(Outcome::Secret(Secret::new(text))),
     }
 }
 

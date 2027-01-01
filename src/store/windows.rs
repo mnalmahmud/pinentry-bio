@@ -6,8 +6,8 @@
     reason = "as on other systems"
 )]
 use super::{
-    MAX_FILE, Which, entry_file,
-    format::{self, Entry, EntryKey, KEY_SIZE, Owner, Storage},
+    MAX_FILE, Which,
+    entry::{EntryKey, GuardedKey, KEY_SIZE, Owner, Protection, Sealed},
     in_thread,
 };
 use crate::{
@@ -18,7 +18,7 @@ use crate::{
     secret::{Secret, fill_with_random},
     windows::{FOLDERID_LocalAppData, folder, user_id},
 };
-use anyhow::{Context as _, Result, ensure};
+use anyhow::{Context as _, Result, anyhow, ensure};
 use std::{
     fs::{self, File},
     io::{ErrorKind, Read as _, Write as _},
@@ -33,15 +33,18 @@ const LIMIT: Duration = Duration::from_secs(60);
 /// For Hello to notice that time is up.
 const GRACE: Duration = Duration::from_secs(5);
 
-pub fn is_protected() -> bool {
-    hello::available().is_ok()
-}
-
 pub struct Folder(PathBuf);
 
 impl Folder {
-    pub fn exists(&self, name: &str) -> bool {
-        self.0.join(name).exists()
+    pub fn files(&self) -> Result<Vec<String>> {
+        let mut files = Vec::new();
+        for file in fs::read_dir(&self.0)? {
+            let file = file?.file_name().to_string_lossy().into_owned();
+            if file != HELLO {
+                files.push(file);
+            }
+        }
+        Ok(files)
     }
 
     pub fn read(&self, name: &str) -> Result<Vec<u8>> {
@@ -81,87 +84,65 @@ impl Folder {
     }
 }
 
-pub struct Store {
-    pub(super) folder: Folder,
-    owner: Owner,
+pub struct Guard {
+    /// For the number of our key.
+    folder: Folder,
 }
 
-impl Store {
-    pub fn open(_: Privilege) -> Result<Self> {
+impl Guard {
+    pub fn open(_: Privilege) -> Result<(Folder, Owner, Self)> {
         let folder = folder(&FOLDERID_LocalAppData)?.join("pinentry-bio");
         fs::create_dir_all(&folder)
             .with_context(|| format!("cannot create {}", folder.display()))?;
         // Windows has no user numbers like Unix. The name is one here, and never reused.
         let (uid, name) = (0, user_id()?);
         let owner = Owner { uid, name };
-        let folder = Folder(folder);
-        Ok(Self { folder, owner })
+        let guard = Self {
+            folder: Folder(folder.clone()),
+        };
+        Ok((Folder(folder), owner, guard))
+    }
+
+    #[allow(clippy::unused_self, reason = "as on other systems")]
+    pub fn can_ask(&self) -> bool {
+        hello::available().is_ok()
     }
 
     /// For `--check`.
     #[allow(clippy::needless_pass_by_ref_mut, reason = "as on other systems")]
-    pub async fn report(&self, report: &mut Report, _: Rule) {
+    pub async fn report(&self, report: &mut Report, _: Rule, _: &[Sealed]) {
         let works = "Only Windows Hello can open your saved passphrases";
         if hello::available().is_ok() {
             report.works(works);
         }
     }
 
-    pub fn contains(&self, id: &KeyIdentifier) -> bool {
-        self.folder.exists(&entry_file(id))
-    }
-
-    /// This is what asks the person. Hello always accepts the PIN, whatever the rule. An error
-    /// means "not now": the entry may still be fine.
-    pub async fn load(
+    /// Hello always accepts the PIN, whatever the rule.
+    pub async fn ask_to_open(
         &self,
-        id: &KeyIdentifier,
+        _: &str,
+        sealed: &Sealed,
         request: &Request<'_>,
         _: Rule,
         limit: Duration,
     ) -> Result<Outcome> {
         let unreadable = |error| Ok(Outcome::Unreadable(error));
-        let file = match self.folder.read(&entry_file(id)) {
-            Ok(file) => file,
-            Err(error) => return unreadable(error),
-        };
-        let entry = match Entry::parse(&self.owner, id, &file) {
-            Ok(entry) => entry,
-            Err(error) => return unreadable(error),
-        };
-        let (Storage::Hello, Some((salt, hello_key))) =
-            (entry.storage, entry.stored.split_first_chunk())
+        let (Protection::Hello, Some((salt, number))) =
+            (sealed.protection, sealed.guarded_key.split_first_chunk())
         else {
-            return unreadable(anyhow::anyhow!("damaged entry"));
+            return unreadable(anyhow!("damaged entry"));
         };
-        match ask(hello_key, salt, request.to_string(), limit).await? {
+        match ask(number, salt, request.to_string(), limit).await? {
             Outcome::Secret(key) => EntryKey::read(&key)
-                .and_then(|key| entry.open(&key, entry.body))
+                .and_then(|key| sealed.open(&key, &sealed.passphrase))
                 .map_or_else(unreadable, |passphrase| Ok(Outcome::Secret(passphrase))),
             Outcome::Unreadable(error) => unreadable(error),
         }
     }
 
-    /// Windows' pinentries save nothing themselves.
-    pub async fn has_old(&self, _: &KeyIdentifier) -> Result<bool> {
-        Ok(false)
-    }
-
-    pub async fn load_old(&self, _: &KeyIdentifier) -> Result<Option<Secret>> {
-        Ok(None)
-    }
-
-    pub async fn delete_old(&self, _: &KeyIdentifier) -> Result<()> {
-        Ok(())
-    }
-
-    /// Asks once, and the first time more often: see `new_key`.
-    pub(super) async fn save_passphrase(
-        &self,
-        id: &KeyIdentifier,
-        passphrase: &[u8],
-        _: Rule,
-    ) -> Result<()> {
+    /// Asks once, and the first time more often: see `set_up`. The file gets the salt and the
+    /// number of our key in Hello.
+    pub async fn new_key(&self, _: &str, _: Rule) -> Result<(EntryKey, Protection, GuardedKey)> {
         let mut salt = [0; KEY_SIZE];
         fill_with_random(&mut salt)?;
         let text = "Save your passphrase with Windows Hello";
@@ -174,19 +155,15 @@ impl Store {
         };
         let (number, key) = match known {
             Some(known) => known,
-            None => self.new_key(&salt).await?,
+            None => self.set_up(&salt).await?,
         };
-        let stored = [&salt[..], &number].concat();
-        let sealed = format::seal(&self.owner, id, passphrase, &key, Storage::Hello, &stored)?;
-        self.folder.write(
-            &entry_file(id),
-            &[&sealed.header[..], &sealed.body].concat(),
-        )
+        let guarded_key = GuardedKey::read(&[&salt[..], &number].concat());
+        Ok((key, Protection::Hello, guarded_key))
     }
 
     /// Makes our key in Hello. Everything saved depends on Hello always giving the same answer
     /// for the same salt, so this is tried first, on each computer.
-    async fn new_key(&self, salt: &[u8; KEY_SIZE]) -> Result<(Vec<u8>, EntryKey)> {
+    async fn set_up(&self, salt: &[u8; KEY_SIZE]) -> Result<(Vec<u8>, EntryKey)> {
         let made = in_thread(LIMIT + GRACE, || hello::ask_to_create(LIMIT)).await;
         let number = made.context("Windows Hello did not answer")??;
         let text = |step: &str| format!("Setting up pinentry-bio, step {step} of 3");
@@ -209,30 +186,35 @@ impl Store {
         }
     }
 
-    /// Keeps a "never" marker.
-    pub async fn delete(&self, id: &KeyIdentifier) -> Result<()> {
-        self.remove_entry(id)
+    /// Everything is in the file, so there is nothing elsewhere to save or delete.
+    pub async fn save(&self, _: &str, _: &str, _: &[u8]) -> Result<()> {
+        Err(anyhow!("not supported"))
     }
 
-    pub fn names(&self) -> Result<Vec<String>> {
-        let mut files = Vec::new();
-        for file in fs::read_dir(&self.folder.0)? {
-            let file = file?.file_name().to_string_lossy().into_owned();
-            if file != HELLO {
-                files.push(file);
-            }
-        }
-        Ok(files)
+    pub async fn delete(&self, _: &str, _: Option<&str>) -> Result<()> {
+        Ok(())
     }
 
-    /// There are no other copies. Once nothing is left, our keys in Hello go too.
-    pub async fn forget(&self, which: &Which) -> Result<bool> {
-        self.folder.remove(&self.files_of(which)?)?;
-        if self.names()?.is_empty() {
+    /// Once nothing is left, our keys in Hello go too.
+    pub async fn forget(&self, _: &Which, folder: &Folder) -> Result<()> {
+        if folder.files()?.is_empty() {
             hello::delete_all();
-            self.folder.remove(&[HELLO.into()])?;
+            folder.remove(&[HELLO.into()])?;
         }
-        Ok(true)
+        Ok(())
+    }
+
+    /// Windows' pinentries save nothing themselves.
+    pub async fn has_old(&self, _: &KeyIdentifier) -> Result<bool> {
+        Ok(false)
+    }
+
+    pub async fn load_old(&self, _: &KeyIdentifier) -> Result<Option<Secret>> {
+        Ok(None)
+    }
+
+    pub async fn delete_old(&self, _: &KeyIdentifier) -> Result<()> {
+        Ok(())
     }
 }
 
